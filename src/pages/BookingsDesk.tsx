@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { isDemoMode } from '../lib/supabase'
 import type { Booking, Role, Venue } from '../types'
-import { checkoutState, fmtDateTime, fmtTime, peso } from '../types'
+import { bookingFeeBreakdown, checkoutState, fmtDateTime, fmtTime, peso } from '../types'
 
 type DeskRole = 'staff' | 'admin'
 type VenueSelection = { role: DeskRole; venues: Venue[]; venueId: string; requestId: number }
@@ -127,7 +127,9 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
           <section className="enter-rise card p-4 text-sm text-slate-500">No online bookings yet.</section>
         ) : (
           <section className="enter-rise card p-2">
-            {rows.map((b) => (
+            {rows.map((b) => {
+              const fees = bookingFeeBreakdown(b)
+              return (
               <div key={b.id} className="list-row px-2">
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-sm truncate">
@@ -142,13 +144,19 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
                     </span>
                     {b.payment_method ? ` · ${b.payment_method}` : ''}
                   </p>
+                  {fees.serviceFee > 0 ? (
+                    <p className="mt-0.5 text-caption tabular-nums text-slate-600">
+                      Club receives {peso(fees.courtFee)} · Service fee {peso(fees.serviceFee)}
+                    </p>
+                  ) : null}
                   {b.payment_ref ? (
                     <p className="text-[10px] font-mono text-slate-400 mt-0.5">{b.payment_ref}</p>
                   ) : null}
                 </div>
                 <p className="font-bold text-sm whitespace-nowrap">{peso(b.amount)}{!isDemoMode ? ' recorded' : ''}</p>
               </div>
-            ))}
+              )
+            })}
           </section>
         )}
       </main>

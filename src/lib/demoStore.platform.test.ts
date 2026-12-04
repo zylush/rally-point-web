@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { localRangeISO, ymdLocal } from '../types'
 import { demoStore, type DemoDB } from './demoStore'
+import { platformFee } from './demo/commissions'
 import { getActiveClubId, setActiveClubId } from './clubContext'
 import { DEMO_CLUB_ID, DEMO_DAVAO_CLUB_ID, DEMO_DAVAO_VENUE_ID, DEMO_VENUE_ID } from './tenant'
 
@@ -86,10 +87,17 @@ describe('demo platform access', () => {
     expect(davao.club_net_amount).toBeCloseTo(davao.gross_amount - davao.commission_amount, 2)
     expect(JSON.stringify(davao)).not.toMatch(/Rico|Ana Reyes|rico@email/)
     const gensan = clubs.find((club) => club.club_id === DEMO_CLUB_ID)!
-    expect(gensan).toMatchObject({ status: 'active', commission_rate: 0, booking_fee: 20, member_count: 40, admin_count: 1 })
+    expect(gensan).toMatchObject({ status: 'active', commission_rate: 0, booking_fee: 15, member_count: 40, admin_count: 1 })
     expect(gensan.entry_count).toBeGreaterThan(0)
     expect(gensan.commission_amount).toBeGreaterThan(0)
-    expect(gensan.commission_amount % 20).toBeCloseTo(0, 2)
+    expect(gensan.commission_amount % 15).toBeCloseTo(0, 2)
+  })
+
+  it('charges zero platform fee when club account terms are missing or for desk rentals, matching the SQL trigger', () => {
+    expect(platformFee('booking', 500, undefined)).toEqual({ fee: 0, rate: 0, amount: 0 })
+    expect(platformFee('booking', 515, { booking_fee: 15, commission_rate: 0 })).toEqual({ fee: 15, rate: 0, amount: 15 })
+    expect(platformFee('booking', 515, undefined, 15)).toEqual({ fee: 15, rate: 0, amount: 15 })
+    expect(platformFee('court_rental', 500, { booking_fee: 15, commission_rate: 0 })).toEqual({ fee: 0, rate: 0, amount: 0 })
   })
 })
 
@@ -184,67 +192,117 @@ describe('demo club setup', () => {
 describe('demo commission ledger', () => {
   beforeEach(resetAll)
 
-  it('records a flat fee per booking on court time only, at the fee in force when charged', () => {
+  it('charges flat fee per online booking only; desk walk-in rentals and extensions pay zero', () => {
     const before = demoStore.get().commissions.length
     const rental = demoStore.createRental({ court_id: 'court_2', hours: 1, created_by: 'user_staff' })
     demoStore.extendSession(rental.id, 1, 'user_staff')
     demoStore.createWalkIn({ full_name: 'Guest', purpose: 'Day pass', amount: 350 })
     demoStore.payMembership('mem_003', 2500, 'user_member')
 
-    const lineFor = (description: string) => {
+    const { ymd } = futureYmd()
+    demoStore.login('member@brinely.info', 'member123')
+    const firstOnline = demoStore.createBooking({
+      court_id: 'court_2', member_id: 'mem_001', dateYmd: ymd, startHour: 10, hours: 1, user_id: 'user_member', checkoutHold: true,
+    })
+    demoStore.submitBookingPayment({ booking_id: firstOnline.id, reference: 'ONLINEFEE0001' })
+    demoStore.login('staff@brinely.info', 'staff123')
+    demoStore.staffConfirmBookingPayment(firstOnline.id)
+    demoStore.logout()
+
+    const lineFor = (descriptionContains: string) => {
       const db = demoStore.get()
-      const tx = db.transactions.find((row) => row.description === description)
+      const tx = db.transactions.find((row) => row.description.includes(descriptionContains))
       expect(tx).toBeDefined()
       return db.commissions.find((line) => line.transaction_id === tx!.id)
     }
-    expect(demoStore.get().commissions).toHaveLength(before + 2)
+    expect(demoStore.get().commissions).toHaveLength(before + 3)
     expect(lineFor('Court B — 1h rental')).toMatchObject({
       club_id: DEMO_CLUB_ID,
       venue_id: DEMO_VENUE_ID,
       gross_amount: 500,
       commission_rate: 0,
-      booking_fee: 20,
-      commission_amount: 20,
-      club_net_amount: 480,
+      booking_fee: 0,
+      commission_amount: 0,
+      club_net_amount: 500,
       verification_status: 'unverified',
     })
-    // An extension is court time, so it gets a line, but the booking already carried the fee.
+    // An extension is court time, so it gets a line, with zero platform fee.
     expect(lineFor('Extend Court B +1h')).toMatchObject({ club_id: DEMO_CLUB_ID, gross_amount: 500, booking_fee: 0, commission_amount: 0, club_net_amount: 500 })
-    expect(lineFor('Walk-in: Guest — Day pass')).toBeUndefined()
-    expect(lineFor('Online membership payment')).toBeUndefined()
+    expect(lineFor('ONLINEFEE0001')).toMatchObject({
+      club_id: DEMO_CLUB_ID,
+      venue_id: DEMO_VENUE_ID,
+      gross_amount: 515,
+      booking_fee: 15,
+      commission_amount: 15,
+      club_net_amount: 500,
+      verification_status: 'unverified',
+    })
+    expect(() => {
+      const db = demoStore.get()
+      expect(db.transactions.find((row) => row.description === 'Walk-in: Guest — Day pass')).toBeDefined()
+      expect(db.commissions.find((line) => line.transaction_id === db.transactions.find((row) => row.description === 'Walk-in: Guest — Day pass')!.id)).toBeUndefined()
+      expect(db.commissions.find((line) => line.transaction_id === db.transactions.find((row) => row.description === 'Online membership payment')!.id)).toBeUndefined()
+    }).not.toThrow()
 
     asSuperadmin()
     demoStore.setBookingFee(DEMO_CLUB_ID, 35.5)
+    demoStore.login('member@brinely.info', 'member123')
+    const secondOnline = demoStore.createBooking({
+      court_id: 'court_4', member_id: 'mem_001', dateYmd: ymd, startHour: 14, hours: 1, user_id: 'user_member', checkoutHold: true,
+    })
+    demoStore.submitBookingPayment({ booking_id: secondOnline.id, reference: 'ONLINEFEE0002' })
+    demoStore.login('admin@brinely.info', 'admin123')
+    demoStore.staffConfirmBookingPayment(secondOnline.id)
     demoStore.logout()
+
     demoStore.createRental({ court_id: 'court_4', hours: 1 })
-    expect(lineFor('Court D — 1h rental')).toMatchObject({ gross_amount: 650, booking_fee: 35.5, commission_amount: 35.5, club_net_amount: 614.5 })
-    expect(lineFor('Court B — 1h rental')?.commission_amount).toBe(20)
+    expect(lineFor('Court D — 1h rental')).toMatchObject({ gross_amount: 650, booking_fee: 0, commission_amount: 0, club_net_amount: 650 })
+    expect(lineFor('ONLINEFEE0002')).toMatchObject({ gross_amount: 585.5, booking_fee: 35.5, commission_amount: 35.5, club_net_amount: 550 })
+    expect(lineFor('ONLINEFEE0001')?.commission_amount).toBe(15)
   })
 
-  it('records the booking fee when an online booking is confirmed, never as settled money', () => {
+  it('records the booking fee in superadmin club totals and fee ledger when an online booking is confirmed', () => {
+    asSuperadmin()
+    const beforeClub = demoStore.platformClubs().find((club) => club.club_id === DEMO_CLUB_ID)!
+    demoStore.logout()
+
     const { ymd } = futureYmd()
-    const booking = demoStore.createBooking({ court_id: 'court_2', member_id: 'mem_001', dateYmd: ymd, startHour: 12, hours: 2, user_id: 'user_member' })
-    demoStore.confirmBookingPayment({ booking_id: booking.id, method: 'gcash', user_id: 'user_member' })
-    const db = demoStore.get()
-    expect(db.transactions[0].type).toBe('booking')
-    expect(db.commissions.find((line) => line.transaction_id === db.transactions[0].id)).toMatchObject({
+    demoStore.login('member@brinely.info', 'member123')
+    const booking = demoStore.createBooking({
+      court_id: 'court_2', member_id: 'mem_001', dateYmd: ymd, startHour: 12, hours: 2, user_id: 'user_member', checkoutHold: true,
+    })
+    demoStore.submitBookingPayment({ booking_id: booking.id, reference: 'SUPERREV1234' })
+    demoStore.login('staff@brinely.info', 'staff123')
+    demoStore.staffConfirmBookingPayment(booking.id)
+
+    asSuperadmin()
+    const afterClub = demoStore.platformClubs().find((club) => club.club_id === DEMO_CLUB_ID)!
+    expect(afterClub.entry_count).toBe(beforeClub.entry_count + 1)
+    expect(afterClub.gross_amount).toBeCloseTo(beforeClub.gross_amount + 1015, 2)
+    expect(afterClub.commission_amount).toBeCloseTo(beforeClub.commission_amount + 15, 2)
+    expect(afterClub.club_net_amount).toBeCloseTo(beforeClub.club_net_amount + 1000, 2)
+
+    const [latest] = demoStore.platformLedger(DEMO_CLUB_ID, 1)
+    expect(latest).toMatchObject({
       club_id: DEMO_CLUB_ID,
-      gross_amount: 1000,
-      booking_fee: 20,
-      commission_amount: 20,
-      club_net_amount: 980,
+      gross_amount: 1015,
+      booking_fee: 15,
+      commission_amount: 15,
+      club_net_amount: 1000,
       verification_status: 'unverified',
     })
-    expect(JSON.stringify(db.commissions)).not.toContain('settled')
+    expect(latest.description).toContain('Court B booking · GCASH · SUPERREV1234')
+    expect(JSON.stringify(latest)).not.toContain('settled')
   })
 
   it('lists ledger lines newest first, for every club or one club', () => {
     asSuperadmin()
     const davao = demoStore.platformLedger(DEMO_DAVAO_CLUB_ID)
-    // Today's two seeded charges come first; the generated past follows, all before today.
+    // Today's two seeded desk charges come first (extension & court_rental -> Php 0 platform fee); historical online bookings follow at Php 25.
     expect(davao.slice(0, 2).map((line) => line.description)).toEqual(['Extend Davao Court 1 +1 hour', 'Davao Court 1 — 2 hours'])
     expect(davao.every((line) => line.club_name === 'Rally Point Davao')).toBe(true)
-    expect(davao.slice(0, 2).map((line) => line.commission_amount)).toEqual([0, 25])
+    expect(davao.slice(0, 2).map((line) => line.commission_amount)).toEqual([0, 0])
+    expect(davao.some((line) => line.commission_amount === 25)).toBe(true)
     expect(davao.every((line, index) => index === 0 || line.created_at <= davao[index - 1].created_at)).toBe(true)
     const all = demoStore.platformLedger(null, 1000)
     expect(all.length).toBeGreaterThan(demoStore.platformLedger(DEMO_DAVAO_CLUB_ID, 1000).length)

@@ -207,6 +207,62 @@ describe('demo GCash checkout (mirrors the member_gcash_checkout functions)', ()
     expect(() => hold(15)).toThrow('Your account at this club is on hold. Ask the desk.')
   })
 
+  it('takes no payment from a member put on hold after holding, while staff still decide payments already sent', () => {
+    // Mirrors submit_booking_payment (20261128100800_suspended_member_payments.sql).
+    const sent = hold(9)
+    demoStore.submitBookingPayment({ booking_id: sent.id, reference: 'SENT000001' })
+    const held = hold(10)
+    updateDb((db) => {
+      const mia = db.members.find((member) => member.id === 'mem_001')
+      if (mia) mia.status = 'suspended'
+    })
+    expect(() => demoStore.submitBookingPayment({ booking_id: held.id, reference: 'HOLD000001' }))
+      .toThrow('Your account at this club is on hold. Ask the desk.')
+    expect(stored(held.id)?.payment_submitted_at).toBeFalsy()
+
+    signIn(ADMIN)
+    expect(demoStore.staffConfirmBookingPayment(sent.id).status).toBe('confirmed')
+  })
+
+  it('holds up to 30 days ahead, and holds nothing more while 4 sent payments wait for the club', () => {
+    // Mirrors hold_court_booking (20261128100000_booking_hold_limits.sql).
+    const inDays = (days: number) => ymdLocal(new Date(Date.now() + days * 86400000))
+    expect(() => hold(9, 'court_2', inDays(31))).toThrow('You can book up to 30 days ahead. Pick an earlier date.')
+    expect(hold(9, 'court_2', inDays(30)).status).toBe('pending_payment')
+
+    // Desk bookings and unpaid holds never count; sent payments the club has not decided on do.
+    demoStore.createBooking({ court_id: 'court_2', member_id: 'mem_001', dateYmd: dayAhead(), startHour: 8, hours: 1, user_id: 'user_staff' })
+    const first = hold(9)
+    demoStore.submitBookingPayment({ booking_id: first.id, reference: 'WAIT000001' })
+    hold(10)
+    const second = hold(11)
+    demoStore.submitBookingPayment({ booking_id: second.id, reference: 'WAIT000002' })
+    demoStore.submitBookingPayment({ booking_id: hold(12).id, reference: 'WAIT000003' })
+    // With 3 payments waiting the player can still hold; sending that fourth payment reaches the limit.
+    const fourth = hold(13)
+    expect(fourth.status).toBe('pending_payment')
+    demoStore.submitBookingPayment({ booking_id: fourth.id, reference: 'WAIT000004' })
+    const waiting = 'You have 4 payments waiting for the club to check. You can book again once the club confirms or rejects one.'
+    expect(() => hold(14)).toThrow(waiting)
+    expect(stored(first.id)?.status).toBe('pending_payment')
+
+    // A sent payment never runs out, so it still counts once the club is late to check it.
+    updateDb((db) => {
+      const row = db.bookings.find((item) => item.id === first.id)
+      if (row) {
+        row.hold_expires_at = new Date(Date.now() - 3600000).toISOString()
+        row.confirm_by = new Date(Date.now() - 1800000).toISOString()
+      }
+    })
+    expect(() => hold(14)).toThrow(waiting)
+
+    // Once the club rejects (or confirms) one, the player can hold again.
+    signIn(ADMIN)
+    demoStore.staffRejectBookingPayment(second.id, 'No payment received')
+    signIn(MEMBER)
+    expect(hold(14).status).toBe('pending_payment')
+  })
+
   it('reads a lapsed unpaid hold as released before anything sweeps it', () => {
     const held = hold(9)
     expect(checkoutState(held)).toBe('holding')
@@ -272,5 +328,59 @@ describe('demo GCash checkout (mirrors the member_gcash_checkout functions)', ()
     signIn(STAFF)
     expect((await api.rejectBookingPayment(other.id, ' Wrong amount ')).status).toBe('cancelled')
     expect(demoStore.notifications('user_member')[0].body).toContain('Wrong amount.')
+  })
+
+  it('adds and snapshots the club flat service fee on top of court price at checkout', async () => {
+    expect(await api.clubBookingFee('rally-point-gensan')).toBe(15)
+    expect(await api.clubBookingFee('rally-point-davao')).toBe(25)
+
+    // 1-hour online checkout: 500 court + 15 service fee = 515.
+    const oneHour = hold(11)
+    expect(oneHour).toMatchObject({ amount: 515, service_fee: 15 })
+
+    // 2-hour online checkout: one flat 15 service fee (1000 + 15 = 1015).
+    const twoHours = demoStore.createBooking({
+      court_id: 'court_2', member_id: 'mem_001', dateYmd: dayAhead(), startHour: 13, hours: 2, user_id: 'user_member', checkoutHold: true,
+    })
+    expect(twoHours).toMatchObject({ amount: 1015, service_fee: 15 })
+    demoStore.submitBookingPayment({ booking_id: twoHours.id, reference: 'FEEBREAKDOWN1' })
+
+    // Mid-flight fee change does not alter a submitted booking's snapshotted fee or commission split.
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+    demoStore.setBookingFee(DEMO_CLUB_ID, 30)
+    expect(await api.clubBookingFee('rally-point-gensan')).toBe(30)
+
+    signIn(STAFF)
+    const confirmed = demoStore.staffConfirmBookingPayment(twoHours.id)
+    expect(confirmed).toMatchObject({ status: 'confirmed', amount: 1015, service_fee: 15 })
+    const db = demoStore.get()
+    expect(db.transactions[0]).toMatchObject({ amount: 1015, service_fee: 15 })
+    expect(db.commissions.find((line) => line.transaction_id === db.transactions[0].id)).toMatchObject({
+      gross_amount: 1015,
+      booking_fee: 15,
+      commission_amount: 15,
+      club_net_amount: 1000,
+    })
+
+    // Desk bookings do not add the online service fee.
+    const desk = demoStore.createBooking({ court_id: 'court_2', member_id: 'mem_001', dateYmd: dayAhead(), startHour: 16, hours: 1, user_id: 'user_staff' })
+    expect(desk.amount).toBe(500)
+    expect(desk.service_fee).toBe(0)
+    demoStore.confirmBookingPayment({ booking_id: desk.id, method: 'gcash', user_id: 'user_staff' })
+    const deskTx = demoStore.get().transactions[0]
+    expect(deskTx).toMatchObject({ amount: 500, service_fee: 0 })
+    expect(demoStore.get().commissions.find((line) => line.transaction_id === deskTx.id)).toMatchObject({
+      gross_amount: 500,
+      booking_fee: 0,
+      commission_amount: 0,
+      club_net_amount: 500,
+    })
+
+    // Zero service fee produces exact court price on online checkout.
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+    demoStore.setBookingFee(DEMO_CLUB_ID, 0)
+    signIn(MEMBER)
+    const freeFeeHold = hold(18)
+    expect(freeFeeHold).toMatchObject({ amount: 500, service_fee: 0 })
   })
 })

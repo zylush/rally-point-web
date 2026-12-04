@@ -243,4 +243,26 @@ describe('PaymentConfirmations', () => {
     await waitFor(() => expect(screen.queryByText('Loading payments to confirm…')).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
   })
+
+  it('shows customer total, club payout, and service fee breakdown when present', async () => {
+    apiMock.paymentsToConfirm.mockResolvedValue([request({ amount: 1015, service_fee: 15 })])
+    render(<PaymentConfirmations venueId="venue-main" />)
+    const card = (await screen.findByRole('heading', { name: 'Mia Member' })).closest('li')!
+    expect(within(card).getByText('Customer pays')).toBeInTheDocument()
+    expect(within(card).getByText('Php 1,015.00', { selector: 'p' })).toBeInTheDocument()
+    expect(within(card).getByText('Php 1,015.00', { selector: 'dd' })).toHaveClass('text-ok')
+    expect(within(card).getByText('Club receives')).toBeInTheDocument()
+    expect(within(card).getByText('Php 1,000.00')).toBeInTheDocument()
+    expect(within(card).getByText('Service fee')).toBeInTheDocument()
+    expect(within(card).getByText('Php 15.00')).toBeInTheDocument()
+  })
+
+  it('omits the fee breakdown on legacy payment requests without a service fee', async () => {
+    render(<PaymentConfirmations venueId="venue-main" />)
+    const card = (await screen.findByRole('heading', { name: 'Mia Member' })).closest('li')!
+    expect(within(card).getByText('Php 1,000.00')).toBeInTheDocument()
+    expect(within(card).queryByText('Customer pays')).not.toBeInTheDocument()
+    expect(within(card).queryByText('Club receives')).not.toBeInTheDocument()
+    expect(within(card).queryByText('Service fee')).not.toBeInTheDocument()
+  })
 })

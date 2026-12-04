@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  bookingFeeBreakdown,
   CLUB_CLOSE_HOUR,
   CLUB_OPEN_HOUR,
+  DEFAULT_BOOKING_FEE,
   fmtDate,
   fmtDateTime,
   fmtTime,
@@ -11,6 +13,7 @@ import {
   parseQrPayload,
   peso,
   qrPayload,
+  quoteBookingFees,
   ymdLocal,
 } from './types'
 
@@ -45,5 +48,19 @@ describe('shared formatting and QR helpers', () => {
     const range = localRangeISO('2026-09-20', CLUB_OPEN_HOUR, 2)
     expect(new Date(range.end_at).getTime() - new Date(range.start_at).getTime()).toBe(2 * 3600000)
     expect(CLUB_CLOSE_HOUR).toBeGreaterThan(CLUB_OPEN_HOUR)
+  })
+
+  it('quotes and extracts booking fee breakdowns cleanly', () => {
+    expect(DEFAULT_BOOKING_FEE).toBe(15)
+    expect(quoteBookingFees(500)).toEqual({ courtFee: 500, serviceFee: 15, total: 515 })
+    expect(quoteBookingFees(1000)).toEqual({ courtFee: 1000, serviceFee: 15, total: 1015 })
+    expect(quoteBookingFees(400, 25)).toEqual({ courtFee: 400, serviceFee: 25, total: 425 })
+    expect(quoteBookingFees(500, 0)).toEqual({ courtFee: 500, serviceFee: 0, total: 500 })
+
+    expect(bookingFeeBreakdown({ amount: 515, service_fee: 15 })).toEqual({ courtFee: 500, serviceFee: 15, total: 515 })
+    expect(bookingFeeBreakdown({ amount: 825, service_fee: 25 })).toEqual({ courtFee: 800, serviceFee: 25, total: 825 })
+    expect(bookingFeeBreakdown({ amount: 500 })).toEqual({ courtFee: 500, serviceFee: 0, total: 500 })
+    expect(bookingFeeBreakdown({ amount: 500, service_fee: 0 })).toEqual({ courtFee: 500, serviceFee: 0, total: 500 })
+    expect(bookingFeeBreakdown({ amount: 10, service_fee: 25 })).toEqual({ courtFee: 0, serviceFee: 10, total: 10 })
   })
 })

@@ -48,6 +48,7 @@ const live = vi.hoisted(() => {
   const calls: Array<{ table: string; op: string; args: unknown[] }> = []
   let failNext: { table: string; error: Error; op?: string } | null = null
   let failRpc: { name: string; error: Error } | null = null
+  let customTransactions: unknown[] | null = null
 
   function responseFor(query: { table: string; op: string; filters: unknown[][] }, terminal: 'query' | 'single' | 'maybeSingle') {
     const { table, op } = query
@@ -67,7 +68,7 @@ const live = vi.hoisted(() => {
     if (table === 'courts') return { data: [court], error: null }
     if (table === 'court_sessions') return { data: [session], error: null }
     if (table === 'bookings') return { data: [{ ...booking, status: 'confirmed' }], error: null }
-    if (table === 'transactions') return { data: [transaction], error: null }
+    if (table === 'transactions') return { data: customTransactions ?? [transaction], error: null }
     if (table === 'notifications') return { data: [notification], error: null }
     if (table === 'checkins') return { data: [checkin], error: null }
     if (table === 'walkins') return { data: walkin, error: null }
@@ -171,9 +172,10 @@ const live = vi.hoisted(() => {
 
   return {
     from, rpc, calls, clubId, venueId, member, venue, court, session, booking, profile, transaction, notification, checkin, walkin, openPlay, signup,
-    reset: () => { calls.length = 0; failNext = null; failRpc = null; rpc.mockImplementation(defaultRpc) },
+    reset: () => { calls.length = 0; failNext = null; failRpc = null; customTransactions = null; rpc.mockImplementation(defaultRpc) },
     setFailure: (table: string, error: Error, op?: string) => { failNext = { table, error, op } },
     setRpcFailure: (name: string, error: Error) => { failRpc = { name, error } },
+    setTransactions: (rows: unknown[] | null) => { customTransactions = rows },
   }
 })
 
@@ -254,6 +256,36 @@ describe('api live tenant adapter', () => {
       coach_photo_url: null,
       rate: 600,
     })
+  })
+
+  it('passes a refused coach request on as an Error in the function’s own words', async () => {
+    const [slot] = await api.memberListCoachSlots('2099-09-20T00:00:00.000Z', '2099-09-21T00:00:00.000Z')
+    const refusal = 'You have 3 coach requests waiting for an answer. Cancel one, or wait for a coach to answer, before you ask for another time.'
+    // PostgREST hands back a plain object, not an Error.
+    live.rpc.mockImplementationOnce(async () => ({ data: null, error: { code: '55000', message: refusal, details: null, hint: null } }))
+    const asking = api.memberRequestCoachSlot({ slot, student_count: 1, message: '' })
+    await expect(asking).rejects.toBeInstanceOf(Error)
+    await expect(asking).rejects.toThrow(refusal)
+    live.rpc.mockImplementationOnce(async () => ({ data: null, error: { code: '42501', message: 'Your account at this club is on hold. Ask the desk.' } }))
+    await expect(api.memberRequestCoachSlot({ slot, student_count: 1, message: '' }))
+      .rejects.toMatchObject({ message: 'Your account at this club is on hold. Ask the desk.', code: '42501' })
+  })
+
+  it('passes coach refusals on as Errors in the functions’ own words', async () => {
+    const closed = 'This lesson request is closed, so no new messages can be sent.'
+    live.rpc.mockImplementationOnce(async () => ({ data: null, error: { code: '55000', message: closed } }))
+    const sending = api.coachSendRequestMessage('request-1', 'Hello')
+    await expect(sending).rejects.toBeInstanceOf(Error)
+    await expect(sending).rejects.toThrow(closed)
+    live.rpc.mockImplementationOnce(async () => ({ data: null, error: { code: '55000', message: 'This conversation has reached the limit of 200 messages.' } }))
+    await expect(api.coachSendRequestMessage('request-1', 'Hello')).rejects.toThrow('This conversation has reached the limit of 200 messages.')
+    live.rpc.mockImplementationOnce(async () => ({ data: null, error: { code: 'P0002', message: 'Coaching request not found' } }))
+    await expect(api.coachRespondToBookingRequest('request-1', true)).rejects.toMatchObject({ message: 'Coaching request not found', code: 'P0002' })
+    live.rpc.mockImplementationOnce(async () => ({ data: null, error: { code: '42501', message: 'This coach profile is not available to your account' } }))
+    await expect(api.coachUpsertBookingSlot({
+      coach_id: 'coach-live', starts_at: '2099-09-20T12:00:00.000Z', ends_at: '2099-09-20T13:00:00.000Z',
+      lesson_type: 'private', pricing_model: 'per_session', rate: 600, max_students: 1,
+    })).rejects.toThrow('This coach profile is not available to your account')
   })
 
   it('lists public coaches across clubs from list_public_coaches and resolves photos and numbers', async () => {
@@ -490,6 +522,17 @@ describe('api live tenant adapter', () => {
     expect((await api.checkInByQr('RP-LIVE')).member.id).toBe(live.member.id)
   })
 
+  it('coerces string amount and service_fee on live transactions', async () => {
+    live.setTransactions([
+      { ...live.transaction, amount: '615.00', service_fee: '15.00' },
+    ])
+    const [tx] = await api.transactions('staff-live', 'staff')
+    expect(tx.amount).toBe(615)
+    expect(tx.service_fee).toBe(15)
+    expect(typeof tx.amount).toBe('number')
+    expect(typeof tx.service_fee).toBe('number')
+  })
+
   it('surfaces every live read failure instead of returning partial operational data', async () => {
     const cases: Array<[string, string, () => Promise<unknown>]> = [
       ['venues', 'venues failed', () => api.listAllVenues()],
@@ -599,9 +642,11 @@ describe('api live club context', () => {
     await expect(api.provisionClub({ ...input, booking_fee: 12.345 })).rejects.toThrow('Enter the booking fee in pesos and centavos')
     await expect(api.provisionClub({ ...input, booking_fee: Number.NaN })).rejects.toThrow('The booking fee must be between 0 and 10,000 pesos')
     expect(live.calls.filter((call) => call.op === 'platform_provision_club')).toEqual([])
-    // No fee asked for, no second call.
-    await api.provisionClub({ ...input, booking_fee: 0 })
+    // Leaving the default fee (15) avoids a second call; setting 0 overrides it explicitly.
+    await api.provisionClub({ ...input, booking_fee: 15 })
     expect(live.calls.some((call) => call.op === 'platform_set_booking_fee')).toBe(false)
+    await api.provisionClub({ ...input, booking_fee: 0 })
+    expect(live.calls).toContainEqual({ table: 'rpc', op: 'platform_set_booking_fee', args: [{ p_club_id: 'club-new', p_fee: 0 }] })
   })
 
   it('sends platform changes to the audited platform functions', async () => {

@@ -37,9 +37,11 @@ import type {
 import {
   APP_TIME_ZONE,
   BOOKING_HOLD_MINUTES,
+  bookingFeeBreakdown,
   CLUB_CLOSE_HOUR,
   CLUB_OPEN_HOUR,
   CONFIRM_PAYMENT_MINUTES,
+  DEFAULT_BOOKING_FEE,
   appHour,
   checkoutState,
   courtRateFor,
@@ -50,6 +52,7 @@ import {
   hasActiveMembership,
   hourLabel,
   peso,
+  quoteBookingFees,
   ymdLocal,
 } from '../types'
 
@@ -238,6 +241,46 @@ function timeRange(booking: Pick<Booking, 'start_at' | 'end_at'>) {
 
 function hoursWord(hours: number) {
   return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+}
+
+/** Itemized court booking fee, service fee (when non-zero), and highlighted total. */
+function FeeBreakdownList({
+  courtFee,
+  serviceFee,
+  total,
+  courtDetail,
+  totalLabel,
+  totalClassName = 'text-subtitle font-extrabold text-ok',
+}: {
+  courtFee: number
+  serviceFee: number
+  total: number
+  courtDetail?: string
+  totalLabel: string
+  totalClassName?: string
+}) {
+  return (
+    <dl className="space-y-1.5 text-body">
+      {serviceFee > 0 ? (
+        <>
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">
+              Court booking fee{courtDetail ? ` (${courtDetail})` : ''}
+            </dt>
+            <dd className="text-right font-semibold tabular-nums text-ink">{peso(courtFee)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">Service fee</dt>
+            <dd className="text-right font-semibold tabular-nums text-ink">{peso(serviceFee)}</dd>
+          </div>
+        </>
+      ) : null}
+      <div className={`flex items-baseline justify-between gap-3 ${serviceFee > 0 ? 'border-t border-line pt-2' : ''}`}>
+        <dt className="font-semibold text-ink">{totalLabel}</dt>
+        <dd className={`text-right tabular-nums ${totalClassName}`}>{peso(total)}</dd>
+      </div>
+    </dl>
+  )
 }
 
 /** The time now, updated every second, for the countdowns. */
@@ -497,6 +540,7 @@ export function MemberBook() {
   }, [routeClubSlug, days])
   const [dateYmd, setDateYmd] = useState(() => savedIntent?.dateYmd ?? days[0].ymd)
   const [clubName, setClubName] = useState<string | null>(null)
+  const [clubBookingFee, setClubBookingFee] = useState<number>(DEFAULT_BOOKING_FEE)
   const [venues, setVenues] = useState<Venue[]>([])
   // A club page can open this screen on one of its venues and courts.
   const [venueId, setVenueId] = useState(() => {
@@ -647,7 +691,12 @@ export function MemberBook() {
           const needsJoin = isPlayerUser && activeClub?.slug !== routeClubSlug
           if (!isPlayerUser || (needsJoin && typeof joinClub !== 'function')) {
             // Visitors (and accounts that cannot book) see the club's public times.
-            const detail = typeof api.publicClubDetail === 'function' ? await api.publicClubDetail(routeClubSlug) : null
+            const [detail, fee] = await Promise.all([
+              typeof api.publicClubDetail === 'function' ? api.publicClubDetail(routeClubSlug) : Promise.resolve(null),
+              typeof api.clubBookingFee === 'function'
+                ? api.clubBookingFee(routeClubSlug).catch(() => DEFAULT_BOOKING_FEE)
+                : Promise.resolve(DEFAULT_BOOKING_FEE),
+            ])
             if (!active) return
             if (!detail) {
               setClubMissing(true)
@@ -655,6 +704,7 @@ export function MemberBook() {
               return
             }
             setClubName(detail.name)
+            setClubBookingFee(fee)
             const publicVenues: Venue[] = detail.venues.map((v) => ({
               id: v.id,
               club_id: routeClubSlug,
@@ -685,12 +735,17 @@ export function MemberBook() {
         }
 
         if (!user) return
-        const [m, accessibleVenues] = await Promise.all([
+        const feeSlug = routeClubSlug ?? activeClub?.slug ?? null
+        const [m, accessibleVenues, fee] = await Promise.all([
           api.memberForUser(user.id),
           typeof api.listVenues === 'function' ? api.listVenues(user.id, user.role) : Promise.resolve([] as Venue[]),
+          typeof api.clubBookingFee === 'function'
+            ? api.clubBookingFee(feeSlug).catch(() => DEFAULT_BOOKING_FEE)
+            : Promise.resolve(DEFAULT_BOOKING_FEE),
         ])
         if (!active) return
         setClubName((current) => joinedName ?? activeClub?.name ?? current)
+        setClubBookingFee(fee)
         setMember(m)
         setVenues(accessibleVenues)
         setVenueId((current) =>
@@ -786,21 +841,15 @@ export function MemberBook() {
 
   /**
    * Emails the receipt once the club has confirmed a booking. Each booking is sent once, and
-   * a failure never undoes the booking.
+   * a failure never undoes the booking. The email service reads the booking itself (club,
+   * location, GCash reference) and sends it only to this account's own address.
    */
   async function sendConfirmationEmail(done: Booking) {
     if (!user?.email || emailedRef.current.has(done.id)) return
     emailedRef.current.add(done.id)
     if (typeof api.sendBookingConfirmationEmail !== 'function') return
     try {
-      const venueObj = venues.find((v) => v.id === (done.venue_id ?? venueId))
-      const receipt = await api.sendBookingConfirmationEmail({
-        // The receipt shows the GCash reference the player sent.
-        booking: { ...done, payment_ref: done.payment_ref ?? done.payment_reference ?? null },
-        clubName: clubName ?? activeClub?.name ?? 'bRineLy',
-        venueName: venueObj?.name,
-        recipientEmail: user.email,
-      })
+      const receipt = await api.sendBookingConfirmationEmail({ booking: done, recipientEmail: user.email })
       if (receipt?.sent && receipt.preview) setEmailReceipt({ bookingId: done.id, text: receipt.preview })
     } catch {
       // Email receipt failures never roll back a confirmed booking.
@@ -932,7 +981,8 @@ export function MemberBook() {
   // Members with an active membership pay the court's member rate; players pay the regular rate.
   const rate = selectedCourt ? courtRateFor(selectedCourt.court, member) : 0
   const isMember = hasActiveMembership(member)
-  const total = rate * hours
+  const quote = quoteBookingFees(rate * hours, selectedCourt ? clubBookingFee : 0)
+  const total = quote.total
 
   // The player's own booked or held hours on the chosen court and day, so the grid says they are theirs.
   const myHoursOnCourt = useMemo(() => {
@@ -1335,7 +1385,9 @@ export function MemberBook() {
         </section>
       ) : null}
 
-      {step === 'done' && confirmed ? (
+      {step === 'done' && confirmed ? (() => {
+        const confirmedFees = bookingFeeBreakdown(confirmed)
+        return (
         <section className="enter-rise card p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-brand-700">
@@ -1347,7 +1399,19 @@ export function MemberBook() {
           <p className="text-sm text-muted">
             {courtNameOf(confirmed)} · {fmtDateTime(confirmed.start_at)} – {fmtTime(confirmed.end_at)}
           </p>
-          <p className="text-sm font-bold">{peso(confirmed.amount)}</p>
+          {confirmedFees.serviceFee > 0 ? (
+            <div className="rounded-xl border border-line bg-canvas p-3">
+              <FeeBreakdownList
+                courtFee={confirmedFees.courtFee}
+                serviceFee={confirmedFees.serviceFee}
+                total={confirmedFees.total}
+                courtDetail={hoursWord(confirmed.hours)}
+                totalLabel="Total paid"
+              />
+            </div>
+          ) : (
+            <p className="text-sm font-bold">{peso(confirmed.amount)}</p>
+          )}
           <p className="text-sm text-ink">
             {confirmed.hours === 1 ? 'This hour now shows' : `These ${confirmed.hours} hours now show`} as Booked.
             No refunds.
@@ -1379,9 +1443,12 @@ export function MemberBook() {
             {homeLabel}
           </Link>
         </section>
-      ) : null}
+        )
+      })() : null}
 
-      {step === 'pay' && pending ? (
+      {step === 'pay' && pending ? (() => {
+        const pendingFees = bookingFeeBreakdown(pending)
+        return (
         <section className="enter-rise card max-w-2xl p-4 space-y-4">
           {confirmLeave ? (
             <div role="group" aria-labelledby="leave-checkout-question" className="notice notice-warn space-y-3">
@@ -1427,8 +1494,21 @@ export function MemberBook() {
           </div>
 
           <div className="rounded-xl border-2 border-line bg-canvas p-3">
-            <p className="text-sm font-bold text-ink">Amount to pay</p>
-            <p className="text-heading-1 font-extrabold tabular-nums text-ink">{peso(pending.amount)}</p>
+            {pendingFees.serviceFee > 0 ? (
+              <FeeBreakdownList
+                courtFee={pendingFees.courtFee}
+                serviceFee={pendingFees.serviceFee}
+                total={pendingFees.total}
+                courtDetail={hoursWord(pending.hours)}
+                totalLabel="Amount to pay"
+                totalClassName="text-heading-1 font-extrabold text-ok"
+              />
+            ) : (
+              <>
+                <p className="text-sm font-bold text-ink">Amount to pay</p>
+                <p className="text-heading-1 font-extrabold tabular-nums text-ink">{peso(pending.amount)}</p>
+              </>
+            )}
           </div>
 
           {holdEnds != null ? <HoldCountdown endsAt={holdEnds} /> : null}
@@ -1499,9 +1579,12 @@ export function MemberBook() {
             </button>
           </form>
         </section>
-      ) : null}
+        )
+      })() : null}
 
-      {step === 'waiting' && pending ? (
+      {step === 'waiting' && pending ? (() => {
+        const waitingFees = bookingFeeBreakdown(pending)
+        return (
         <section className="enter-rise card p-4 space-y-4">
           <div className="flex items-center gap-2 text-brand-800">
             <Hourglass size={22} aria-hidden />
@@ -1510,11 +1593,24 @@ export function MemberBook() {
           <p className="text-body text-ink">
             The club is checking that your payment arrived. This screen updates by itself.
           </p>
-          <div className="rounded-xl border-2 border-line p-3 space-y-1">
-            <p className="font-bold text-ink">{courtNameOf(pending)} · {fmtDate(pending.start_at)}</p>
-            <p className="text-sm text-ink">
-              {timeRange(pending)} · {hoursWord(pending.hours)} · {peso(pending.amount)}
-            </p>
+          <div className="rounded-xl border-2 border-line p-3 space-y-2">
+            <div>
+              <p className="font-bold text-ink">{courtNameOf(pending)} · {fmtDate(pending.start_at)}</p>
+              <p className="text-sm text-ink">
+                {timeRange(pending)} · {hoursWord(pending.hours)}{waitingFees.serviceFee === 0 ? ` · ${peso(pending.amount)}` : ''}
+              </p>
+            </div>
+            {waitingFees.serviceFee > 0 ? (
+              <div className="border-t border-line pt-2">
+                <FeeBreakdownList
+                  courtFee={waitingFees.courtFee}
+                  serviceFee={waitingFees.serviceFee}
+                  total={waitingFees.total}
+                  courtDetail={hoursWord(pending.hours)}
+                  totalLabel="Amount sent"
+                />
+              </div>
+            ) : null}
           </div>
           {pending.payment_reference ? (
             <div>
@@ -1535,7 +1631,8 @@ export function MemberBook() {
             </Link>
           </div>
         </section>
-      ) : null}
+        )
+      })() : null}
 
       {step === 'pick' && clubMissing ? (
         <section className="card p-5 space-y-2">
@@ -1825,11 +1922,16 @@ export function MemberBook() {
                       <dt className="text-muted">Time</dt>
                       <dd className="text-right font-semibold text-ink" aria-live={wideScreen ? 'polite' : undefined}>{selectionLabel}</dd>
                     </div>
-                    <div className="flex justify-between gap-3 border-t border-line pt-2">
-                      <dt className="text-muted">Total</dt>
-                      <dd className="text-right font-semibold tabular-nums text-ink">{peso(total)}</dd>
-                    </div>
                   </dl>
+                  <div className="border-t border-line pt-2">
+                    <FeeBreakdownList
+                      courtFee={quote.courtFee}
+                      serviceFee={quote.serviceFee}
+                      total={quote.total}
+                      courtDetail={selectedCourt ? `${peso(rate)} × ${hoursWord(hours)}` : undefined}
+                      totalLabel="Total to pay"
+                    />
+                  </div>
                   <p className="text-body text-muted">
                     {isMember ? 'You pay the member rate where a court has one.' : 'You pay the regular rate. Members pay less where a court has a member rate.'}
                   </p>
@@ -1901,6 +2003,11 @@ export function MemberBook() {
                           <p className="text-subtitle font-semibold tabular-nums text-ink">
                             {compactRange(startHour, startHour + hours)} · {peso(total)}
                           </p>
+                          {quote.serviceFee > 0 ? (
+                            <p className="truncate text-caption tabular-nums text-muted">
+                              Court {peso(quote.courtFee)} + {peso(quote.serviceFee)} service fee
+                            </p>
+                          ) : null}
                         </>
                       ) : (
                         <p id="book-pick-hint" className="text-body font-semibold text-ink">Pick your hours to continue</p>
@@ -1938,6 +2045,7 @@ export function MemberBook() {
                 const opening = resumingId === b.id
                 const isBooked = b.status === 'confirmed'
                 const ref = b.payment_reference ?? b.payment_ref
+                const rowFees = bookingFeeBreakdown(b)
                 const tone = isBooked
                   ? 'pill-ok'
                   : state === 'holding' || state === 'awaiting_confirmation'
@@ -1952,11 +2060,16 @@ export function MemberBook() {
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
                         <span className={`pill ${tone}`}>{bookingStatusWord(b)}</span>
                         <span>{hoursWord(b.hours)}</span>
+                        {rowFees.serviceFee > 0 ? (
+                          <span className="tabular-nums">
+                            Court {peso(rowFees.courtFee)} + {peso(rowFees.serviceFee)} service fee
+                          </span>
+                        ) : null}
                         {isBooked ? <span className="font-semibold text-amber-900">No refund</span> : null}
                         {ref ? <span>Ref {ref}</span> : null}
                       </div>
                     </div>
-                    <p className="font-bold text-sm whitespace-nowrap">{peso(b.amount)}</p>
+                    <p className="font-bold text-sm tabular-nums whitespace-nowrap">{peso(b.amount)}</p>
                     {canPay || canCheck ? (
                       <button
                         type="button"

@@ -61,4 +61,19 @@ export const releaseApprovals = Object.freeze({
   // staging passed (all checks, isolation 55/55 with two_club_isolation_flat_fee.sql, local build
   // matches): "yes".
   'flat-booking-fee-20261128': '3057d14d64cd973f331b1648176054e5374c61b4c30adefcf1bf93db61f0a025',
+  // Security review fixes. Owner, 2026-11-28, after the capture (staging-backup-20261128-security-r1),
+  // the restore check and dry run r2 on a restored copy of staging passed (all checks, isolation 55/55
+  // with two_club_isolation_confirmed.sql, local build matches 94a59f137a023599d4b82591222aaeae) and
+  // this manifest was shown: "apply all to staging for now". Applied the same day (marker 94a59f13…).
+  // Note: that manifest hashed scripts/club-platform-staging.mjs and security_fixes_postflight.sql with
+  // CRLF line endings (a git stash during a test check rewrote them); the next commit put them back to
+  // LF, so the repo bytes no longer hash to it. The staging evidence keeps the bytes that were applied,
+  // and the nine migrations were LF and unchanged throughout.
+  'security-fixes-20261128': 'b0af877f893a1dc18c3d173bd56c5b7ac2bdec9ead2395d0014d2af94ac32532',
+  // PR #55 booking fee breakdown. Owner, 2026-12-04, after the capture
+  // (staging-backup-20261204-fee-breakdown-r1), restore check r2 and dry run r2 on a restored copy of
+  // staging passed (all checks, isolation 55/55 with two_club_isolation_service_fee.sql, local build
+  // matches 124ab7191d928ae90f8fa663f9c43465) and this manifest was shown, also confirming the PHP 15
+  // default fee for every club at 0: "yes apply, approve and right".
+  'booking-fee-breakdown-20261204': '37bfaf882d1e4359ccd7fb6c78af6521de3b75b7d31672f00c70c8787f796e4d',
 })

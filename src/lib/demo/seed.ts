@@ -465,7 +465,7 @@ export function seed(): DemoDB {
       club_id: DEMO_CLUB_ID,
       status: 'active',
       commission_rate: 0,
-      booking_fee: 20,
+      booking_fee: 15,
       city: 'General Santos City',
       address: 'General Santos City',
       contact_email: 'gensan@brinely.info',

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -37,6 +37,7 @@ const apiMock = vi.hoisted(() => ({
   createBooking: vi.fn(),
   releaseBookingHold: vi.fn(),
   checkoutPaymentMethods: vi.fn(),
+  clubBookingFee: vi.fn(),
   submitBookingPayment: vi.fn(),
   myBooking: vi.fn(),
   sendBookingConfirmationEmail: vi.fn(),
@@ -88,7 +89,7 @@ const gcash: CheckoutPaymentMethod = {
 const REFERENCE = '1234567890123'
 const held: Booking = {
   id: 'booking-1', court_id: court.id, member_id: member.id, start_at: '2099-09-21T04:00:00.000Z', end_at: '2099-09-21T05:00:00.000Z',
-  hours: 1, amount: 500, status: 'pending_payment', payment_method: null, payment_ref: null, created_at: '2099-09-20T00:00:00.000Z', court,
+  hours: 1, amount: 515, service_fee: 15, status: 'pending_payment', payment_method: null, payment_ref: null, created_at: '2099-09-20T00:00:00.000Z', court,
   hold_expires_at: new Date(Date.now() + 15 * 60000).toISOString(),
 }
 function sent(): Booking {
@@ -159,6 +160,7 @@ beforeEach(() => {
   apiMock.createBooking.mockResolvedValue(held)
   apiMock.releaseBookingHold.mockResolvedValue(undefined)
   apiMock.checkoutPaymentMethods.mockResolvedValue([gcash])
+  apiMock.clubBookingFee.mockResolvedValue(15)
   apiMock.submitBookingPayment.mockImplementation(async () => sent())
   apiMock.myBooking.mockImplementation(async () => sent())
   apiMock.sendBookingConfirmationEmail.mockResolvedValue({ sent: false })
@@ -175,7 +177,7 @@ describe('visitor log-in during booking', () => {
     await user.click(await screen.findByRole('button', { name: /^12:00 PM/ }))
     await user.click(screen.getByRole('button', { name: /^Continue/ }))
     const sheet = await screen.findByRole('dialog', { name: /Log in to book at Rally Point Davao/ })
-    expect(within(sheet).getByText(/^Court B · .+ · 12:00 PM–1:00 PM · Php 500\.00$/)).toBeInTheDocument()
+    expect(within(sheet).getByText(/^Court B · .+ · 12:00 PM–1:00 PM · Php 515\.00$/)).toBeInTheDocument()
   })
 })
 
@@ -209,7 +211,13 @@ describe('booking steps on the booking screen', () => {
     expect(summary.getByText('Tap the hours you want')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^12:00 PM/ }))
     expect(summary.getByText('12:00 PM – 1:00 PM · 1 hour')).toBeInTheDocument()
+    expect(summary.getByText('Court booking fee (Php 500.00 × 1 hour)')).toBeInTheDocument()
+    expect(summary.getByText('Service fee')).toBeInTheDocument()
+    expect(summary.getByText('Total to pay')).toBeInTheDocument()
     expect(summary.getByText('Php 500.00')).toBeInTheDocument()
+    expect(summary.getByText('Php 15.00')).toBeInTheDocument()
+    expect(summary.getByText('Php 515.00')).toBeInTheDocument()
+    expect(screen.queryByText(/Super Admin earns/i)).not.toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /^Continue/ })).toHaveLength(1)
     expect(summary.getByRole('button', { name: /^Continue/ })).toBeEnabled()
     // Dates, courts and picked hours are toggles that say which one is picked.
@@ -235,6 +243,7 @@ describe('picking hours by tapping slots', () => {
     await user.click(screen.getByRole('button', { name: /^1:00 PM/ }))
     expect(summary.getByText('12:00 PM – 2:00 PM · 2 hours')).toBeInTheDocument()
     expect(summary.getByText('Php 1,000.00')).toBeInTheDocument()
+    expect(summary.getByText('Php 1,015.00')).toBeInTheDocument()
 
     // The hour before the pick joins it too.
     await user.click(screen.getByRole('button', { name: /^11:00 AM/ }))
@@ -246,6 +255,7 @@ describe('picking hours by tapping slots', () => {
     expect(pressed(/^3:00 PM/)).toBe('true')
     expect(summary.getByText('11:00 AM – 4:00 PM · 5 hours')).toBeInTheDocument()
     expect(summary.getByText('Php 2,500.00')).toBeInTheDocument()
+    expect(summary.getByText('Php 2,515.00')).toBeInTheDocument()
 
     // Tapping an end hour removes it.
     await user.click(screen.getByRole('button', { name: /^3:00 PM/ }))
@@ -355,7 +365,7 @@ describe('booking screen dead ends', () => {
     const qr = screen.getByRole('img', { name: 'GCash QR code to pay Rally Point Gensan' })
     expect(qr).toHaveAttribute('src', gcash.qr_url)
     fireEvent.error(qr)
-    expect(screen.getByText('The QR code did not load. Send Php 500.00 to the number below.')).toBeInTheDocument()
+    expect(screen.getByText('The QR code did not load. Send Php 515.00 to the number below.')).toBeInTheDocument()
     expect(screen.getByText('0917 123 4567')).toBeInTheDocument()
   })
 
@@ -486,7 +496,8 @@ describe('picking a time', () => {
       expect(within(bar).getByRole('button', { name: 'Continue' })).toHaveAttribute('aria-describedby', 'book-pick-hint')
 
       fireEvent.click(screen.getByRole('button', { name: '12:00 PM' }))
-      expect(within(bar).getByText('12:00–1:00 PM · Php 500.00')).toBeInTheDocument()
+      expect(within(bar).getByText('12:00–1:00 PM · Php 515.00')).toBeInTheDocument()
+      expect(within(bar).getByText('Court Php 500.00 + Php 15.00 service fee')).toBeInTheDocument()
       expect(within(bar).queryByText('Pick your hours to continue')).not.toBeInTheDocument()
       // One Continue on the screen, in the bar; the summary card keeps the details.
       expect(screen.getAllByRole('button', { name: /^Continue/ })).toHaveLength(1)
@@ -646,5 +657,64 @@ describe('checkout', () => {
     await user.click(screen.getByRole('button', { name: 'Release and change time' }))
     expect(apiMock.releaseBookingHold).toHaveBeenCalledWith(held.id)
     expect(await screen.findByText(/Available times/)).toBeInTheDocument()
+  })
+
+  it('shows itemized fees on checkout, waiting, confirmed receipt, and Your bookings without platform-earnings text', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      authState.user = memberUser
+      apiMock.myBookings.mockResolvedValue([held])
+      apiMock.myBooking
+        .mockResolvedValueOnce(sent())
+        .mockResolvedValue({ ...sent(), status: 'confirmed' })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      renderOwnClub()
+
+      expect(await screen.findByText('Court Php 500.00 + Php 15.00 service fee')).toBeInTheDocument()
+      await user.click(await screen.findByRole('button', { name: /^12:00 PM/ }))
+      await user.click(screen.getByRole('button', { name: /^Continue · Php 515\.00$/ }))
+      expect(await screen.findByText('Checkout')).toBeInTheDocument()
+      expect(screen.getByText('Court booking fee (1 hour)')).toBeInTheDocument()
+      expect(screen.getByText('Service fee')).toBeInTheDocument()
+      expect(screen.getByText('Amount to pay')).toBeInTheDocument()
+      expect(screen.getByText('Php 515.00', { selector: 'dd' })).toHaveClass('text-ok')
+      expect(screen.queryByText(/Super Admin earns/i)).not.toBeInTheDocument()
+
+      await sendReference(user)
+      expect(await screen.findByRole('heading', { name: 'Waiting for the club to confirm' })).toBeInTheDocument()
+      expect(screen.getByText('Court booking fee (1 hour)')).toBeInTheDocument()
+      expect(screen.getByText('Service fee')).toBeInTheDocument()
+      expect(screen.getByText('Amount sent')).toBeInTheDocument()
+      expect(screen.getByText('Php 515.00', { selector: 'dd' })).toHaveClass('text-ok')
+      expect(screen.queryByText(/Super Admin earns/i)).not.toBeInTheDocument()
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+      expect(await screen.findByText('Booking confirmed')).toBeInTheDocument()
+      expect(screen.getByText('Court booking fee (1 hour)')).toBeInTheDocument()
+      expect(screen.getByText('Service fee')).toBeInTheDocument()
+      expect(screen.getByText('Total paid')).toBeInTheDocument()
+      expect(screen.getByText('Php 515.00', { selector: 'dd' })).toHaveClass('text-ok')
+      expect(screen.queryByText(/Super Admin earns/i)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hides the Service fee row cleanly when a club booking fee is 0', async () => {
+    authState.user = memberUser
+    apiMock.clubBookingFee.mockResolvedValue(0)
+    apiMock.createBooking.mockResolvedValue({ ...held, amount: 500, service_fee: 0 })
+    const user = userEvent.setup()
+    renderOwnClub()
+
+    const summary = within(await screen.findByRole('complementary', { name: 'Your booking' }))
+    await user.click(screen.getByRole('button', { name: /^12:00 PM/ }))
+    expect(summary.getByText('Total to pay')).toBeInTheDocument()
+    expect(summary.getByText('Php 500.00')).toBeInTheDocument()
+    expect(summary.queryByText('Service fee')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Continue/ }))
+    expect(await screen.findByText('Amount to pay')).toBeInTheDocument()
+    expect(screen.queryByText('Service fee')).not.toBeInTheDocument()
   })
 })

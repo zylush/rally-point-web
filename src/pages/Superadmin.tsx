@@ -38,7 +38,7 @@ import type {
   SupportSession,
   SupportSnapshot,
 } from '../types'
-import { fmtDate, fmtDateTime, fmtTime, peso } from '../types'
+import { DEFAULT_BOOKING_FEE, fmtDate, fmtDateTime, fmtTime, peso } from '../types'
 
 export type SuperadminSection = 'overview' | 'analytics' | 'clubs' | 'ledger' | 'requests'
 
@@ -1515,7 +1515,7 @@ const emptySetup: ProvisionClubInput = {
   address: '',
   contact_email: '',
   contact_phone: '',
-  booking_fee: 0,
+  booking_fee: DEFAULT_BOOKING_FEE,
   court_count: 2,
 }
 

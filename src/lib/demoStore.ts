@@ -2,7 +2,7 @@ import type {
   CheckoutPaymentMethod, Court, CourtInput, MyClub, Profile, PublicClub, PublicClubDetail, PublicClubListing, PublicClubProfile,
   StaffVenueGrant, Venue, VenueLocationInput,
 } from '../types'
-import { isCourtType } from '../types'
+import { DEFAULT_BOOKING_FEE, isCourtType } from '../types'
 import { daysFromNow, todayISO, uid } from './demo/common'
 import { getDemoPassword, normalizeDemoEmail, resetDemoPasswords, setDemoPassword } from './demo/credentials'
 import type { DemoDB } from './demo/model'
@@ -168,6 +168,16 @@ export const demoStore = {
   publicClub(slug: string): PublicClub | null {
     const club = activeClubBySlug(load(), slug)
     return club ? { id: club.id, slug: club.slug, name: club.name } : null
+  },
+  /** Mirrors public.get_public_club_booking_fee: flat service fee added to online bookings for an active club. */
+  publicClubBookingFee(slug?: string | null): number {
+    const db = load()
+    const clean = slug?.trim()
+    const club = clean ? bookableClubBySlug(db, clean) : activeClub(db)
+    if (!club) return DEFAULT_BOOKING_FEE
+    const account = db.clubAccounts.find((row) => row.club_id === club.id)
+    if (account && account.status !== 'active') return DEFAULT_BOOKING_FEE
+    return account?.booking_fee ?? DEFAULT_BOOKING_FEE
   },
   /** A signed-in player joins another active club on sign-up terms. Repeating it changes nothing. */
   joinClub(userId: string, slug: string): string {

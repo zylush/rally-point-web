@@ -187,6 +187,19 @@ describe('range reads (live)', () => {
     expect(result.every((tx) => tx.amount === 1)).toBe(true)
   })
 
+  it('selects and coerces service_fee on transactionsBetween', async () => {
+    live.tables.set('transactions', [
+      { id: 'tx-fee', club_id: live.clubId, venue_id: null, member_id: 'm', amount: '515.00', service_fee: '15.00', type: 'booking', description: 'Court A', verification_status: 'unverified', created_at: '2026-11-01T00:00:00.000Z' },
+    ])
+    const [tx] = await api.transactionsBetween('2026-10-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z')
+    expect(tx).toMatchObject({ id: 'tx-fee', amount: 515, service_fee: 15 })
+    expect(live.calls).toContainEqual({
+      table: 'transactions',
+      op: 'select',
+      args: ['id, club_id, venue_id, member_id, amount, service_fee, type, description, verification_status, created_at'],
+    })
+  })
+
   it("reads only the active club's commission lines, as numbers", async () => {
     live.tables.set('platform_commissions', [{ commission_amount: '12.50', gross_amount: '250.00', created_at: '2026-11-01T00:00:00.000Z' }])
     expect(await api.myClubCommission('2026-10-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z')).toEqual([

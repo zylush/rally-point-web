@@ -72,16 +72,23 @@ describe('demo analytics', () => {
     expect(again.transactions).toEqual(history.transactions)
     expect(again.bookings).toEqual(history.bookings)
 
-    // Ledger lines follow the court-time charges; each booking carries its club's flat fee
-    // (20 pesos at Gensan, 25 at Davao) and an extension carries none.
+    // Ledger lines follow court-time charges; each online booking adds its club's flat fee on top
+    // (15 pesos at Gensan, 25 at Davao) while desk rentals and extensions carry none.
     const courtTime = history.transactions.filter((tx) => ['booking', 'court_rental', 'extension'].includes(tx.type))
     expect(history.commissions).toHaveLength(courtTime.length)
     const typeOf = new Map(history.transactions.map((tx) => [tx.id, tx.type]))
-    const feeOf = (clubId: string) => history.commissions.filter((line) => line.club_id === clubId && typeOf.get(line.transaction_id) !== 'extension')
+    const feeOf = (clubId: string) => history.commissions.filter((line) => line.club_id === clubId && typeOf.get(line.transaction_id) === 'booking')
     expect(feeOf(DEMO_CLUB_ID).length).toBeGreaterThan(0)
-    expect(feeOf(DEMO_CLUB_ID).every((line) => line.commission_amount === 20 && line.club_net_amount === line.gross_amount - 20)).toBe(true)
-    expect(feeOf(DEMO_DAVAO_CLUB_ID).every((line) => line.commission_amount === 25)).toBe(true)
+    expect(feeOf(DEMO_CLUB_ID).every((line) => line.commission_amount === 15 && line.club_net_amount === line.gross_amount - 15 && line.club_net_amount % 50 === 0)).toBe(true)
+    expect(feeOf(DEMO_DAVAO_CLUB_ID).every((line) => line.commission_amount === 25 && line.club_net_amount === line.gross_amount - 25)).toBe(true)
+    expect(history.commissions.filter((line) => typeOf.get(line.transaction_id) === 'court_rental').every((line) => line.commission_amount === 0 && line.club_net_amount === line.gross_amount)).toBe(true)
     expect(history.commissions.filter((line) => typeOf.get(line.transaction_id) === 'extension').every((line) => line.commission_amount === 0)).toBe(true)
+    const onlineBookings = history.bookings.filter((booking) => booking.payment_method === 'gcash')
+    const deskBookings = history.bookings.filter((booking) => !booking.payment_method)
+    expect(onlineBookings.length).toBeGreaterThan(0)
+    expect(deskBookings.length).toBeGreaterThan(0)
+    expect(onlineBookings.every((booking) => booking.service_fee === (booking.club_id === DEMO_CLUB_ID ? 15 : 25))).toBe(true)
+    expect(deskBookings.every((booking) => booking.service_fee === 0)).toBe(true)
 
     // No two kept bookings share a court hour.
     const held = history.bookings.filter((booking) => booking.status !== 'cancelled')
@@ -104,7 +111,8 @@ describe('demo analytics', () => {
     const davaoRecent = recent.top_clubs.find((club) => club.club_id === DEMO_DAVAO_CLUB_ID)!
     expect(davao.gross_amount).toBeGreaterThanOrEqual(davaoRecent.gross)
     expect(davao.entry_count).toBeGreaterThanOrEqual(davaoRecent.lines)
-    expect(demoStore.platformLedger(DEMO_DAVAO_CLUB_ID).slice(0, 2).map((line) => line.commission_amount)).toEqual([0, 25])
+    expect(demoStore.platformLedger(DEMO_DAVAO_CLUB_ID).slice(0, 2).map((line) => line.commission_amount)).toEqual([0, 0])
+    expect(demoStore.platformLedger(DEMO_DAVAO_CLUB_ID).some((line) => line.commission_amount === 25)).toBe(true)
     expect(demoStore.platformOwnerCallRequests()).toEqual([])
     expect(await api.listBookings()).toEqual([])
   })

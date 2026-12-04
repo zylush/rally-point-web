@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoStore } from '../lib/demoStore'
 import { setActiveClubId } from '../lib/clubContext'
-import { ymdLocal } from '../types'
+import { peso, ymdLocal } from '../types'
 import { SuperadminPage } from './Superadmin'
 
 vi.mock('../context/AuthContext', () => ({
@@ -102,6 +102,7 @@ describe('SuperadminPage', () => {
     renderSection('clubs')
     await user.click(await screen.findByRole('button', { name: /Set up a club/ }))
     const dialog = screen.getByRole('dialog', { name: 'Set up a club' })
+    expect(within(dialog).getByLabelText('Booking fee (₱)')).toHaveValue(15)
     await user.type(within(dialog).getByLabelText('Club name'), 'Cebu Hub')
     expect(within(dialog).getByLabelText('Link name')).toHaveValue('cebu-hub')
     await user.click(within(dialog).getByRole('button', { name: 'Set up club' }))
@@ -419,5 +420,39 @@ describe('SuperadminPage', () => {
     askForCall()
     renderSection('overview')
     expect(await screen.findByRole('link', { name: '1 court owner asked for a call' })).toHaveAttribute('href', '/superadmin/requests')
+  })
+
+  it('shows confirmed online booking revenue and itemized payout in platform totals and the fee ledger', async () => {
+    const initialTotal = demoStore
+      .platformClubs()
+      .reduce((sum, club) => sum + club.commission_amount, 0)
+
+    const ymd = ymdLocal(new Date(Date.now() + 2 * 86400000))
+    demoStore.login('member@brinely.info', 'member123')
+    const held = demoStore.createBooking({
+      court_id: 'court_2',
+      member_id: 'mem_001',
+      dateYmd: ymd,
+      startHour: 11,
+      hours: 1,
+      user_id: 'user_member',
+      checkoutHold: true,
+    })
+    demoStore.submitBookingPayment({ booking_id: held.id, reference: 'SUPERVISIBLE1' })
+    demoStore.login('staff@brinely.info', 'staff123')
+    demoStore.staffConfirmBookingPayment(held.id)
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+
+    const overview = renderSection('overview')
+    const totals = await screen.findByRole('region', { name: 'Platform totals' })
+    expect(within(totals).getAllByText(peso(initialTotal + 15)).length).toBeGreaterThanOrEqual(1)
+    overview.unmount()
+
+    renderSection('ledger')
+    const bookingLine = await screen.findByText(/Court B booking · GCASH · SUPERVISIBLE1/)
+    const entry = bookingLine.closest('li')!
+    expect(within(entry).getByText('Platform fee Php 15.00')).toBeInTheDocument()
+    expect(within(entry).getByText('Charge Php 515.00')).toBeInTheDocument()
+    expect(within(entry).getByText('Club keeps Php 500.00')).toBeInTheDocument()
   })
 })

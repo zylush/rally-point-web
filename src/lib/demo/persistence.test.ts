@@ -98,7 +98,7 @@ describe('demo persistence normalization', () => {
     expect(normalized.db.commissions).toEqual([])
     expect(normalized.db.auditLog).toEqual([])
     expect(normalized.db.clubAccounts).toEqual([
-      expect.objectContaining({ club_id: 'club_rally_point', status: 'active', commission_rate: 0, booking_fee: 0 }),
+      expect.objectContaining({ club_id: 'club_rally_point', status: 'active', commission_rate: 0, booking_fee: 15 }),
     ])
     expect(normalized.db.clubRoles).toEqual(expect.arrayContaining([
       { club_id: 'club_rally_point', user_id: 'user_admin', role: 'admin', is_active: true },

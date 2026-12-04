@@ -12,7 +12,7 @@ import type { Booking, Court, MembershipType, OwnerCallRequest, OwnerCallStatus,
 import { addDays, phDay, weekdayIndex } from '../analytics'
 import { DEMO_CLUB_ID, DEMO_DAVAO_CLUB_ID } from '../tenant'
 import { activeClubId } from './access'
-import { COMMISSION_TYPES, platformFee, round2 } from './commissions'
+import { COMMISSION_TYPES, DEFAULT_BOOKING_FEE, platformFee, round2 } from './commissions'
 import type { DemoCommission, DemoDB, DemoOwnerCallRequest } from './model'
 import { load } from './persistence'
 import { requirePlatform } from './platform'
@@ -48,7 +48,7 @@ const PLANS: Record<string, ClubPlan> = {
     tag: 'gs',
     days: HISTORY_DAYS,
     courtIds: ['court_1', 'court_2', 'court_3', 'court_4'],
-    bookingFee: 20,
+    bookingFee: 15,
     bookingsPerCourt: 2.6,
     walkInsPerDay: 2.2,
     walkInFee: 350,
@@ -146,7 +146,7 @@ function clubHistory(db: DemoDB, clubId: string, plan: ClubPlan, today: string, 
   const addCharge = (tx: Transaction) => {
     out.transactions.push(tx)
     if (!COMMISSION_TYPES.includes(tx.type)) return
-    const charged = platformFee(tx.type, tx.amount, { booking_fee: plan.bookingFee, commission_rate: 0 })
+    const charged = platformFee(tx.type, tx.amount, { booking_fee: plan.bookingFee, commission_rate: 0 }, tx.service_fee)
     const commission = charged.amount
     out.commissions.push({
       id: `hist_cm_${tx.id}`,
@@ -192,8 +192,10 @@ function clubHistory(db: DemoDB, clubId: string, plan: ClubPlan, today: string, 
 
       const member = pick(rand, members)
       const memberRate = member.membership_type && court.member_rate != null && rand() < 0.6
-      const amount = hours * (memberRate ? court.member_rate! : court.hourly_rate)
+      const courtAmount = hours * (memberRate ? court.member_rate! : court.hourly_rate)
       const online = rand() < 0.4
+      const serviceFee = online ? plan.bookingFee : 0
+      const amount = round2(courtAmount + serviceFee)
       const statusRoll = rand()
       const status: Booking['status'] = statusRoll < 0.06 ? 'cancelled' : statusRoll < 0.1 ? 'no_show' : statusRoll < 0.13 ? 'confirmed' : 'completed'
       const startAt = phInstant(day, start)
@@ -210,6 +212,7 @@ function clubHistory(db: DemoDB, clubId: string, plan: ClubPlan, today: string, 
         end_at: phInstant(day, start + hours),
         hours,
         amount,
+        service_fee: serviceFee,
         status,
         payment_method: online ? 'gcash' : null,
         payment_ref: null,
@@ -229,6 +232,7 @@ function clubHistory(db: DemoDB, clubId: string, plan: ClubPlan, today: string, 
         venue_id: court.venue_id ?? null,
         member_id: member.id,
         amount,
+        ...(online ? { service_fee: serviceFee } : {}),
         type: online ? 'booking' : 'court_rental',
         description: `${court.name} — ${hours} ${hours === 1 ? 'hour' : 'hours'}`,
         created_at: online ? shift(createdAt, 10) : startAt,
@@ -388,7 +392,7 @@ export const analyticsOperations = {
   clubBookingFee(): number {
     const db = load()
     const clubId = activeClubId(db)
-    return db.clubAccounts.find((row) => row.club_id === clubId)?.booking_fee ?? 0
+    return db.clubAccounts.find((row) => row.club_id === clubId)?.booking_fee ?? DEFAULT_BOOKING_FEE
   },
   /**
    * Platform-wide commission lines in [from, to) and owner requests, for the superadmin

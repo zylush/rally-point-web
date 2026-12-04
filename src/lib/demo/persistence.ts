@@ -47,11 +47,11 @@ export function normalizeStored(
     : profiles.filter((profile) => profile.role === 'superadmin').map((profile) => ({ user_id: profile.id, role: 'superadmin' as const }))
   // Every club has an account, as the clubs insert trigger guarantees in the database.
   // Accounts saved before the flat booking fee get the seeded fee and lose the retired percentage,
-  // as migration 20261127110000 does for the database (where every club starts at 0).
+  // as migration 20261127110000 does for the database (and 20261128193000 sets the ₱15 default).
   const storedAccounts: ClubAccount[] = (Array.isArray(withoutLegacy.clubAccounts) ? withoutLegacy.clubAccounts : []).map((account) =>
     typeof account.booking_fee === 'number'
       ? account
-      : { ...account, commission_rate: 0, booking_fee: defaults.clubAccounts.find((row) => row.club_id === account.club_id)?.booking_fee ?? 0 },
+      : { ...account, commission_rate: 0, booking_fee: defaults.clubAccounts.find((row) => row.club_id === account.club_id)?.booking_fee ?? defaults.clubAccounts[0]?.booking_fee ?? 15 },
   )
   const clubAccounts = [
     ...storedAccounts,

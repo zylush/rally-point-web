@@ -1,15 +1,16 @@
 import type { ClubAccount, Transaction } from '../../types'
+import { DEFAULT_BOOKING_FEE } from '../../types'
 import { todayISO, uid } from './common'
 import type { DemoDB } from './model'
 
+export { DEFAULT_BOOKING_FEE }
+
 /** Court time gets a platform ledger line. Walk-ins and membership fees stay with the club. */
 export const COMMISSION_TYPES: ReadonlyArray<Transaction['type']> = ['booking', 'court_rental', 'extension']
-/** Charges that pay the flat booking fee. An extension adds time to a booking that already paid it. */
-export const BOOKING_FEE_TYPES: ReadonlyArray<Transaction['type']> = ['booking', 'court_rental']
+/** Charges that pay the flat booking fee: online court bookings only. Desk walk-in rentals and extensions pay PHP 0. */
+export const BOOKING_FEE_TYPES: ReadonlyArray<Transaction['type']> = ['booking']
 /** The percentage fee is retired; every club starts at 0 (migration 20261127110000). */
 export const DEFAULT_COMMISSION_RATE = 0
-/** Every club starts with no booking fee until the superadmin sets one. */
-export const DEFAULT_BOOKING_FEE = 0
 
 /** Rounds to the centavo, half away from zero (matches Postgres numeric rounding for amounts). */
 export function round2(value: number) {
@@ -33,25 +34,33 @@ export function defaultClubAccount(clubId: string, isActive: boolean, now = toda
 }
 
 /**
- * The platform fee on one charge, as the transactions trigger works it out: the club's flat
- * fee for a booking or desk rental (none for an extension), plus any retired percentage still
- * set, never more than the charge itself.
+ * The platform fee on one charge, as the transactions trigger works it out: any snapshotted
+ * `serviceFeeOverride` from online checkout first, else the club's current flat fee for an online
+ * booking (PHP 0 for desk walk-in rentals and extensions), plus any retired percentage still set,
+ * never more than the charge itself.
  */
-export function platformFee(type: Transaction['type'], amount: number, account: { booking_fee?: number; commission_rate?: number } | undefined) {
-  const fee = BOOKING_FEE_TYPES.includes(type) ? account?.booking_fee ?? DEFAULT_BOOKING_FEE : 0
+export function platformFee(
+  type: Transaction['type'],
+  amount: number,
+  account: { booking_fee?: number; commission_rate?: number } | undefined,
+  serviceFeeOverride?: number | null,
+) {
+  const fee = serviceFeeOverride != null
+    ? serviceFeeOverride
+    : BOOKING_FEE_TYPES.includes(type) ? account?.booking_fee ?? 0 : 0
   const rate = account?.commission_rate ?? DEFAULT_COMMISSION_RATE
   return { fee, rate, amount: Math.min(amount, round2(fee + round2((amount * rate) / 100))) }
 }
 
 /**
  * Mirrors the transactions trigger: a court-time charge records one ledger line with the
- * club's current fee. Recorded charges are not collected money.
+ * snapshotted `service_fee` when present or the club's current fee. Recorded charges are not collected money.
  */
 export function recordCommission(db: DemoDB, tx: Transaction) {
   if (!tx.club_id || !COMMISSION_TYPES.includes(tx.type) || !(tx.amount > 0)) return
   if (db.commissions.some((line) => line.transaction_id === tx.id)) return
   const account = db.clubAccounts.find((row) => row.club_id === tx.club_id)
-  const charged = platformFee(tx.type, tx.amount, account)
+  const charged = platformFee(tx.type, tx.amount, account, tx.service_fee)
   db.commissions.unshift({
     id: uid('commission'),
     club_id: tx.club_id,

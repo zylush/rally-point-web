@@ -20,10 +20,10 @@ insert into public.staff_venue_grants (club_id, user_id, venue_id) values
 insert into public.platform_roles (user_id) values ('c1000000-0000-4000-8000-000000000064');
 delete from public.members where user_id = 'c1000000-0000-4000-8000-000000000064';
 
--- This suite checks the percentage path, which the trigger still honours; since the flat booking
--- fee every club starts at 0%, so Gensan's 5% is set here.
-update public.club_accounts set commission_rate = 5 where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-update public.club_accounts set commission_rate = 10 where club_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+-- This suite checks the percentage path, which the trigger still honours; zero out the flat
+-- fee here so only the retired percentage rate is exercised.
+update public.club_accounts set commission_rate = 5, booking_fee = 0 where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+update public.club_accounts set commission_rate = 10, booking_fee = 0 where club_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 insert into public.transactions (id, club_id, venue_id, amount, type, description) values
   ('c6000000-0000-4000-8000-000000000001', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', 500, 'court_rental', 'Ledger Gensan rental'),

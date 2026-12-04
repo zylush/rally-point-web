@@ -710,6 +710,115 @@ export const flatBookingFeeRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261128_flat_fee_r1_dryrun' }),
 })
 
+// Staging at 44 migrations (flat booking fee applied) plus the nine database fixes from the security
+// review of 2026-11-28, one migration per fix: online holds at most 30 days ahead and at most 4 sent
+// payments waiting per player and club; a locked sign-in stays locked for the right password (new
+// private auth_rate_limit_status); a club admin needs a confirmed email and is never a platform
+// account; at most 3 coach requests waiting per player and none while on hold; staff notes stay with
+// the club's admins; desk walk-in amounts and text are checked; a support inquiry inserted through
+// the API starts unanswered (new BEFORE INSERT trigger on public.support_inquiries); the coach side
+// works only for an active coach at an open club (new private coach_can_act), with limited lesson
+// threads, and gives no coach a player's email (player_email stays, always null); a member on hold
+// cannot send a GCash payment. Eighteen functions are redefined in place
+// (create or replace keeps their grants); no table, policy or table grant changes. The
+// reservation-write pause is unchanged: hold_court_booking and submit_booking_payment are two of the
+// five checked member functions and keep writing only through themselves, the nine paused booking
+// functions and the paused tables' grants are not touched, and create_desk_walkin writes walk-ins
+// and charges, not reservations. No trigger is added to auth.users, so the capture's sign-up trigger
+// step holds. Not approved: the apply refuses it until the owner's approval of its manifest SHA-256
+// is recorded.
+const securityFixesMigrations = Object.freeze(['20261128100000_booking_hold_limits.sql',
+  '20261128100100_login_lockout_valid_password.sql', '20261128100200_admin_assign_confirmed_email.sql',
+  '20261128100300_coach_request_limits.sql', '20261128100400_member_notes_private.sql',
+  '20261128100500_desk_walkin_checks.sql', '20261128100600_support_inquiry_insert_guard.sql',
+  '20261128100700_coach_account_checks.sql', '20261128100800_suspended_member_payments.sql'])
+export const securityFixesRelease = Object.freeze({
+  id: 'security-fixes-20261128',
+  title: 'Security review fixes',
+  baseVersions: Object.freeze([...flatBookingFeeRelease.baseVersions, '20261127110000'].sort()),
+  migrations: securityFixesMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...securityFixesMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/security_fixes_postflight.sql',
+    'supabase/verification/two_club_isolation_confirmed.sql',
+    ...flatBookingFeeRelease.files.filter(path => (path.startsWith('supabase/verification/') || path.startsWith('scripts/'))
+      && path !== 'supabase/verification/two_club_isolation_flat_fee.sql')]),
+  stateCheck: Object.freeze({ file: 'flat_booking_fee_postflight.sql', kind: 'flatBookingFee' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'security_fixes_postflight.sql', kind: 'securityFixes', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 44 migrations; this release brings staging to 53.
+    Object.freeze({ file: 'flat_booking_fee_postflight.sql', kind: 'flatBookingFee',
+      ignore: Object.freeze(['ledger_has_flat_booking_fee']) }),
+    ...flatBookingFeeRelease.postChecks.slice(1),
+  ]),
+  // platform_assign_club_admin now makes only an account with a confirmed email a club admin, so this
+  // release (and later ones) use the copy whose fixture accounts are confirmed; the earlier copies stay
+  // frozen for the releases that pinned them.
+  isolation: Object.freeze({ file: 'two_club_isolation_confirmed.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261128-security-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261128-security-r1',
+    // r1 stopped after the migrations: a comment inside its postflight query had an apostrophe,
+    // which the read-only wrapper reads as an open string. The capture and restore check stand.
+    dryRun: 'docs/release-private/security-fixes-staging-dryrun-20261128-r2',
+    apply: 'docs/release-private/security-fixes-staging-apply-20261128-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261128_security_r1_restore',
+    dryRun: 'rally_staging_backup_20261128_security_r2_dryrun' }),
+})
+
+// Staging at 53 migrations (security fixes applied) plus PR #55's booking fee breakdown: the flat
+// platform service fee is added on top of the court price at online checkout instead of coming out
+// of the club charge. club_accounts.booking_fee defaults to 15 and every club at 0 moves to 15;
+// bookings.service_fee (not null, default 0) and transactions.service_fee (nullable) are new and
+// checked; hold_court_booking adds the club fee to the amount and snapshots it,
+// staff_confirm_booking_payment carries the snapshot to the charge, and the ledger trigger records
+// it (desk rentals no longer carry the fee). get_public_club_booking_fee is a new public read of one
+// active club fee. The reservation-write pause is unchanged: the migration re-revokes every write
+// on bookings (service_role included) and on transactions for API callers, bookings are still
+// written only inside hold_court_booking, and no paused function changes. Not approved: the apply
+// refuses it until the owner's approval of its manifest SHA-256 is recorded.
+export const bookingFeeBreakdownRelease = Object.freeze({
+  id: 'booking-fee-breakdown-20261204',
+  title: 'Booking fee breakdown',
+  baseVersions: Object.freeze([...securityFixesRelease.baseVersions,
+    ...securityFixesMigrations.map(name => name.slice(0, 14))].sort()),
+  migrations: Object.freeze(['20261129130000_booking_fee_breakdown.sql']),
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze(['supabase/migrations/20261129130000_booking_fee_breakdown.sql',
+    'supabase/verification/booking_fee_breakdown_postflight.sql',
+    'supabase/verification/two_club_isolation_service_fee.sql',
+    ...securityFixesRelease.files.filter(path => (path.startsWith('supabase/verification/') || path.startsWith('scripts/'))
+      && path !== 'supabase/verification/two_club_isolation_confirmed.sql')]),
+  stateCheck: Object.freeze({ file: 'security_fixes_postflight.sql', kind: 'securityFixes' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'booking_fee_breakdown_postflight.sql', kind: 'bookingFeeBreakdown', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 53 migrations; this release brings staging to 54.
+    Object.freeze({ file: 'security_fixes_postflight.sql', kind: 'securityFixes',
+      ignore: Object.freeze(['ledger_has_security_fixes']) }),
+    // The flat-fee postflight also requires club_accounts.booking_fee to default to 0; this release
+    // makes it 15 on purpose, and its own postflight checks the new defaults instead.
+    Object.freeze({ file: 'flat_booking_fee_postflight.sql', kind: 'flatBookingFee',
+      ignore: Object.freeze(['ledger_has_flat_booking_fee', 'booking_fee_columns_checked']) }),
+    ...securityFixesRelease.postChecks.slice(2),
+  ]),
+  // Desk rentals no longer carry the platform fee, so this release (and later ones) use the copy
+  // whose fixture charges are bookings; the earlier copies stay frozen for the releases that pinned them.
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261204-fee-breakdown-r1',
+    // r1 stopped before restoring: the local stack ran postgres 17.11 instead of the pinned
+    // 17.6.1.147 image. The capture stands.
+    restore: 'docs/release-private/staging-backup-restore-20261204-fee-breakdown-r2',
+    // r1 stopped at isolation check 55: two_club_isolation_confirmed.sql charges a desk rental, which
+    // no longer carries the fee. Migration and every postflight had passed. Capture and restore stand.
+    dryRun: 'docs/release-private/booking-fee-breakdown-staging-dryrun-20261204-r2',
+    apply: 'docs/release-private/booking-fee-breakdown-staging-apply-20261204-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261204_fee_breakdown_r2_restore',
+    dryRun: 'rally_staging_backup_20261204_fee_breakdown_r2_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -720,7 +829,9 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [leaderboardTournamentsRelease.id]: leaderboardTournamentsRelease,
   [tournamentFixesRelease.id]: tournamentFixesRelease,
   [coachesCourtTypesRelease.id]: coachesCourtTypesRelease,
-  [flatBookingFeeRelease.id]: flatBookingFeeRelease })
+  [flatBookingFeeRelease.id]: flatBookingFeeRelease,
+  [securityFixesRelease.id]: securityFixesRelease,
+  [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)

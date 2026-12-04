@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Clock, Loader2, RefreshCw, XCircle } from 
 import { LoadingShapes, SkeletonLine } from './Skeleton'
 import { api } from '../lib/api'
 import type { Booking } from '../types'
-import { CONFIRM_PAYMENT_MINUTES, fmtDate, fmtTime, peso } from '../types'
+import { bookingFeeBreakdown, CONFIRM_PAYMENT_MINUTES, fmtDate, fmtTime, peso } from '../types'
 
 /** How often the list asks for new payments while it is open. */
 const REFRESH_MS = 20000
@@ -269,6 +269,7 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
             const isBusy = busyId === b.id
             const rejecting = rejectingId === b.id
             const rowError = rowErrors[b.id]
+            const fees = bookingFeeBreakdown(b)
             return (
               <li
                 key={b.id}
@@ -285,6 +286,23 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
                   </div>
                   <p className="whitespace-nowrap text-title font-extrabold tabular-nums text-slate-900">{peso(b.amount)}</p>
                 </div>
+
+                {fees.serviceFee > 0 ? (
+                  <dl className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-body">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-slate-600">Customer pays</dt>
+                      <dd className="font-extrabold tabular-nums text-ok">{peso(fees.total)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-slate-600">Club receives</dt>
+                      <dd className="font-semibold tabular-nums text-slate-900">{peso(fees.courtFee)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-slate-600">Service fee</dt>
+                      <dd className="font-semibold tabular-nums text-slate-900">{peso(fees.serviceFee)}</dd>
+                    </div>
+                  </dl>
+                ) : null}
 
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <p className="text-sm font-bold text-slate-600">GCash reference</p>

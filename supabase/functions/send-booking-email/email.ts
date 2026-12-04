@@ -19,6 +19,7 @@ export interface BookingEmailPayload {
   endAt: string
   hours: number
   amount: number
+  serviceFee?: number | null
   paymentRef?: string | null
   recipientEmail: string
   kind?: BookingEmailKind
@@ -154,6 +155,13 @@ export function buildBookingSubmittedEmail(body: Partial<BookingEmailPayload>): 
   return buildBookingEmail({ ...body, kind: 'booking_submitted' })
 }
 
+function formatPhp(amount: number): string {
+  return `Php ${amount.toLocaleString('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+}
+
 /** Builds the subject, HTML and plain-text bodies for booking email & booking confirmation cards. */
 export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEmail {
   const kind: BookingEmailKind = body.kind === 'booking_submitted' ? 'booking_submitted' : 'booking_confirmed'
@@ -161,10 +169,13 @@ export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEm
   const clubName = body.clubName ?? 'bRineLy'
   const courtName = body.courtName ?? ''
   const hoursLabel = `${body.hours} ${body.hours === 1 ? 'hour' : 'hours'}`
-  const formattedAmount = `Php ${Number(body.amount ?? 0).toLocaleString('en-PH', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`
+  const totalAmount = Math.max(0, Number(body.amount ?? 0))
+  const rawServiceFee = Number(body.serviceFee ?? 0)
+  const serviceFee = Number.isFinite(rawServiceFee) && rawServiceFee > 0 ? Math.min(totalAmount, rawServiceFee) : 0
+  const courtFee = Math.max(0, Math.round((totalAmount - serviceFee) * 100) / 100)
+  const formattedCourtFee = formatPhp(courtFee)
+  const formattedServiceFee = formatPhp(serviceFee)
+  const formattedAmount = formatPhp(totalAmount)
   const dateLabel = formatManilaDate(body.startAt ?? '')
   const timeRange = `${formatManilaTime(body.startAt ?? '')} – ${formatManilaTime(body.endAt ?? '')}`
   const timeLabel = `${timeRange} (PH time)`
@@ -192,6 +203,8 @@ export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEm
     body.paymentRef
       ? row('Payment reference', escapeHtml(body.paymentRef), `font-family:${mono};font-weight:500;`)
       : '',
+    serviceFee > 0 ? row('Court booking fee', escapeHtml(formattedCourtFee)) : '',
+    serviceFee > 0 ? row('Service fee', escapeHtml(formattedServiceFee)) : '',
     row(amountLabel, escapeHtml(formattedAmount), `font-size:18px;line-height:24px;font-weight:700;color:${navy};`),
   ]
     .filter(Boolean)
@@ -255,6 +268,8 @@ export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEm
     `Time: ${timeLabel} · ${hoursLabel}`,
     isSubmitted ? 'Status: Waiting for the club to confirm' : null,
     body.paymentRef ? `Payment reference: ${body.paymentRef}` : null,
+    serviceFee > 0 ? `Court booking fee: ${formattedCourtFee}` : null,
+    serviceFee > 0 ? `Service fee: ${formattedServiceFee}` : null,
     `${amountLabel}: ${formattedAmount}`,
     '',
     callout,

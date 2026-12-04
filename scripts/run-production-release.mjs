@@ -1,80 +1,52 @@
 #!/usr/bin/env node
 /**
- * Applies ONE migration that already went through a staging release to the Brinely production
- * database (Supabase project tuttbvwnlndcstmmxybb), with the same gates in a smaller form:
+ * Applies a release that already went through a staging release to the Brinely production database
+ * (Supabase project tuttbvwnlndcstmmxybb), with the same gates in a smaller form:
  *
  *   node scripts/run-production-release.mjs --release flat-booking-fee-20261128 --check
- *       read-only: project, migration ledger, schema fingerprint; prints the manifest SHA-256
+ *       read-only: project, migration ledger, schema fingerprint; prints the plan and the manifest SHA-256
  *   node scripts/run-production-release.mjs --release flat-booking-fee-20261128 --apply --manifest <sha256>
- *       saves a local backup of the rows the migration changes and the before-fingerprint, applies
- *       the migration and its ledger row in ONE transaction, then runs the postchecks
+ *       saves a local backup of the rows the release rewrites (an empty one when it rewrites none) and the
+ *       before-fingerprint, applies each migration with its ledger row in its own transaction, in the
+ *       order staging applied them, stopping at the first failure; then runs the postchecks
  *   node scripts/run-production-release.mjs --release flat-booking-fee-20261128 --verify
  *       read-only postchecks only
  *
- * The SQL applied is the exact file the staging release applied (copied into its evidence folder),
- * and it must still equal the repo's migration. Production must be at the schema staging had
- * before that release (same fingerprint), and must end at the schema staging had after it.
- * Every postflight must pass wherever it passed on staging. The two-club isolation check is not
- * run on production: it creates fixture users and clubs (rolled back) and ran on staging.
+ * The releases and all planning live in production-releases.mjs, which never connects. The SQL applied
+ * is the exact bytes the staging release applied (copied into its evidence folder), and the repo's
+ * migrations must still equal them. Production must be at the migration history and schema staging had
+ * before that release, and must end at the schema staging had after it. Each migration commits on its
+ * own, as on staging: if one fails, the ones before it stay applied, and the output and evidence say so.
+ * Every postflight staging ran for the release must pass wherever it passed on staging (run from the copy
+ * staging ran) and the release's own postflight must be clean; repo postflights staging did not run for
+ * it are reported, not judged. The two-club isolation check is not run on production: it creates fixture
+ * users and clubs (rolled back) and ran on staging.
  *
  * The connection string (Supabase "Session pooler" URI with the database password) is read from
- * BRINELY_PROD_DB_FILE or C:/Users/ed/.rally-point/production-db.local, outside the repo. It is
- * never printed or written to evidence. Evidence goes to docs/release-private/ (local only).
+ * BRINELY_PROD_DB_FILE or C:/Users/ed/.rally-point/production-db.local, outside the repo, and only after
+ * the arguments, the staging evidence and the manifest have passed. It is never printed or written to
+ * evidence. Evidence goes to docs/release-private/ (local only).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { comparePostflight, describeUnjudged, failureReport, fingerprintDifferences, ledgerState, parseArgs, planRelease,
+  postcheckVerdict, project, readiness } from './production-releases.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const project = 'tuttbvwnlndcstmmxybb'
 const secretFile = process.env.BRINELY_PROD_DB_FILE ?? join(homedir(), '.rally-point', 'production-db.local')
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
 
-/** Production releases: each follows a staging release whose evidence it reuses. */
-const releases = Object.freeze({
-  'flat-booking-fee-20261128': Object.freeze({
-    migration: '20261127110000_flat_booking_fee.sql',
-    stagingApply: 'docs/release-private/flat-booking-fee-staging-apply-20261128-r1',
-    // Staging before and after this release (production was built to the "before" state).
-    beforeMarker: '3af88ea9110df5cf26f5348b084b5560',
-    afterMarker: '1e3d3f5a6718158cba92b6eb203188e4',
-    beforeCount: 43,
-    // Rows the migration rewrites (club_accounts.commission_rate set to 0), saved before it runs.
-    backup: Object.freeze({ club_accounts: 'select * from public.club_accounts order by club_id' }),
-  }),
-})
-
-const sha = (text) => createHash('sha256').update(text).digest('hex')
-const args = process.argv.slice(2)
-const mode = ['--check', '--apply', '--verify'].find((flag) => args.includes(flag))
-assert.ok(mode, 'Pass --release <id> and one of --check, --apply --manifest <sha256>, --verify')
-const releaseId = args[args.indexOf('--release') + 1]
-assert.ok(args.includes('--release') && Object.hasOwn(releases, releaseId ?? ''), `Unknown release. Known: ${Object.keys(releases).join(', ')}`)
-const release = releases[releaseId]
-
-function releaseSql() {
-  const evidence = join(root, release.stagingApply)
-  assert.ok(existsSync(join(evidence, 'RESULT.json')), `Staging evidence missing: ${release.stagingApply}`)
-  const staged = JSON.parse(readFileSync(join(evidence, 'RESULT.json'), 'utf8'))
-  assert.equal(staged.result, 'PASS', 'The staging apply did not pass')
-  const appliedBytes = readFileSync(join(evidence, `release-${release.migration}`))
-  const repoBytes = readFileSync(join(root, 'supabase/migrations', release.migration))
-  assert.equal(sha(appliedBytes), sha(repoBytes), 'The repo migration differs from the SQL staging applied')
-  const sql = appliedBytes.toString('utf8').replace(/^\uFEFF/, '')
-  assert.ok(!/^\s*(begin|commit|rollback|start transaction)\s*;/im.test(sql), 'The migration has its own transaction control')
-  const match = /^(\d+)_([a-z0-9_]+)\.sql$/.exec(release.migration)
-  return { sql, version: match[1], label: match[2], sha256: sha(appliedBytes) }
-}
-
-function expectedVersions(version) {
-  const names = readdirSync(join(root, 'supabase/migrations')).filter((name) => name.endsWith('.sql')).sort()
-  const before = names.map((name) => name.split('_')[0]).filter((v) => v < version)
-  assert.equal(before.length, release.beforeCount, `Expected ${release.beforeCount} earlier migrations in the repo`)
-  return before
-}
+// Everything up to the manifest gate reads only the repo and the staging evidence.
+const { releaseId, mode, manifest: approvedManifest } = parseArgs(process.argv.slice(2))
+const plan = planRelease(releaseId, { root })
+console.log(`production release ${releaseId}: ${plan.transactions.length} migration(s), manifest ${plan.manifestSha}`)
+for (const step of plan.transactions) console.log(`  ${step.step}. ${step.name} (${step.sha256.slice(0, 16)}…)`)
+if (plan.checksDifferFromRepo.length) console.log(`  checks run from staging's copies; the repo's differ: ${plan.checksDifferFromRepo.join(', ')}`)
+if (mode === '--apply') assert.ok(approvedManifest === plan.manifestSha, 'The approved manifest does not match this release')
 
 function connectionConfig() {
   assert.ok(existsSync(secretFile), `Put the production Session pooler URI in ${secretFile}`)
@@ -94,13 +66,24 @@ async function rows(client, sql) {
   return (Array.isArray(result) ? result.filter((r) => r.command === 'SELECT').at(-1) : result).rows
 }
 
+/** A check file runs inside a read-only transaction, as on staging. */
+async function readOnlyRows(client, sql) {
+  await client.query('begin read only')
+  try {
+    return await rows(client, sql)
+  } finally {
+    await client.query('rollback').catch(() => {})
+  }
+}
+
+// The fingerprint query is staging's own copy, so the markers compare like with like.
 async function fingerprint(client) {
-  const all = await rows(client, readFileSync(join(root, 'supabase/verification/schema_fingerprint.sql'), 'utf8'))
+  const all = await readOnlyRows(client, plan.fingerprintSql)
   return { all, marker: all.find((r) => r.category === '!fingerprint')?.details }
 }
 
 async function ledger(client) {
-  return (await rows(client, 'select version from supabase_migrations.schema_migrations order by version')).map((r) => r.version)
+  return (await rows(client, 'select version from supabase_migrations.schema_migrations order by version')).map((r) => r.version).sort()
 }
 
 const evidenceDir = (() => {
@@ -115,98 +98,108 @@ const save = (name, value) => {
   writeFileSync(join(evidenceDir, name), `${JSON.stringify(value, null, 2)}\n`)
 }
 
+/** After-state: schema and ledger against staging after the release, then every postflight. */
 async function postchecks(client) {
   const { all, marker } = await fingerprint(client)
-  const stagingDir = join(root, release.stagingApply)
-  const report = { marker, markerMatchesStaging: marker === release.afterMarker, fingerprintDifferences: [], postflights: [] }
-  if (!report.markerMatchesStaging) {
-    const key = (r) => `${r.category}|${r.identity}`
-    const staging = new Map(JSON.parse(readFileSync(join(stagingDir, 'after-fingerprint.json'), 'utf8')).map((r) => [key(r), r.details]))
-    const here = new Map(all.map((r) => [key(r), r.details]))
-    for (const [k, v] of here) if (k !== '!fingerprint|md5' && staging.get(k) !== v) report.fingerprintDifferences.push({ key: k, production: v, staging: staging.get(k) ?? null })
-    for (const [k, v] of staging) if (!here.has(k)) report.fingerprintDifferences.push({ key: k, production: null, staging: v })
+  const state = ledgerState(await ledger(client), plan)
+  const report = { marker, markerMatchesStaging: marker === plan.afterMarker, ledgerCount: state.count, ledgerMatchesAfter: state.matchesAfter,
+    laterVersions: state.laterVersions, fingerprintDifferences: [], postflights: [], unjudged: [] }
+  if (!report.markerMatchesStaging) report.fingerprintDifferences = fingerprintDifferences(all, readJson(plan.stagingFingerprints.after))
+  const attempt = (sql) => readOnlyRows(client, sql).then((found) => ({ rows: found }), (error) => ({ error: String(error?.message ?? error) }))
+  // Judged: the postflights staging ran for this release, from its copies, against its own failures.
+  for (const staged of plan.postflights) {
+    const outcome = await attempt(staged.sql)
+    report.postflights.push({ file: staged.file, ...comparePostflight(outcome, staged), stagingFailed: staged.failed, rows: outcome.rows ?? [] })
   }
-  const files = readdirSync(join(root, 'supabase/verification')).filter((f) => f.endsWith('_postflight.sql')).sort()
-  for (const file of files) {
-    const result = await rows(client, readFileSync(join(root, 'supabase/verification', file), 'utf8'))
-    const stagingFile = join(stagingDir, `post-${file.replace(/\.sql$/, '.json')}`)
-    const stagingFailed = existsSync(stagingFile)
-      ? new Set(JSON.parse(readFileSync(stagingFile, 'utf8')).filter((r) => r.required && !r.ok).map((r) => r.check_name))
-      : null
-    const failed = result.filter((r) => r.required && !r.ok).map((r) => r.check_name)
-    // Earlier postflights count their own migration totals; staging failed those rows the same way.
-    const newFailures = stagingFailed ? failed.filter((n) => !stagingFailed.has(n)) : failed.filter((n) => !n.startsWith('ledger_'))
-    report.postflights.push({ file, checks: result.length, failed, newFailures, stagingEvidence: Boolean(stagingFailed), rows: result })
+  // Reported only: there is no staging result for this release to compare them with.
+  for (const file of plan.unjudged) {
+    const outcome = await attempt(readFileSync(join(root, 'supabase/verification', file), 'utf8').replace(/^\uFEFF/, ''))
+    report.unjudged.push({ ...describeUnjudged(file, outcome), rows: outcome.rows ?? [] })
   }
-  const own = report.postflights.find((p) => p.file === release.migration.replace(/^\d+_/, '').replace(/\.sql$/, '_postflight.sql'))
-  report.ownPostflightClean = Boolean(own) && own.failed.length === 0
-  report.pass = report.markerMatchesStaging && report.ownPostflightClean && report.postflights.every((p) => p.newFailures.length === 0)
-  return report
+  return { report: { ...report, ...postcheckVerdict(report, plan.ownPostflight) }, fingerprintRows: all }
 }
-
-const migration = releaseSql()
-const versions = expectedVersions(migration.version)
-const manifest = { release: releaseId, project, migration: release.migration, sha256: migration.sha256,
-  beforeMarker: release.beforeMarker, afterMarker: release.afterMarker, beforeVersions: versions }
-const manifestSha = sha(JSON.stringify(manifest))
-console.log(`production release ${releaseId}: ${release.migration} (${migration.sha256.slice(0, 16)}…), manifest ${manifestSha}`)
 
 const client = new pg.Client(connectionConfig())
 await client.connect()
 try {
-  const ledgerNow = await ledger(client)
+  const state = ledgerState(await ledger(client), plan)
   const before = await fingerprint(client)
   const facts = {
     database: (await rows(client, 'select current_database() as d'))[0].d,
-    ledgerCount: ledgerNow.length,
-    ledgerMatchesExpected: JSON.stringify(ledgerNow) === JSON.stringify(versions),
-    alreadyApplied: ledgerNow.includes(migration.version),
+    ledgerCount: state.count,
+    ledgerMatchesExpected: state.matchesBefore,
+    alreadyApplied: state.releaseVersionsInLedger.length > 0,
+    releaseVersionsInLedger: state.releaseVersionsInLedger,
     marker: before.marker,
-    markerMatchesBefore: before.marker === release.beforeMarker,
-    markerMatchesAfter: before.marker === release.afterMarker,
+    markerMatchesBefore: before.marker === plan.beforeMarker,
+    markerMatchesAfter: before.marker === plan.afterMarker,
   }
   console.log('target:', JSON.stringify(facts))
+  const { ready, reasons } = readiness(state, before.marker, plan)
 
   if (mode === '--check') {
-    const ready = facts.ledgerMatchesExpected && facts.markerMatchesBefore && !facts.alreadyApplied
-    console.log(ready ? 'READY: --apply --manifest ' + manifestSha : 'NOT READY: --apply will refuse')
+    if (!facts.markerMatchesBefore) {
+      const differences = fingerprintDifferences(before.all, readJson(plan.stagingFingerprints.before))
+      console.log(`fingerprint: ${differences.length} rows differ from staging before the release, e.g. ${differences.slice(0, 5).map((d) => d.key).join('; ')}`)
+    }
+    console.log(ready ? `READY: --apply --manifest ${plan.manifestSha}` : `NOT READY: --apply will refuse: ${reasons.join('; ')}`)
     if (!ready) process.exitCode = 1
   }
 
+  const applied = []
   if (mode === '--apply') {
-    assert.equal(args[args.indexOf('--manifest') + 1], manifestSha, 'The approved manifest does not match this release')
-    assert.ok(!facts.alreadyApplied, 'Refusing: the migration is already in the production ledger')
-    assert.ok(facts.ledgerMatchesExpected, 'Refusing: the production migration ledger is not the expected one')
-    assert.ok(facts.markerMatchesBefore, 'Refusing: the production schema is not the state this release was tested on')
+    assert.ok(ready, `Refusing: ${reasons.join('; ')}`)
     const backup = {}
-    for (const [name, sql] of Object.entries(release.backup)) backup[name] = await rows(client, sql)
-    save('ATTEMPT.json', { project, manifestSha, manifest, startedAt: new Date().toISOString(), target: facts })
+    for (const [name, sql] of plan.backup) backup[name] = await readOnlyRows(client, sql)
+    save('ATTEMPT.json', { project, manifestSha: plan.manifestSha, manifest: plan.manifest, startedAt: new Date().toISOString(), target: facts,
+      transactions: plan.transactions.map(({ step, name, version, sha256 }) => ({ step, migration: name, version, sha256 })),
+      backupTables: plan.backup.map(([name]) => name) })
     save('before-fingerprint.json', before.all)
     save('backup-rows.json', backup)
-    const tag = `migration_${migration.sha256.slice(0, 16)}`
-    assert.ok(!migration.sql.includes(`$${tag}$`), 'Dollar-quote tag collision')
-    try {
-      await client.query('begin')
-      await client.query("set local lock_timeout = '15s'; set local statement_timeout = '10min'; set local search_path = public, extensions;")
-      await client.query(migration.sql)
-      await client.query(`insert into supabase_migrations.schema_migrations (version, statements, name) values ($1, array[$${tag}$${migration.sql}$${tag}$], $2)`,
-        [migration.version, migration.label])
-      await client.query('commit')
-      console.log(`applied ${release.migration}`)
-    } catch (error) {
-      await client.query('rollback').catch(() => {})
-      save('RESULT.json', { result: 'FAIL', project, manifestSha, error: String(error?.message ?? error), rolledBack: true })
-      throw new Error(`Rolled back: ${error?.message ?? error}`)
+    console.log(plan.backup.length ? `backup: ${plan.backup.map(([name]) => `${name} (${backup[name].length} rows)`).join(', ')}`
+      : 'backup: none needed, this release rewrites no rows (backup-rows.json is saved empty)')
+    for (const [index, step] of plan.transactions.entries()) {
+      let committed = false
+      try {
+        await client.query('begin')
+        await client.query(step.settings)
+        await client.query(step.sql)
+        await client.query(step.ledger.text, [...step.ledger.values])
+        await client.query('commit')
+        committed = true
+        assert.ok((await ledger(client)).includes(step.version), `${step.name} is missing from the ledger after commit`)
+      } catch (error) {
+        const rollback = committed ? 'not needed: it was committed' : await client.query('rollback').then(() => 'done', (e) => String(e?.message ?? e))
+        const failure = failureReport(plan, { index, error, committed, rollback, ledger: await ledger(client).catch(() => null) })
+        save('RESULT.json', { result: 'FAIL', project, manifestSha: plan.manifestSha, migrations: applied, ...failure })
+        console.error(failure.statement)
+        throw new Error(`Stopped at ${step.name}; see ${evidenceDir}`)
+      }
+      applied.push({ step: step.step, migration: step.name, version: step.version, sha256: step.sha256, committed: true, at: new Date().toISOString() })
+      console.log(`applied ${step.step} of ${plan.transactions.length}: ${step.name}`)
     }
   }
 
   if (mode === '--apply' || mode === '--verify') {
-    const report = await postchecks(client)
-    const after = await fingerprint(client)
-    save('after-fingerprint.json', after.all)
-    save(mode === '--apply' ? 'RESULT.json' : 'VERIFY.json', { result: report.pass ? 'PASS' : 'CHECK', project, manifestSha, ...report })
+    const resultFile = mode === '--apply' ? 'RESULT.json' : 'VERIFY.json'
+    const base = { project, manifestSha: plan.manifestSha, ...(mode === '--apply' ? { migrations: applied } : {}) }
+    const { report, fingerprintRows } = await postchecks(client).catch((error) => {
+      save(resultFile, { result: 'CHECK', ...base, postcheckError: String(error?.message ?? error) })
+      throw error
+    })
+    save('after-fingerprint.json', fingerprintRows)
+    save(resultFile, { result: report.pass ? 'PASS' : 'CHECK', ...base, ...report })
     console.log(`fingerprint ${report.marker} ${report.markerMatchesStaging ? '= staging after the release' : `!= staging (${report.fingerprintDifferences.length} differences)`}`)
-    for (const p of report.postflights) console.log(`${p.file}: ${p.checks} checks, failed [${p.failed}]${p.newFailures.length ? ` NEW [${p.newFailures}]` : ''}`)
+    console.log(`ledger: ${report.ledgerCount} migrations, ${report.ledgerMatchesAfter ? '= staging after the release' : 'not the history staging had after the release'}`)
+    if (report.laterVersions.length) {
+      console.log(`production has ${report.laterVersions.length} later migration(s) (${report.laterVersions.join(', ')}): it has moved past this release, so its after-state cannot match any more`)
+    }
+    for (const p of report.postflights) {
+      console.log(`${p.file}: ${p.error ? `could not run: ${p.error}` : `${p.checks} checks, failed [${p.failed}]`}${p.newFailures.length ? ` NEW [${p.newFailures}]` : ''}`)
+    }
+    for (const p of report.unjudged) {
+      console.log(`${p.file}: not judged, staging did not run it for this release: ${p.error ? `could not run: ${p.error}` : `${p.checks} checks, failed [${p.failed}]`}`)
+    }
     console.log(report.pass ? 'PASS' : 'CHECK: see evidence', evidenceDir)
     if (!report.pass) process.exitCode = 1
   }

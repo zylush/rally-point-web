@@ -88,7 +88,7 @@ import type {
   PublicTournamentSummary,
   TournamentTeam,
 } from '../types'
-import { CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, fmtDateTime, fmtTime, isCourtType, localRangeISO, timeSlot, venueHours } from '../types'
+import { CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, DEFAULT_BOOKING_FEE, fmtDateTime, fmtTime, isCourtType, localRangeISO, timeSlot, venueHours } from '../types'
 import { CLUB_HEADER, getActiveClubId, notifyClubUnavailable, requireActiveClubId } from './clubContext'
 import { emitClubLiveUpdate } from './livePulse'
 import { MEMBER_PHOTO_BUCKET, PHOTO_BUCKET, memberPhotoUrl, photoUrl, shrinkPhoto, shrinkPhotoToDataUrl } from './photos'
@@ -571,7 +571,7 @@ export const api = {
       .eq('id', bookingId)
       .maybeSingle()
     if (error) throw checkoutError(error)
-    return data ? ({ ...data, court: data.court as Court } as Booking) : null
+    return data ? normalizeBooking({ ...data, court: data.court as Court } as Booking) : null
   },
 
   /** The active club's ways to pay at checkout: the same active methods its public club page shows. */
@@ -591,6 +591,18 @@ export const api = {
     }))
   },
 
+  /** Flat platform service fee per online court booking for an active club (defaults to DEFAULT_BOOKING_FEE). */
+  async clubBookingFee(slug?: string | null): Promise<number> {
+    const clean = slug?.trim() || null
+    if (isDemoMode) return demoStore.publicClubBookingFee(clean)
+    const { data, error } = await supabase!.rpc('get_public_club_booking_fee', { p_slug: clean })
+    if (error) {
+      if (isUnavailableFunction(error)) return DEFAULT_BOOKING_FEE
+      throw error
+    }
+    return data == null ? DEFAULT_BOOKING_FEE : Number(data)
+  },
+
   /** Staff and admins: payments players have sent that nobody has checked yet, oldest first. */
   async paymentsToConfirm(venueId?: string): Promise<Booking[]> {
     if (isDemoMode) return demoStore.paymentsToConfirm(venueId)
@@ -606,11 +618,11 @@ export const api = {
     const { data, error } = await query
     if (error) throw checkoutError(error, PAYMENT_CHECKS_UNAVAILABLE)
     const roster = await this.memberRoster().catch(() => [] as Member[])
-    return (data ?? []).map((b) => ({
+    return (data ?? []).map((b) => normalizeBooking({
       ...b,
       court: b.court as Court,
       member: roster.find((member) => member.id === b.member_id),
-    })) as Booking[]
+    } as Booking))
   },
 
   /** Staff and admins: the club found the player's GCash payment, so the hours are booked. */
@@ -651,7 +663,7 @@ export const api = {
       p_hours: opts.hours,
     })
     if (error) throw error
-    return data as Booking
+    return normalizeBooking(data as Booking)
   },
 
   async myBookings(memberId: string, venueId?: string): Promise<Booking[]> {
@@ -666,11 +678,11 @@ export const api = {
     const { data, error } = await query
     if (error) throw error
     const roster = await this.memberRoster().catch(() => [] as Member[])
-    return (data ?? []).map((b) => ({
+    return (data ?? []).map((b) => normalizeBooking({
       ...b,
       court: b.court as Court,
       member: roster.find((member) => member.id === b.member_id),
-    })) as Booking[]
+    } as Booking))
   },
 
   async listBookings(venueId?: string): Promise<Booking[]> {
@@ -685,11 +697,11 @@ export const api = {
     const { data, error } = await query
     if (error) throw error
     const roster = await this.memberRoster().catch(() => [] as Member[])
-    return (data ?? []).map((b) => ({
+    return (data ?? []).map((b) => normalizeBooking({
       ...b,
       court: b.court as Court,
       member: roster.find((member) => member.id === b.member_id),
-    })) as Booking[]
+    } as Booking))
   },
 
   /**
@@ -710,7 +722,7 @@ export const api = {
       .order('start_at', { ascending: false })
       .order('id', { ascending: false })
       .range(first, last))
-    return rows.reverse().map((b) => ({ ...b, hours: Number(b.hours), amount: Number(b.amount), court: b.court as Court }))
+    return rows.reverse().map((b) => normalizeBooking({ ...b, hours: Number(b.hours), court: b.court as Court }))
   },
 
   /** The active club's charges recorded in [from, to), oldest first. Capped like bookingsBetween. */
@@ -719,14 +731,18 @@ export const api = {
     const clubId = requireActiveClubId()
     const rows = await readPages<Transaction>((first, last) => supabase!
       .from('transactions')
-      .select('id, club_id, venue_id, member_id, amount, type, description, verification_status, created_at')
+      .select('id, club_id, venue_id, member_id, amount, service_fee, type, description, verification_status, created_at')
       .eq('club_id', clubId)
       .gte('created_at', fromIso)
       .lt('created_at', toIso)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .range(first, last))
-    return rows.reverse().map((tx) => ({ ...tx, amount: Number(tx.amount) }))
+    return rows.reverse().map((tx) => ({
+      ...tx,
+      amount: Number(tx.amount),
+      ...(tx.service_fee != null ? { service_fee: Number(tx.service_fee) } : {}),
+    }))
   },
 
   /**
@@ -905,7 +921,12 @@ export const api = {
     const { data, error } = await q
     if (error) throw error
     const roster = await this.memberRoster().catch(() => [] as Member[])
-    return (data ?? []).map((r) => ({ ...r, member: roster.find((member) => member.id === r.member_id) })) as Transaction[]
+    return (data ?? []).map((r) => ({
+      ...r,
+      amount: Number(r.amount),
+      ...(r.service_fee != null ? { service_fee: Number(r.service_fee) } : {}),
+      member: roster.find((member) => member.id === r.member_id),
+    })) as Transaction[]
   },
 
   async notifications(userId: string): Promise<Notification[]> {
@@ -1297,13 +1318,13 @@ export const api = {
       p_coach_id: coachId,
       p_policy: policy.trim(),
     })
-    if (error) throw error
+    if (error) throw databaseError(error)
   },
 
   async coachListMySlots(): Promise<CoachBookingSlot[]> {
     if (isDemoMode) return demoStore.coachListMySlots()
     const { data, error } = await supabase!.rpc('coach_list_my_slots')
-    if (error) throw error
+    if (error) throw databaseError(error)
     return ((data ?? []) as CoachBookingSlot[]).map(toCoachSlot)
   },
 
@@ -1331,7 +1352,7 @@ export const api = {
       p_rate: input.rate,
       p_max_students: input.max_students,
     })
-    if (error) throw error
+    if (error) throw databaseError(error)
   },
 
   async coachSetBookingSlotOpen(slotId: string, isOpen: boolean): Promise<void> {
@@ -1343,7 +1364,7 @@ export const api = {
       p_slot_id: slotId,
       p_is_open: isOpen,
     })
-    if (error) throw error
+    if (error) throw databaseError(error)
   },
 
   /** Active coaches and open future lesson times across every active club (the public Rent a coach page). */
@@ -1468,7 +1489,8 @@ export const api = {
       p_student_count: input.student_count,
       p_message: input.message,
     })
-    if (error) throw error
+    // The function's own words (on hold, too many open requests, time taken) reach the screen.
+    if (error) throw databaseError(error)
     const row = data as {
       id: string
       slot_id: string
@@ -1501,7 +1523,7 @@ export const api = {
   async coachListMyRequests(): Promise<CoachBookingRequest[]> {
     if (isDemoMode) return demoStore.coachListMyRequests()
     const { data, error } = await supabase!.rpc('coach_list_my_requests')
-    if (error) throw error
+    if (error) throw databaseError(error)
     return ((data ?? []) as CoachBookingRequest[]).map(toCoachRequest)
   },
 
@@ -1518,7 +1540,7 @@ export const api = {
       p_request_id: requestId,
       p_accept: accept,
     })
-    if (error) throw error
+    if (error) throw databaseError(error)
   },
 
   async memberCancelCoachRequest(requestId: string): Promise<void> {
@@ -1533,7 +1555,7 @@ export const api = {
       p_request_id: requestId,
       p_body: body.trim(),
     })
-    if (error) throw error
+    if (error) throw databaseError(error)
     return data as CoachRequestMessage
   },
 
@@ -1542,7 +1564,7 @@ export const api = {
     const { data, error } = await supabase!.rpc('coach_list_request_messages', {
       p_request_id: requestId,
     })
-    if (error) throw error
+    if (error) throw databaseError(error)
     return (data ?? []) as CoachRequestMessage[]
   },
 
@@ -2110,35 +2132,28 @@ export const api = {
       )
     },
 
-    /** Sends a booking email card ('booking_submitted' or 'booking_confirmed') via the Resend Edge Function (or simulates cleanly in demo mode). */
+    /**
+     * Emails the signed-in player about one of their own bookings through the
+     * send-booking-email Edge Function. Only the booking and its club are sent: the function
+     * reads the booking as this player, writes the email from what the database says
+     * (confirmed by the club, or payment sent and waiting for the club) and sends it only to
+     * the account's own email address. `recipientEmail` is only for the note shown on screen.
+     * Demo mode sends nothing and just shows the note.
+     */
     async sendBookingConfirmationEmail(opts: {
       booking: Booking
-      clubName: string
-      venueName?: string
       recipientEmail: string
-      kind?: 'booking_submitted' | 'booking_confirmed'
     }): Promise<{ sent: boolean; preview: string }> {
       const timeWindow = `${fmtDateTime(opts.booking.start_at)} – ${fmtTime(opts.booking.end_at)} (${opts.booking.hours}h)`
       const preview = `Receipt sent to ${opts.recipientEmail} for ${opts.booking.court?.name ?? 'Court'} · ${timeWindow}`
       if (isDemoMode) return { sent: true, preview }
       try {
-        const { error } = await supabase!.functions.invoke('send-booking-email', {
-          body: {
-            kind: opts.kind ?? 'booking_confirmed',
-            bookingId: opts.booking.id,
-            clubName: opts.clubName,
-            venueName: opts.venueName ?? null,
-            courtName: opts.booking.court?.name ?? 'Court',
-            startAt: opts.booking.start_at,
-            endAt: opts.booking.end_at,
-            hours: opts.booking.hours,
-            amount: opts.booking.amount,
-            paymentRef: opts.booking.payment_ref ?? null,
-            recipientEmail: opts.recipientEmail,
-          },
+        const { data, error } = await supabase!.functions.invoke('send-booking-email', {
+          body: { bookingId: opts.booking.id, clubId: opts.booking.club_id ?? requireActiveClubId() },
         })
         if (error) return { sent: false, preview }
-        return { sent: true, preview }
+        // The function answers { sent: false } while email is not set up, so only a real send counts.
+        return { sent: (data as { sent?: unknown } | null)?.sent === true, preview }
       } catch {
         return { sent: false, preview }
       }
@@ -2223,7 +2238,8 @@ export const api = {
       if (error) throw error
       const clubId = data as string
       // The club exists now, so a failed fee is reported, not retried as a new club.
-      if (input.booking_fee > 0) {
+      // Only override when it differs from the database default (DEFAULT_BOOKING_FEE = 15).
+      if (input.booking_fee !== DEFAULT_BOOKING_FEE) {
         const { error: feeError } = await supabase!.rpc('platform_set_booking_fee', { p_club_id: clubId, p_fee: input.booking_fee })
         if (feeError) return { club_id: clubId, fee_error: feeError.message || 'The booking fee was not saved.' }
       }
@@ -2246,7 +2262,7 @@ export const api = {
     async assignClubAdmin(clubId: string, email: string): Promise<string> {
       if (isDemoMode) return demoStore.assignClubAdmin(clubId, email)
       const { data, error } = await supabase!.rpc('platform_assign_club_admin', { p_club_id: clubId, p_email: email })
-      if (error) throw error
+      if (error) throw databaseError(error)
       return data as string
     },
 
@@ -2295,15 +2311,9 @@ export const api = {
     async inviteClubOwner(clubId: string, email: string): Promise<'assigned' | 'invited'> {
       if (isDemoMode) return demoStore.inviteClubOwner(clubId, email)
       const { data, error } = await supabase!.rpc('platform_invite_club_owner', { p_club_id: clubId, p_email: email })
-      if (error) {
-        // Until the owner-invite migration reaches this database, keep the older step:
-        // an existing account becomes the admin, and anyone else is asked to sign up first.
-        if (isMissingFunction(error)) {
-          await api.assignClubAdmin(clubId, email)
-          return 'assigned'
-        }
-        throw error
-      }
+      // No fallback to platform_assign_club_admin: this function is on staging and production,
+      // and the older step made accounts admins without asking for a confirmed email.
+      if (error) throw databaseError(error)
       return data === 'assigned' ? 'assigned' : 'invited'
     },
 
@@ -2935,11 +2945,32 @@ function checkoutError(error: unknown, unavailable = CHECKOUT_UNAVAILABLE): Erro
   return new Error(text || 'Something went wrong. Please try again.')
 }
 
+/**
+ * A database refusal as an Error a screen can show, keeping the function's own plain-English
+ * message and its code. PostgREST hands back plain objects, and screens show only an Error's
+ * message.
+ */
+function databaseError(error: unknown): Error {
+  if (error instanceof Error) return error
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown }
+  const text = typeof message === 'string' ? message.trim() : ''
+  return Object.assign(new Error(text || 'Something went wrong. Please try again.'), typeof code === 'string' ? { code } : {})
+}
+
+/** Turns Postgres numeric strings on a booking row into numbers. */
+function normalizeBooking(row: Booking): Booking {
+  return {
+    ...row,
+    amount: Number(row.amount),
+    ...(row.service_fee != null ? { service_fee: Number(row.service_fee) } : {}),
+  }
+}
+
 /** A function that returns one public.bookings row; PostgREST may send it inside a list. */
 function bookingRow(data: unknown): Booking {
   const row = (Array.isArray(data) ? data[0] : data) as Booking | null | undefined
   if (!row) throw new Error('Something went wrong. Please try again.')
-  return { ...row, amount: Number(row.amount) }
+  return normalizeBooking(row)
 }
 
 /** Postgres numerics can arrive as strings; the portal works with numbers. */

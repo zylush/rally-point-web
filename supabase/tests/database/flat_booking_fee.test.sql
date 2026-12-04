@@ -16,23 +16,23 @@ delete from public.members where user_id = 'c1000000-0000-4000-8000-000000000081
 insert into public.club_staff_roles (club_id, user_id, role) values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'c1000000-0000-4000-8000-000000000082', 'admin');
 
--- Structure: the fee is pesos, every club starts at 0, and the percentage is retired.
+-- Structure: the fee is pesos, every club starts at 15, and the percentage is retired.
 select extensions.is(
   (select string_agg(table_name || '.' || column_name || ':' || data_type || ':' || column_default, ',' order by table_name)
    from information_schema.columns
    where table_schema = 'public' and column_name = 'booking_fee'
      and table_name in ('club_accounts', 'platform_commissions')),
-  'club_accounts.booking_fee:numeric:0,platform_commissions.booking_fee:numeric:0',
-  'club accounts and ledger lines carry a peso booking fee that defaults to 0');
+  'club_accounts.booking_fee:numeric:15,platform_commissions.booking_fee:numeric:0',
+  'club accounts default to a 15-peso booking fee and ledger lines capture booking_fee');
 select extensions.is(
-  (select count(*)::int from public.club_accounts where booking_fee <> 0 or commission_rate <> 0),
-  0, 'every club starts with no booking fee and no percentage');
+  (select count(*)::int from public.club_accounts where booking_fee <> 15 or commission_rate <> 0),
+  0, 'every club starts with the 15-peso default booking fee and no percentage');
 insert into public.clubs (id, slug, name, is_active) values
   ('f8000000-0000-4000-8000-00000000000a', 'fee-fixture-club', 'Fee Fixture Club', false);
 select extensions.is(
   (select commission_rate::text || ':' || booking_fee::text from public.club_accounts
    where club_id = 'f8000000-0000-4000-8000-00000000000a'),
-  '0.00:0.00', 'a new club starts with no booking fee and no percentage');
+  '0.00:15.00', 'a new club starts with the 15-peso default booking fee and no percentage');
 select extensions.ok(
   has_function_privilege('authenticated', 'public.platform_set_booking_fee(uuid, numeric)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.platform_set_booking_fee(uuid, numeric)', 'EXECUTE')
@@ -40,13 +40,13 @@ select extensions.ok(
   and not has_function_privilege('anon', 'public.platform_list_clubs()', 'EXECUTE'),
   'the fee functions are for signed-in users only, and check the role themselves');
 
--- With no fee set, a booking records its line at 0.
+-- At the default 15-peso fee, a booking charge records 15.00.
 insert into public.transactions (id, club_id, venue_id, amount, type, description) values
-  ('f6000000-0000-4000-8000-000000000001', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', 500, 'booking', 'Fee test, no fee yet');
+  ('f6000000-0000-4000-8000-000000000001', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', 500, 'booking', 'Fee test, default fee');
 select extensions.is(
   (select commission_amount::text || ':' || club_net_amount::text from public.platform_commissions
    where transaction_id = 'f6000000-0000-4000-8000-000000000001'),
-  '0.00:500.00', 'with no fee set, the club keeps the whole charge');
+  '15.00:485.00', 'at the 15-peso default, the ledger records 15.00');
 
 -- Only the superadmin sets the fee.
 set local role authenticated;
@@ -95,9 +95,9 @@ select extensions.is(
   (select details::text from public.platform_audit_log
    where action = 'club.booking_fee' and club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
      and actor_id = 'c1000000-0000-4000-8000-000000000081'),
-  '{"to": 30, "from": 0.00}', 'setting the fee wrote one audit row naming the superadmin');
+  '{"to": 30, "from": 15.00}', 'setting the fee wrote one audit row naming the superadmin');
 
--- Each booking and desk rental pays the flat fee; extensions and other charges do not.
+-- Each online booking pays the flat fee; desk rentals, extensions and other charges do not.
 insert into public.transactions (id, club_id, venue_id, amount, type, description) values
   ('f6000000-0000-4000-8000-000000000002', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', 1500, 'booking', 'Fee test, 3-hour booking'),
   ('f6000000-0000-4000-8000-000000000003', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', 500, 'court_rental', 'Fee test, desk rental'),
@@ -112,7 +112,7 @@ select extensions.is(
 select extensions.is(
   (select booking_fee::text || ':' || commission_amount::text || ':' || club_net_amount::text
    from public.platform_commissions where transaction_id = 'f6000000-0000-4000-8000-000000000003'),
-  '30.00:30.00:470.00', 'a desk rental pays the flat fee');
+  '0.00:0.00:500.00', 'a desk rental is recorded as court time but pays no flat booking fee');
 select extensions.is(
   (select booking_fee::text || ':' || commission_amount::text || ':' || club_net_amount::text
    from public.platform_commissions where transaction_id = 'f6000000-0000-4000-8000-000000000004'),
@@ -155,7 +155,7 @@ select set_config('request.jwt.claim.sub', 'c1000000-0000-4000-8000-000000000082
 select extensions.is(
   (select sum(commission_amount)::text from public.platform_commissions
    where transaction_id::text like 'f6000000-%'),
-  '125.50', 'the club admin reads their own club''s fee lines');
+  '110.50', 'the club admin reads their own club''s fee lines');
 select extensions.throws_ok(
   $$select * from public.platform_list_clubs()$$,
   '42501', 'Platform access required', 'a club admin cannot read the platform club list');

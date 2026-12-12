@@ -6,7 +6,6 @@ import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
-import { isDemoMode } from '../lib/supabase'
 import { getActiveClubId } from '../lib/clubContext'
 import type { Booking, Role, Venue } from '../types'
 import { bookingFeeBreakdown, checkoutState, fmtDateTime, fmtTime, peso } from '../types'
@@ -21,12 +20,13 @@ function BookingsLoading() {
     <LoadingShapes label="Loading bookings…">
       <div aria-hidden>
         {[0, 1, 2, 3].map((key) => (
-          <div key={key} className="list-row px-2">
+          <div key={key} className="list-row items-start! gap-4">
             <div className="min-w-0 flex-1">
-              <div className="flex h-5 w-3/5 items-center"><div className="skeleton h-3.5 w-full" /></div>
-              <SkeletonLine size="caption" className="w-4/5" />
+              <SkeletonLine size="subtitle" className="w-3/5" />
+              <SkeletonLine className="w-4/5" />
+              <SkeletonLine className="w-2/5" />
             </div>
-            <div className="flex h-5 w-20 items-center"><div className="skeleton h-3.5 w-full" /></div>
+            <SkeletonLine size="subtitle" className="w-20" />
           </div>
         ))}
       </div>
@@ -42,7 +42,8 @@ function deskStatusWord(b: Booking) {
     if (state === 'released') return 'Time to pay ran out'
     return b.hold_expires_at ? 'Held while the player pays' : 'Unpaid'
   }
-  if (b.status === 'confirmed') return 'Booked'
+  // Paid online by the player; which app they used is not known. Desk bookings have no method.
+  if (b.status === 'confirmed') return b.payment_method ? 'Booked · online payment' : 'Booked'
   if (b.status === 'no_show') return 'No show'
   return b.status.charAt(0).toUpperCase() + b.status.slice(1)
 }
@@ -99,38 +100,30 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
   ) : rows.length === 0 ? (
     <p className="py-2 text-sm text-slate-600">No online bookings yet.</p>
   ) : (
-    <div>
+    <ul>
       {rows.map((b) => {
         const fees = bookingFeeBreakdown(b)
+        const reference = b.payment_reference ?? b.payment_ref
         return (
-        <div key={b.id} className="list-row px-2">
+        <li key={b.id} className="list-row items-start! gap-4">
           <div className="min-w-0 flex-1">
-            <p className="font-semibold text-sm truncate">
-              {b.court?.name ?? 'Court'} · {b.member?.full_name ?? 'Member'}
+            <p className="text-subtitle font-semibold text-ink wrap-anywhere">
+              {b.member?.full_name ?? 'Member'} · {b.court?.name ?? 'Court'}
             </p>
-            <p className="text-xs text-slate-400">
-              {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)} ·{' '}
-              <span className={b.status === 'confirmed' ? 'font-semibold text-brand-800' : undefined}>
-                {b.status === 'confirmed'
-                  ? `Booked · ${b.hours} ${b.hours === 1 ? 'hour' : 'hours'} (no refund)`
-                  : `${deskStatusWord(b)} · ${b.hours}h`}
-              </span>
-              {b.payment_method ? ` · ${b.payment_method}` : ''}
+            <p className="text-body text-muted">
+              {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)} · {b.hours}{'\u00a0'}{b.hours === 1 ? 'hour' : 'hours'}
             </p>
-            {fees.serviceFee > 0 ? (
-              <p className="mt-0.5 text-caption tabular-nums text-slate-600">
-                Club receives {peso(fees.courtFee)} · Service fee {peso(fees.serviceFee)}
-              </p>
+            <p className={`text-body font-semibold ${b.status === 'confirmed' ? 'text-brand-800' : 'text-slate-700'}`}>{deskStatusWord(b)}</p>
+            {reference ? (
+              <p className="text-body text-muted">Ref <span className="font-semibold tabular-nums text-ink wrap-anywhere">{reference}</span></p>
             ) : null}
-            {b.payment_ref ? (
-              <p className="text-[10px] font-mono text-slate-400 mt-0.5">{b.payment_ref}</p>
-            ) : null}
+            {fees.serviceFee > 0 ? <p className="text-body text-muted">Includes {peso(fees.serviceFee)} service fee</p> : null}
           </div>
-          <p className="font-bold text-sm whitespace-nowrap">{peso(b.amount)}{!isDemoMode ? ' recorded' : ''}</p>
-        </div>
+          <p className="shrink-0 text-subtitle font-bold tabular-nums whitespace-nowrap">{peso(b.amount)}</p>
+        </li>
         )
       })}
-    </div>
+    </ul>
   )
 
   return (

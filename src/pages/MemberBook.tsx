@@ -186,9 +186,9 @@ const DAY_PARTS = [
   { id: 'night', name: 'Late night', range: '9–11 PM', from: 21, to: 24 },
 ] as const
 
-type Step = 'pick' | 'pay' | 'waiting' | 'done'
+type Step = 'pick' | 'pay' | 'verify' | 'waiting' | 'done'
 
-/** How often the waiting screen asks whether the club has decided. */
+/** How often checkout checks the payment or asks whether the club has decided. */
 const PAYMENT_CHECK_MS = 15000
 
 /** A payment reference (GCash, Maya or another app), once the spaces the app shows in it are taken out. */
@@ -306,7 +306,7 @@ function minutesAndSeconds(ms: number) {
 type SlotLook = { word: string; Icon: LucideIcon | null; tone: string; pickable: boolean }
 
 /** An hour that is the player's own: paid and booked, or held while they pay or the club checks. */
-type OwnHour = 'booked' | 'held'
+type OwnHour = 'booked' | 'held' | 'unknown'
 
 const MUTED_TONE = 'border-line bg-canvas text-muted'
 
@@ -315,6 +315,7 @@ const MUTED_TONE = 'border-line bg-canvas text-muted'
  * "Booked", so a 2-hour booking shows as two booked hours. The player's own hours say so.
  */
 function slotLook(slot: TimeSlot, opts: { selected: boolean; freeHours: number; wanted: number; own: OwnHour | null }): SlotLook {
+  if (opts.own === 'unknown') return { word: 'Unavailable', Icon: Ban, tone: MUTED_TONE, pickable: false }
   if (opts.own === 'booked') return { word: 'Booked · yours', Icon: CheckCircle2, tone: 'border-brand-700 bg-brand-100 text-brand-900', pickable: false }
   if (opts.own === 'held') return { word: 'Held for you', Icon: Hourglass, tone: 'border-amber-300 bg-amber-50 text-amber-950', pickable: false }
   if (slot.blocked === 'booked') return { word: 'Booked', Icon: Lock, tone: MUTED_TONE, pickable: false }
@@ -616,8 +617,11 @@ export function MemberBook() {
   // When the held hours are let go, and why the player was sent back from checkout.
   const [holdEnds, setHoldEnds] = useState<number | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
-  // While the time to pay runs out, the app first asks whether a payment was sent after all.
+  // A lost reply or an expired timer needs a fresh answer before we can offer payment again.
   const [checkingHold, setCheckingHold] = useState(false)
+  const [checkProblem, setCheckProblem] = useState<string | null>(null)
+  const checkAgain = useRef<(() => void) | null>(null)
+  const lookup = useRef<{ id: string; result: Promise<Booking | null> } | null>(null)
   // A checkout being reopened from Your bookings.
   const [resumingId, setResumingId] = useState<string | null>(null)
   // The reference number the player types after paying, and when the club should have checked it.
@@ -690,7 +694,7 @@ export function MemberBook() {
   }, [user?.id, checkoutReady])
 
   useEffect(() => {
-    if (step !== 'pick') stepHeading.current?.focus()
+    stepHeading.current?.focus()
   }, [step])
 
   /** Shows a booking's hours as taken in the grid and in the saved days, without asking again. */
@@ -935,63 +939,75 @@ export function MemberBook() {
     setStep('waiting')
   }
 
-  /**
-   * The time to pay ran out on this phone. A payment the club got anyway (say, the reply to
-   * "I've paid" was lost) still counts, so ask first; if that cannot be checked, let the hours go.
-   */
-  async function holdRanOut(held: Booking) {
-    setCheckingHold(true)
-    const latest = await api.myBooking(held.id).catch(() => null)
-    setCheckingHold(false)
-    if (latest?.payment_submitted_at) {
-      const sent = withLatest(held, latest)
-      openWaiting(sent, confirmDeadline(sent))
-      return
-    }
-    await leaveCheckout(held.id, HOLD_RAN_OUT)
+  function verifyPayment(submitError: string | null = null) {
+    setError(submitError)
+    setCheckProblem(null)
+    setConfirmLeave(false)
+    setStep('verify')
   }
 
-  // When the time to pay runs out, the hours are released and the player goes back to the times.
-  // A payment already under way is left to finish.
+  // Let a submission finish before checking whether the hold expired unpaid.
   useEffect(() => {
-    if (step !== 'pay' || !pending || holdEnds == null || busy || checkingHold) return
-    const held = pending
-    const timer = window.setTimeout(() => void holdRanOut(held), Math.max(0, holdEnds - Date.now()))
+    if (step !== 'pay' || !pending || holdEnds == null || busy) return
+    const timer = window.setTimeout(() => verifyPayment(), Math.max(0, holdEnds - Date.now()))
     return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, pending, holdEnds, busy, checkingHold])
+  }, [step, pending, holdEnds, busy])
 
-  // While the club checks a sent payment, ask whether it has decided: once at the start (it may
-  // have decided while the player was away), then every few seconds. A sent payment is never
-  // released by the clock, so this keeps going until the club answers.
-  const waitingId = step === 'waiting' ? pending?.id ?? null : null
+  // All triggers share one check. Once payment is sent, only the club can decide it.
+  const checkId = step === 'verify' || step === 'waiting' ? pending?.id ?? null : null
   useEffect(() => {
-    if (!waitingId || !pending) return
-    const sent = pending
+    if (!checkId || !pending) return
+    const shown = pending
+    const verifying = step === 'verify'
     let active = true
     let checking = false
     const check = async () => {
-      if (checking) return
+      if (!active || checking) return
       checking = true
+      if (verifying) setCheckingHold(true)
       try {
-        const latest = await api.myBooking(waitingId)
-        if (!active || !latest) return
+        // Reopening from Your bookings can happen before the previous check returns.
+        if (lookup.current?.id !== checkId) {
+          lookup.current = { id: checkId, result: api.myBooking(checkId) }
+        }
+        const latest = await lookup.current.result
+        if (!active) return
+        // No visible row in this club (live or demo) does not establish that it was unpaid.
+        if (!latest) {
+          if (verifying) setCheckProblem('We could not find this booking. Please check with the club.')
+          return
+        }
         const state = checkoutState(latest)
-        if (state === 'booked') {
+        const current = withLatest(shown, latest)
+        if (verifying && state === 'awaiting_confirmation') {
+          openWaiting(current, confirmDeadline(current))
+        } else if (verifying && state === 'holding') {
+          if (!current.hold_expires_at) {
+            setCheckProblem('Please check this booking with the club.')
+            return
+          }
+          setPending(current)
+          if (holdEnds == null || holdEnds <= Date.now()) setHoldEnds(new Date(current.hold_expires_at).getTime())
+          setStep('pay')
+        } else if (state === 'booked') {
           active = false
-          const done = withLatest(sent, latest)
-          setConfirmed(done)
+          setConfirmed(current)
           setStep('done')
           setPending(null)
+          setHoldEnds(null)
+          setError(null)
           setConfirmEnds(null)
           setStartHour(null)
           // The hours now read as the player's own booking, without asking for the day again.
-          setMine((prev) => [done, ...prev.filter((item) => item.id !== done.id)])
-          markSlotsBookedInState(done)
-          await sendConfirmationEmail(done)
+          setMine((prev) => [current, ...prev.filter((item) => item.id !== current.id)])
+          markSlotsBookedInState(current)
+          await sendConfirmationEmail(current)
+        } else if (verifying && state === 'released' && !latest.payment_submitted_at) {
+          active = false
+          await leaveCheckout(checkId, HOLD_RAN_OUT)
         } else if (state === 'released') {
           active = false
-          const ref = latest.payment_reference ?? sent.payment_reference
+          const ref = latest.payment_reference ?? shown.payment_reference
           setStep('pick')
           setPending(null)
           setConfirmEnds(null)
@@ -1014,19 +1030,38 @@ export function MemberBook() {
           await refreshAfterChange()
         }
       } catch {
-        // Try again at the next check.
+        if (!active || !verifying) return
+        // A definite refusal still belongs beside the editable reference.
+        if (error && /already used for another booking|account at this club is on hold/i.test(error)) {
+          setStep('pay')
+        } else {
+          setCheckProblem('We could not check your payment. We’ll keep trying.')
+        }
       } finally {
+        if (lookup.current?.id === checkId) lookup.current = null
         checking = false
+        if (active && verifying) setCheckingHold(false)
       }
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void check()
+    }
+    if (verifying) {
+      checkAgain.current = check
+      window.addEventListener('online', check)
+      document.addEventListener('visibilitychange', onVisible)
     }
     void check()
     const timer = window.setInterval(() => void check(), PAYMENT_CHECK_MS)
     return () => {
       active = false
+      checkAgain.current = null
+      window.removeEventListener('online', check)
+      document.removeEventListener('visibilitychange', onVisible)
       window.clearInterval(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waitingId])
+  }, [checkId, step])
 
   const selectedCourt = avail.find((c) => c.court.id === courtId)
   // Members with an active membership pay the court's member rate; players pay the regular rate.
@@ -1036,24 +1071,21 @@ export function MemberBook() {
   const total = quote.total
 
   // The player's own booked or held hours on the chosen court and day, so the grid says they are theirs.
+  const unknownId = step === 'pick' ? pending?.id : undefined
   const myHoursOnCourt = useMemo(() => {
     const map = new Map<number, OwnHour>()
     if (!courtId) return map
     for (const b of mine) {
       if (b.court_id !== courtId) continue
       if (ymdLocal(new Date(b.start_at)) !== dateYmd) continue
-      const state = checkoutState(b)
-      const own: OwnHour | null = state === 'booked'
-        ? 'booked'
-        : state === 'holding' || state === 'awaiting_confirmation'
-          ? 'held'
-          : null
-      if (!own) continue
+      const state = b.id === unknownId ? 'unknown' : checkoutState(b)
+      if (state === 'released') continue
+      const own: OwnHour = state === 'holding' || state === 'awaiting_confirmation' ? 'held' : state
       const start = appHour(b.start_at)
       for (let i = 0; i < b.hours; i++) map.set(start + i, own)
     }
     return map
-  }, [mine, courtId, dateYmd])
+  }, [mine, courtId, dateYmd, unknownId])
 
   /** Free hours in a row from `h`, counted up to `cap` (the picked length by default). */
   const freeHoursFrom = (h: number, cap = hours) => {
@@ -1232,7 +1264,7 @@ export function MemberBook() {
   /** The player says they paid: send the reference so the club can check it. */
   async function submitPayment(event: FormEvent) {
     event.preventDefault()
-    if (!pending || busy || checkingHold) return
+    if (!pending || busy || step !== 'pay') return
     const cleaned = cleanReference(reference)
     const problem = referenceProblem(cleaned, payApp, singleMethod)
     setReferenceError(problem)
@@ -1253,15 +1285,8 @@ export function MemberBook() {
         : 'Could not send your reference number. Check your connection and try again.'
       // Unless the reference itself was refused, the club may have it anyway: the reply can be
       // lost on a weak connection, or it was sent before. Ask before showing the error.
-      if (!REFERENCE_REFUSED.test(message)) {
-        const latest = await api.myBooking(pending.id).catch(() => null)
-        if (latest?.payment_submitted_at) {
-          const sentBooking = withLatest(pending, latest)
-          openWaiting(sentBooking, confirmDeadline(sentBooking))
-          return
-        }
-      }
-      setError(message)
+      if (REFERENCE_REFUSED.test(message)) setError(message)
+      else verifyPayment(message)
     } finally {
       setBusy(false)
     }
@@ -1506,6 +1531,45 @@ export function MemberBook() {
         )
       })() : null}
 
+      {step === 'verify' && pending ? (
+        <section className="enter-rise card mx-auto w-full max-w-2xl p-4 space-y-4">
+          <h2 ref={stepHeading} tabIndex={-1} className="outline-none text-title font-semibold text-ink">Checkout</h2>
+          {checkProblem ? (
+            <p role="alert" className="notice notice-warn font-semibold">{checkProblem} Do not pay again.</p>
+          ) : (
+            <p role="status">Checking your payment… Do not pay again.</p>
+          )}
+          <div>
+            <p className="font-bold text-ink">{courtNameOf(pending)} · {fmtDate(pending.start_at)}</p>
+            <p className="text-sm text-ink">{timeRange(pending)} · {peso(pending.amount)}</p>
+          </div>
+          {venueOf(pending) ? <VenueWhere venue={venueOf(pending)!} /> : null}
+          {reference ? <p className="break-all">Your reference number <strong>{reference}</strong></p> : null}
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={checkingHold}
+            aria-busy={checkingHold}
+            onClick={() => checkAgain.current?.()}
+          >
+            {checkingHold ? <Loader2 className="animate-spin" size={18} aria-hidden /> : null}
+            Check again
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setMine((prev) => [pending, ...prev.filter((item) => item.id !== pending.id)])
+              setStartHour(null)
+              setError(null)
+              setStep('pick')
+            }}
+          >
+            Back to your bookings
+          </button>
+        </section>
+      ) : null}
+
       {step === 'pay' && pending ? (() => {
         const pendingFees = bookingFeeBreakdown(pending)
         return (
@@ -1520,7 +1584,7 @@ export function MemberBook() {
                   type="button"
                   className="btn-secondary w-auto! px-4"
                   onClick={() => void leaveCheckout(pending.id, null)}
-                  disabled={busy || checkingHold}
+                  disabled={busy}
                 >
                   Release and change time
                 </button>
@@ -1538,7 +1602,7 @@ export function MemberBook() {
                 if (cleanReference(reference)) setConfirmLeave(true)
                 else void leaveCheckout(pending.id, null)
               }}
-              disabled={busy || checkingHold}
+              disabled={busy}
             >
               <ChevronLeft size={18} aria-hidden /> Change time
             </button>
@@ -1629,7 +1693,7 @@ export function MemberBook() {
 
             {error ? <p role="alert" className="text-sm font-semibold text-red-700">{error}</p> : null}
 
-            <button type="submit" className="btn-primary w-full" disabled={busy || checkingHold} aria-busy={busy}>
+            <button type="submit" className="btn-primary w-full" disabled={busy} aria-busy={busy}>
               {busy ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="animate-spin" size={18} aria-hidden /> Sending…
@@ -2111,15 +2175,16 @@ export function MemberBook() {
           {mine.length > 0 ? (
             <section className="card p-4">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-extrabold">Your bookings</h2>
+                <h2 ref={unknownId ? stepHeading : null} tabIndex={-1} className="font-extrabold">Your bookings</h2>
                 <span className="text-sm font-semibold text-muted">All bookings are non-refundable</span>
               </div>
               {mine.slice(0, 8).map((b) => {
                 // An online checkout left open (another visit, or a reload) can be picked up again.
                 // Desk bookings have no hold time and are paid at the desk.
                 const state = b.status === 'pending_payment' ? checkoutState(b) : null
-                const canPay = state === 'holding' && Boolean(b.hold_expires_at) && Boolean(payMethods?.length)
-                const canCheck = state === 'awaiting_confirmation'
+                const unknown = unknownId === b.id
+                const canPay = !unknown && state === 'holding' && Boolean(b.hold_expires_at) && Boolean(payMethods?.length)
+                const canCheck = unknown || state === 'awaiting_confirmation'
                 const titleId = `my-booking-${b.id}`
                 const opening = resumingId === b.id
                 const isBooked = b.status === 'confirmed'
@@ -2144,7 +2209,7 @@ export function MemberBook() {
                         </p>
                       ) : null}
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-                        <span className={`pill ${tone}`}>{bookingStatusWord(b)}</span>
+                        <span className={`pill ${tone}`}>{unknown ? 'Payment status unknown' : bookingStatusWord(b)}</span>
                         <span>{hoursWord(b.hours)}</span>
                         {rowFees.serviceFee > 0 ? (
                           <span className="tabular-nums">
@@ -2163,7 +2228,7 @@ export function MemberBook() {
                         aria-describedby={titleId}
                         disabled={busy || resumingId != null}
                         aria-busy={opening}
-                        onClick={() => void resumeCheckout(b)}
+                        onClick={() => unknown ? verifyPayment() : void resumeCheckout(b)}
                       >
                         {opening ? (
                           <span className="inline-flex items-center gap-2">

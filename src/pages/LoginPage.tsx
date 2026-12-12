@@ -173,7 +173,9 @@ export default function LoginPage({
   const returnTo = navState?.from
   // The court-owner page opens sign-up with a note: owners use the email they gave bRineLy.
   const ownerSignup = navState?.owner === true && !joinClub
-  const [mode, setMode] = useState<Mode>(joinClub || navState?.mode === 'join' ? 'join' : 'login')
+  const [mode, setMode] = useState<Mode>(
+    joinClub || navState?.mode === 'join' ? 'join' : navState?.mode === 'reset' ? 'reset' : 'login',
+  )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [passwordVisible, setPasswordVisible] = useState(false)
@@ -261,7 +263,7 @@ export default function LoginPage({
     if (dialog && !loading && user) reportAuthenticated(user)
   }, [dialog, loading, user, reportAuthenticated])
 
-  if (!loading && user) {
+  if (!loading && user && mode !== 'reset') {
     // The dialog's caller closes it once told; the page sends the person to their home.
     return dialog ? null : <Navigate to={afterSignIn(user.role, returnTo)} replace />
   }
@@ -352,6 +354,7 @@ export default function LoginPage({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
+    if (mode === 'reset' && busy) return
     if (mode === 'join') {
       const privacyProblem = privacyGate.validate()
       if (privacyProblem) {
@@ -388,7 +391,9 @@ export default function LoginPage({
         finishSignIn(profile, joinClub ? `/join/${joinClub.slug}` : undefined)
       }
     } catch (err) {
-      if (mode === 'login' && isEmailNotConfirmedError(err)) {
+      if (mode === 'reset' && errorDetail(err, 'code') === 'user_not_found') {
+        setResetSuccess(true)
+      } else if (mode === 'login' && isEmailNotConfirmedError(err)) {
         setPassword('')
         setPasswordVisible(false)
         openCodeStep(email.trim().toLowerCase(), {
@@ -456,7 +461,9 @@ export default function LoginPage({
         ? 'For players only. Book and pay for courts, join open play, and use your QR pass.'
         : 'For players only. View availability, open play, and your QR pass.'
       : mode === 'reset'
-      ? 'Enter your email and we’ll send a password reset link.'
+      ? demo
+        ? 'You can try this form in the demo. No email is sent.'
+        : 'If your email matches an account, we’ll send a password reset link.'
       : joinClub
       ? `Already have an account? Log in, then confirm joining ${joinClub.name}.`
       : dialog
@@ -751,7 +758,7 @@ export default function LoginPage({
 
         {resetSuccess ? (
           <p role="status" className="notice text-body font-semibold">
-            Check your inbox for a password reset link.
+            {demo ? 'This is a demo. No email is sent.' : 'Check your inbox for a password reset link.'}
           </p>
         ) : null}
 

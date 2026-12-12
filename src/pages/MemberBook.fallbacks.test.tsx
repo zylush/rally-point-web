@@ -397,7 +397,7 @@ describe('booking screen dead ends', () => {
     expect(screen.getByRole('link', { name: 'Open notifications' })).toHaveAttribute('href', '/member/notifications')
   })
 
-  it('g: the waiting screen says not to pay again, and opens Your bookings', async () => {
+  it('g: the waiting screen says not to pay again, and opens My bookings', async () => {
     authState.user = memberUser
     authState.activeClub = gensanClub
     const user = userEvent.setup()
@@ -412,8 +412,8 @@ describe('booking screen dead ends', () => {
     expect(steps.getByText('Checking payment').closest('li')).toHaveAttribute('aria-current', 'step')
     expect(steps.queryByText('Pay')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'See your bookings' }))
-    const bookings = screen.getByRole('heading', { name: 'Your bookings' })
+    await user.click(screen.getByRole('button', { name: 'See my bookings' }))
+    const bookings = screen.getByRole('heading', { name: 'My bookings' })
     expect(bookings).toHaveFocus()
     const list = within(bookings.closest('section')!)
     expect(list.getByText('Waiting for the club to confirm')).toBeInTheDocument()
@@ -488,7 +488,7 @@ describe('booking screen dead ends', () => {
     apiMock.myBookings.mockRejectedValue(new Error('Bookings are down'))
     renderOwnClub()
     expect(await screen.findByText('No courts are open for booking right now.')).toBeInTheDocument()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Bookings are down')
+    expect(await screen.findByRole('alert')).toHaveTextContent('We could not load your bookings.')
   })
 })
 
@@ -662,9 +662,10 @@ describe('checking a payment after the hold timer ends', () => {
     expect(screen.getByText(/Court B/)).toBeInTheDocument()
     expect(screen.getByText(REFERENCE)).toBeInTheDocument()
     expect(screen.queryByText(/released|how to pay|change time|I.ve paid/i)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Back to your bookings/i }))
-    expect(screen.getByText('Your bookings')).toHaveFocus()
-    expect(within(screen.getByText('Your bookings').closest('section')!).getByText('Court B')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Back to my bookings/i }))
+    const bookings = screen.getByRole('heading', { name: 'My bookings' })
+    expect(bookings).toHaveFocus()
+    expect(within(bookings.closest('section')!).getByText('Court B')).toBeInTheDocument()
     expect(screen.getByText('Payment status unknown')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^12:00 PM/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/released|^continue to pay$/i)).not.toBeInTheDocument()
@@ -680,7 +681,7 @@ describe('checking a payment after the hold timer ends', () => {
     let finish!: (booking: Booking) => void
     apiMock.myBooking.mockReturnValue(new Promise<Booking>((resolve) => { finish = resolve }))
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Back to your bookings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to my bookings' }))
     fireEvent.click(screen.getByRole('button', { name: 'Check status' }))
     expect(apiMock.myBooking).toHaveBeenCalledTimes(2)
     await act(async () => finish({ ...held, status: 'confirmed' }))
@@ -951,7 +952,7 @@ describe('checkout', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not check.*do not pay again/i)
     expect(screen.getByText(REFERENCE)).toBeInTheDocument()
     expect(screen.queryByText(/released|Available times|I.ve paid/i)).not.toBeInTheDocument()
-    if (action === 'Check status') await user.click(screen.getByRole('button', { name: 'Back to your bookings' }))
+    if (action === 'Check status') await user.click(screen.getByRole('button', { name: 'Back to my bookings' }))
     await user.click(screen.getByRole('button', { name: action }))
     expect(await screen.findByText(/Available times/)).toBeInTheDocument()
     if (outcome === 'expired') expect(screen.getByRole('alert')).toHaveTextContent('Your 15 minutes to pay ran out')
@@ -959,7 +960,7 @@ describe('checkout', () => {
     expect(apiMock.releaseBookingHold).toHaveBeenCalledTimes(1)
   })
 
-  it('shows itemized fees on checkout, waiting, confirmed receipt, and Your bookings without platform-earnings text', async () => {
+  it('shows itemized fees on checkout, waiting, confirmed receipt, and My bookings without platform-earnings text', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       authState.user = memberUser
@@ -1060,7 +1061,7 @@ describe('where the court is on the booking screen', () => {
     expect(where.queryByRole('link', { name: /Get directions/ })).not.toBeInTheDocument()
   })
 
-  it('names the location, with its address, on each row of Your bookings, and lets a long title wrap', async () => {
+  it('names the location, with its address, on each row of My bookings, and lets a long title wrap', async () => {
     authState.user = memberUser
     authState.activeClub = gensanClub
     apiMock.listVenues.mockResolvedValue([
@@ -1073,8 +1074,8 @@ describe('where the court is on the booking screen', () => {
     ])
     renderOwnClub()
 
-    const list = (await screen.findByRole('heading', { name: 'Your bookings' })).closest('section')!
-    const first = within(list).getAllByText('Court B')[0]
+    const list = (await screen.findByRole('heading', { name: 'My bookings' })).closest('section')!
+    const first = (await within(list).findAllByText('Court B'))[0]
     expect(first).not.toHaveClass('truncate')
     expect(first).toHaveClass('break-words')
     // The date and one time range have their own line.

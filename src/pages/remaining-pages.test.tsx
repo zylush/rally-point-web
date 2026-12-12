@@ -775,7 +775,9 @@ describe('member booking and pass pages', () => {
       { ...booking, id: 'desk', status: 'pending_payment', payment_ref: null },
     ])
     render(<MemoryRouter><MemberBook /></MemoryRouter>)
-    expect(await screen.findAllByText('Waiting for payment')).toHaveLength(2)
+    // These games are over, so the paid and the desk booking are under Past bookings.
+    await userEvent.click(await screen.findByRole('button', { name: 'Past bookings (2)' }))
+    expect(screen.getAllByText('Waiting for payment')).toHaveLength(2)
     expect(screen.getByText('Waiting for the club to confirm')).toBeInTheDocument()
     expect(screen.getByText('Booked')).toBeInTheDocument()
     expect(screen.getByText(/Ref 9876543210/)).toBeInTheDocument()
@@ -785,7 +787,7 @@ describe('member booking and pass pages', () => {
     expect(screen.getByRole('button', { name: 'Continue to pay' })).toHaveClass('btn-primary')
   })
 
-  it('reopens an unpaid checkout from Your bookings with the time it has left', async () => {
+  it('reopens an unpaid checkout from My bookings with the time it has left', async () => {
     const user = userEvent.setup()
     const held = { ...heldBooking(10), id: 'held' }
     apiMock.myBookings.mockResolvedValue([held])
@@ -807,7 +809,7 @@ describe('member booking and pass pages', () => {
     expect(await screen.findByRole('heading', { name: 'Waiting for the club to confirm' })).toBeInTheDocument()
   })
 
-  it('says plainly when a checkout in Your bookings is no longer held', async () => {
+  it('says plainly when a checkout in My bookings is no longer held', async () => {
     const user = userEvent.setup()
     const held = { ...heldBooking(10), id: 'held' }
     apiMock.myBookings.mockResolvedValue([held])
@@ -819,7 +821,7 @@ describe('member booking and pass pages', () => {
     expect(screen.queryByText('Checkout')).not.toBeInTheDocument()
   })
 
-  it('opens the waiting screen for a sent payment from Your bookings', async () => {
+  it('opens the waiting screen for a sent payment from My bookings', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
@@ -919,7 +921,7 @@ describe('member booking and pass pages', () => {
       const myBookingsCallsBeforeReturn = apiMock.myBookings.mock.calls.length
 
       await user.click(screen.getByRole('button', { name: 'Book another' }))
-      expect(screen.getByText('Your bookings')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'My bookings' })).toBeInTheDocument()
       expect(screen.getByText('All bookings are non-refundable')).toBeInTheDocument()
       expect(screen.getAllByText('No refund').length).toBeGreaterThan(0)
       // Both hours of the player's own booking say so, and cannot be picked again.
@@ -927,9 +929,11 @@ describe('member booking and pass pages', () => {
       expect(screen.queryByRole('button', { name: /^12:00 PM/ })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /^1:00 PM/ })).not.toBeInTheDocument()
 
-      // Switching back to Today uses cached availability and does not re-fetch user/bookings
+      // Switching back to Today shows the times read before at once and refreshes them quietly,
+      // without reading the player or their bookings again.
       await user.click(screen.getByRole('button', { name: 'Today' }))
-      expect(apiMock.availability).toHaveBeenCalledTimes(availCallsBeforeReturn)
+      expect(screen.getByText(/Available times/)).toBeInTheDocument()
+      expect(apiMock.availability).toHaveBeenCalledTimes(availCallsBeforeReturn + 1)
       expect(apiMock.memberForUser).toHaveBeenCalledTimes(memberCallsBeforeReturn)
       expect(apiMock.myBookings).toHaveBeenCalledTimes(myBookingsCallsBeforeReturn)
 

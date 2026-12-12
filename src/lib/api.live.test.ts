@@ -48,6 +48,9 @@ const live = vi.hoisted(() => {
   const calls: Array<{ table: string; op: string; args: unknown[] }> = []
   let failNext: { table: string; error: Error; op?: string } | null = null
   let failRpc: { name: string; error: Error } | null = null
+  // The player's bookings, sent in pages of at most `bookingPageCap` rows, as the API does.
+  let customBookings: unknown[] | null = null
+  let bookingPageCap = 1000
   let customTransactions: unknown[] | null = null
 
   function responseFor(query: { table: string; op: string; filters: unknown[][] }, terminal: 'query' | 'single' | 'maybeSingle') {
@@ -67,6 +70,10 @@ const live = vi.hoisted(() => {
     if (table === 'staff_accounts') return { data: [{ user_id: 'staff-live', email: 'staff@example.com', full_name: 'Staff Live', phone: null, role: 'staff', venue_ids: [venueId] }], error: null }
     if (table === 'courts') return { data: [court], error: null }
     if (table === 'court_sessions') return { data: [session], error: null }
+    if (table === 'bookings' && customBookings) {
+      const range = calls.filter((call) => call.table === 'bookings' && call.op === 'range').at(-1)?.args as [number, number]
+      return { data: customBookings.slice(range[0], Math.min(range[1] + 1, range[0] + bookingPageCap)), count: customBookings.length, error: null }
+    }
     if (table === 'bookings') return { data: [{ ...booking, status: 'confirmed' }], error: null }
     if (table === 'transactions') return { data: customTransactions ?? [transaction], error: null }
     if (table === 'notifications') return { data: [notification], error: null }
@@ -109,7 +116,7 @@ const live = vi.hoisted(() => {
       if (['eq', 'in', 'lt', 'gt', 'gte'].includes(name)) query.filters.push(args)
       return query
     }
-    for (const name of ['select', 'insert', 'update', 'eq', 'in', 'lt', 'gt', 'gte', 'order', 'limit', 'setHeader']) {
+    for (const name of ['select', 'insert', 'update', 'eq', 'in', 'lt', 'gt', 'gte', 'order', 'limit', 'range', 'setHeader']) {
       query[name as 'select'] = (...args: unknown[]) => chain(name, args)
     }
     query.single = () => Promise.resolve(responseFor(query, 'single'))
@@ -172,9 +179,10 @@ const live = vi.hoisted(() => {
 
   return {
     from, rpc, calls, clubId, venueId, member, venue, court, session, booking, profile, transaction, notification, checkin, walkin, openPlay, signup,
-    reset: () => { calls.length = 0; failNext = null; failRpc = null; customTransactions = null; rpc.mockImplementation(defaultRpc) },
+    reset: () => { calls.length = 0; failNext = null; failRpc = null; customTransactions = null; customBookings = null; rpc.mockImplementation(defaultRpc) },
     setFailure: (table: string, error: Error, op?: string) => { failNext = { table, error, op } },
     setRpcFailure: (name: string, error: Error) => { failRpc = { name, error } },
+    setBookings: (rows: unknown[], cap = 1000) => { customBookings = rows; bookingPageCap = cap },
     setTransactions: (rows: unknown[] | null) => { customTransactions = rows },
   }
 })
@@ -435,6 +443,16 @@ describe('api live tenant adapter', () => {
     expect(await api.playingSessions(live.venueId)).toEqual([expect.objectContaining({ ...live.session, member: live.member })])
     expect((await api.myBookings(live.member.id, live.venueId))[0].court?.id).toBe(live.court.id)
     expect((await api.listBookings(live.venueId))[0].member?.id).toBe(live.member.id)
+  })
+
+  it('reads every page of a player’s bookings, however few rows the server sends at a time', async () => {
+    const rows = Array.from({ length: 1203 }, (_, index) => ({ ...live.booking, id: `booking-${index}` }))
+    live.setBookings(rows)
+    expect((await api.myBookings(live.member.id)).map((row) => row.id)).toEqual(rows.map((row) => row.id))
+    live.setBookings(rows, 200)
+    expect(await api.myBookings(live.member.id)).toHaveLength(1203)
+    // Every location, unless one is asked for.
+    expect(live.calls).not.toContainEqual(expect.objectContaining({ table: 'bookings', op: 'eq', args: ['venue_id', expect.anything()] }))
   })
 
   it('blocks live online payment and sends operational writes to scoped RPCs', async () => {

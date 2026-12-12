@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import {
   Ban,
@@ -13,12 +13,14 @@ import {
   Lock,
   MailCheck,
   MapPin,
+  RefreshCw,
   Timer,
   Wrench,
   type LucideIcon,
 } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { BookingSteps, type BookingStep } from '../components/BookingSteps'
+import { MyBookings } from '../components/MyBookings'
 import { Photo } from '../components/Photo'
 import { PublicFrame } from '../components/PublicFrame'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
@@ -192,6 +194,9 @@ type Step = 'pick' | 'pay' | 'verify' | 'waiting' | 'done'
 /** How often checkout checks the payment or asks whether the club has decided. */
 const PAYMENT_CHECK_MS = 15000
 
+/** How often the times on screen are read again while a player is choosing. */
+const TIMES_REFRESH_MS = 30000
+
 /** A payment reference (GCash, Maya or another app), once the spaces the app shows in it are taken out. */
 const REFERENCE_PATTERN = /^[A-Za-z0-9]{6,30}$/
 
@@ -202,6 +207,15 @@ const HOLD_RAN_OUT = `Your ${BOOKING_HOLD_MINUTES} minutes to pay ran out, so th
 
 /** A message above the times, and whether it should point to the player's notifications. */
 type Notice = { text: string; notifications?: boolean }
+
+/** What the club decided about a payment this screen saw waiting. */
+type Decision = Notice & { bookingId: string; booked: boolean }
+
+/** The club turned a payment down. Its reason is in the player's notifications; the notice does not guess it. */
+function rejectedText(reference: string | null | undefined) {
+  return `The club did not confirm your payment${reference ? ` with reference ${reference}` : ''}, so those hours were released. ` +
+    'Check your notifications for the club’s reason. If you did pay, show your payment receipt at the desk.'
+}
 
 /** A newer copy of a booking, keeping the court it was shown with. */
 function withLatest(shown: Booking, latest: Booking): Booking {
@@ -573,7 +587,7 @@ function VenueWhere({ venue, directions = false, named = true }: { venue: Venue;
 }
 
 export function MemberBook() {
-  const { user, activeClub, joinClub } = useAuth()
+  const { user, activeClub, clubs, joinClub } = useAuth()
   // Opened from a club page (/clubs/:slug/book), visitors can look at the times before signing in.
   const { slug: routeClubSlug } = useParams()
   const [searchParams] = useSearchParams()
@@ -608,7 +622,20 @@ export function MemberBook() {
   const [startHour, setStartHour] = useState<number | null>(() => savedIntent?.startHour ?? null)
   const [avail, setAvail] = useState<CourtDayAvailability[]>([])
   const [member, setMember] = useState<Member | null>(null)
+  // All of the player's bookings at this club, whichever location the form is on.
   const [mine, setMine] = useState<Booking[]>([])
+  const [mineLoaded, setMineLoaded] = useState(false)
+  const [mineFailed, setMineFailed] = useState(false)
+  // Whose list is on screen (null: nobody's), its read in progress, and a count of changes made here,
+  // so an answer that left before a change is read again instead of undoing it.
+  const mineOwner = useRef<string | null>(null)
+  const mineRequest = useRef<{ owner: string; done: Promise<void> } | null>(null)
+  const mineVersion = useRef(0)
+  // Bookings this screen has seen waiting for the club, so its answer can be told and emailed.
+  // One already confirmed when the list loads never gets in here, so it never gets an email.
+  const seenWaiting = useRef<Set<string>>(new Set())
+  const watching = useRef(false)
+  const [decisions, setDecisions] = useState<Decision[]>([])
   const [loading, setLoading] = useState(true)
   const [step, setStep] = useState<Step>('pick')
   // The club's ways to be paid (null while loading); a club without one cannot take checkouts.
@@ -641,6 +668,9 @@ export function MemberBook() {
   // Set on the way back to Your bookings, whose heading then takes the focus.
   const bookingsHeading = useRef<HTMLHeadingElement>(null)
   const goToBookings = useRef(false)
+  const wantsBookings = searchParams.get('view') === 'bookings'
+  // "My bookings" puts the list above the booking form; otherwise it sits below.
+  const [bookingsFirst, setBookingsFirst] = useState(wantsBookings)
   // A visitor who tapped Continue signs in here; the checkout starts once their account is ready.
   const [authDialogOpen, setAuthDialogOpen] = useState(false)
   // Once a visitor reaches the log-in step, the steps keep showing it (ticked) after they log in,
@@ -659,6 +689,14 @@ export function MemberBook() {
   const availCacheRef = useRef<Map<string, CourtDayAvailability[]>>(new Map())
   // Which club, venue and day the times on screen are for.
   const [availFor, setAvailFor] = useState<string | null>(null)
+  // One read of a day at a time, and when each day was last read.
+  const dayRequests = useRef<Map<string, Promise<CourtDayAvailability[]>>>(new Map())
+  const dayReadAt = useRef<Map<string, number>>(new Map())
+  const [timesError, setTimesError] = useState<string | null>(null)
+  const [timesNote, setTimesNote] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  // Why the hours or the court the player had picked are gone.
+  const [pickGone, setPickGone] = useState<string | null>(null)
   // When today has nothing left to book, the screen opens on the next day that has. A day the
   // player taps, or a pick saved before signing in, is never moved.
   const autoDateRef = useRef<'pending' | 'done'>(savedIntent ? 'done' : 'pending')
@@ -672,6 +710,8 @@ export function MemberBook() {
   const stayButton = useRef<HTMLButtonElement>(null)
   const wideScreen = useWideScreen()
   const [bootstrappedKey, setBootstrappedKey] = useState<string | null>(null)
+  const [bootstrapFailed, setBootstrapFailed] = useState(false)
+  const [bootstrapTry, setBootstrapTry] = useState(0)
   // Bookings whose confirmation email was already asked for, so each is sent once.
   const emailedRef = useRef<Set<string>>(new Set())
 
@@ -704,10 +744,46 @@ export function MemberBook() {
   }, [user?.id, checkoutReady])
 
   useEffect(() => {
-    if (step === 'pick' && goToBookings.current) bookingsHeading.current?.focus()
-    else stepHeading.current?.focus()
-    goToBookings.current = false
+    if (step !== 'pick') goToBookings.current = false
+    if (!goToBookings.current) stepHeading.current?.focus()
   }, [step])
+
+  // The list can show a moment after it was asked for, so this looks after every render.
+  useEffect(() => {
+    if (!goToBookings.current || step !== 'pick' || !bookingsHeading.current) return
+    goToBookings.current = false
+    bookingsHeading.current.focus()
+  })
+
+  /** Opens My bookings. A checkout on screen is left as it is: the list has the way back to it. */
+  function openBookings() {
+    goToBookings.current = true
+    setBookingsFirst(true)
+    if (step === 'pick') {
+      bookingsHeading.current?.focus()
+      return
+    }
+    if (pending) putMine(pending)
+    // A payment whose status is unknown stays marked so, with its time, until it has been checked.
+    if (step !== 'verify') {
+      setPending(null)
+      setHoldEnds(null)
+    }
+    setConfirmed(null)
+    setEmailReceipt(null)
+    setConfirmEnds(null)
+    setConfirmLeave(false)
+    setStartHour(null)
+    setError(null)
+    setStep('pick')
+  }
+
+  // "My bookings" in the account menu links here, also when this screen is already open.
+  useEffect(() => {
+    if (!wantsBookings) setBookingsFirst(false)
+    else if (!busy) openBookings()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
 
   /** Shows a booking's hours as taken in the grid and in the saved days, without asking again. */
   function markSlotsBookedInState(booking: Booking) {
@@ -728,7 +804,7 @@ export function MemberBook() {
             },
       )
 
-    const cacheKey = `${routeClubSlug ?? activeClub?.slug ?? 'default'}:${booking.venue_id ?? venueId}:${bookedYmd}`
+    const cacheKey = `${clubKey}:${booking.venue_id ?? venueId}:${bookedYmd}`
     const cached = availCacheRef.current.get(cacheKey)
     if (cached) {
       availCacheRef.current.set(cacheKey, applyBooked(cached))
@@ -744,6 +820,7 @@ export function MemberBook() {
     let active = true
     setLoading(true)
     setError(null)
+    setBootstrapFailed(false)
     setClubMissing(false)
     availCacheRef.current.clear()
     void (async () => {
@@ -827,84 +904,292 @@ export function MemberBook() {
           clearBookingIntent()
           setAutoCheckoutPending(false)
           setError(e instanceof Error ? e.message : 'Failed to load availability')
+          setBootstrapFailed(true)
           setLoading(false)
         }
       }
     })()
     return () => { active = false }
-  }, [user, routeClubSlug, activeClub, isPlayerUser, joinClub, expectedBootstrapKey])
+  }, [user, routeClubSlug, activeClub, isPlayerUser, joinClub, expectedBootstrapKey, bootstrapTry])
 
-  // Load user's bookings only when signed-in member or selected venue changes (not on every date tap).
+  const mineKey = user && member && !publicBrowsingMode && bootstrappedKey === expectedBootstrapKey
+    ? `${expectedBootstrapKey}:${member.id}`
+    : null
+
+  // The player's bookings load once per player and club, not on every date or location tap.
   useEffect(() => {
-    if (!user || bootstrappedKey !== expectedBootstrapKey || !member || publicBrowsingMode) return
-    let active = true
-    void (async () => {
+    if (!mineKey) return
+    mineOwner.current = mineKey
+    seenWaiting.current.clear()
+    setMine([])
+    setMineLoaded(false)
+    setMineFailed(false)
+    setDecisions([])
+    void loadMine()
+    return () => { mineOwner.current = null }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mineKey])
+
+  /** Shows a newer copy of one booking in the list. */
+  function putMine(booking: Booking) {
+    mineVersion.current += 1
+    if (checkoutState(booking) === 'awaiting_confirmation') seenWaiting.current.add(booking.id)
+    setMine((prev) => [booking, ...prev.filter((item) => item.id !== booking.id)])
+  }
+
+  /** Reads the whole list, one read at a time. `changed`: something was just booked or let go. */
+  function loadMine(changed = false): Promise<void> {
+    const owner = mineOwner.current
+    if (!owner || !member) return Promise.resolve()
+    if (changed) mineVersion.current += 1
+    if (mineRequest.current?.owner === owner) return mineRequest.current.done
+    const memberId = member.id
+    const read = async () => {
       try {
-        const rows = await api.myBookings(member.id, venueId || undefined)
-        if (active) setMine(rows)
-      } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : 'Failed to load bookings')
+        let rows: Booking[]
+        let version: number
+        do {
+          version = mineVersion.current
+          rows = (await api.myBookings(memberId)) ?? []
+          if (mineOwner.current !== owner) return
+        } while (version !== mineVersion.current)
+        setMine(rows)
+        setMineLoaded(true)
+        setMineFailed(false)
+        for (const row of rows) live.current.settle(row)
+      } catch {
+        // The rows already here stay; the list says it could not be read.
+        if (mineOwner.current === owner) setMineFailed(true)
+      } finally {
+        if (mineRequest.current?.owner === owner) mineRequest.current = null
       }
-    })()
-    return () => { active = false }
-  }, [user, bootstrappedKey, expectedBootstrapKey, member, venueId, publicBrowsingMode])
+    }
+    const done = read()
+    mineRequest.current = { owner, done }
+    return done
+  }
 
-  const availKey = `${routeClubSlug ?? activeClub?.slug ?? 'default'}:${venueId}:${dateYmd}`
-  const loadAvailability = useCallback(async (forceRefresh = false) => {
-    if (bootstrappedKey !== expectedBootstrapKey) return
-    const cacheKey = `${routeClubSlug ?? activeClub?.slug ?? 'default'}:${venueId}:${dateYmd}`
-    const pickCourtId = (rows: CourtDayAvailability[]) => {
-      const pool = courtsOfType(rows, courtTypeFilterRef.current)
-      setCourtId((current) => {
-        if (current && pool.some((row) => row.court.id === current && row.court.status !== 'maintenance')) return current
-        const firstBookable = pool.find((row) => row.court.status !== 'maintenance') ?? pool[0]
-        return firstBookable?.court.id ?? null
-      })
+  /**
+   * Takes in the latest word on a booking. One this screen saw waiting that now has an answer is told
+   * to the player, and a confirmed one is emailed. Any other booking changes nothing here.
+   */
+  function settle(latest: Booking) {
+    const state = checkoutState(latest)
+    if (state === 'awaiting_confirmation') {
+      seenWaiting.current.add(latest.id)
+      return
     }
-    if (!forceRefresh) {
-      const cached = availCacheRef.current.get(cacheKey)
-      if (cached) {
-        setAvail(cached)
-        setAvailFor(cacheKey)
-        setLoading(false)
-        pickCourtId(cached)
-        return
+    // The checkout screens tell the news about the booking they are showing.
+    if (state === 'holding' || checkId === latest.id || !seenWaiting.current.delete(latest.id)) return
+    if (pending?.id === latest.id) setPending(null)
+    const booked = state === 'booked'
+    const decision: Decision = {
+      bookingId: latest.id,
+      booked,
+      notifications: !booked,
+      text: booked
+        ? `The club confirmed your payment. ${courtNameOf(latest)}, ${fmtDate(latest.start_at)} · ${timeRange(latest)}, is booked for you.`
+        : rejectedText(latest.payment_reference),
+    }
+    setDecisions((prev) => [...prev.filter((item) => item.bookingId !== latest.id), decision])
+    if (booked) {
+      markSlotsBookedInState(latest)
+      void sendConfirmationEmail(latest)
+    } else {
+      loadClubPhone()
+      if (step === 'pick') void loadAvailability('refresh')
+    }
+  }
+
+  /** Asks about each booking waiting for the club, one request at a time, while the tab is visible. */
+  async function checkWaiting() {
+    const owner = mineOwner.current
+    if (!owner || watching.current || seenWaiting.current.size === 0 || document.visibilityState === 'hidden') return
+    watching.current = true
+    try {
+      // A read already on its way may bring the answer.
+      await Promise.allSettled([mineRequest.current?.done, lookup.current?.result])
+      for (const id of [...seenWaiting.current]) {
+        if (mineOwner.current !== owner || String(document.visibilityState) === 'hidden') return
+        // The checkout screen is asking about this one itself, or the list just brought its answer.
+        if (live.current.checkId === id || !seenWaiting.current.has(id)) continue
+        const latest = await api.myBooking(id).catch(() => null)
+        if (!latest || mineOwner.current !== owner || !seenWaiting.current.has(id) || live.current.checkId === id) continue
+        if (checkoutState(latest) === 'awaiting_confirmation') continue
+        mineVersion.current += 1
+        setMine((prev) => prev.map((item) => (item.id === id ? withLatest(item, latest) : item)))
+        live.current.settle(latest)
+      }
+    } finally {
+      watching.current = false
+    }
+  }
+
+  /** The club's phone from its public profile, if it lists one, for a player who wants to ring about a payment. */
+  function loadClubPhone() {
+    // Clear any number from an earlier rejection, which may have been at another club.
+    setClubPhone(null)
+    if (!clubPageSlug || typeof api.publicClubProfile !== 'function') return
+    void api.publicClubProfile(clubPageSlug)
+      .then((profile) => setClubPhone(profile?.phone?.trim() || null))
+      .catch(() => setClubPhone(null))
+  }
+
+  const clubKey = `${expectedBootstrapKey}:${routeClubSlug ?? activeClub?.slug ?? 'default'}`
+  const availKey = `${clubKey}:${venueId}:${dateYmd}`
+  // The day on screen and the pick as they are now, for answers that arrive later.
+  const shownKey = useRef(availKey)
+  const pickedCourt = useRef<{ id: string | null; name: string | null }>({ id: courtId, name: null })
+  useLayoutEffect(() => {
+    shownKey.current = availKey
+    pickedCourt.current = { id: courtId, name: avail.find((row) => row.court.id === courtId)?.court.name ?? null }
+  })
+
+  /**
+   * Reads the times of the day on screen.
+   * - `open`: a day was chosen. Times read before show at once and are then refreshed quietly.
+   * - `changed`: hours were just taken or let go, so an answer already on its way is not enough.
+   * - `refresh`: quiet; the player keeps choosing meanwhile.
+   * An answer for a day, location or club no longer on screen is kept for later but never shown.
+   */
+  const loadAvailability = useCallback(async (mode: 'open' | 'changed' | 'refresh'): Promise<boolean> => {
+    if (bootstrappedKey !== expectedBootstrapKey) return false
+    const key = availKey
+    /** Keeps the chosen court while it is open for booking; otherwise the first one that is. */
+    const pickCourtId = (rows: CourtDayAvailability[], quiet: boolean) => {
+      const pool = courtsOfType(rows, courtTypeFilterRef.current)
+      const { id, name } = pickedCourt.current
+      if (id && pool.some((row) => row.court.id === id && row.court.status !== 'maintenance')) return
+      const firstBookable = pool.find((row) => row.court.status !== 'maintenance') ?? pool[0]
+      setCourtId(firstBookable?.court.id ?? null)
+      if (quiet && id && name) {
+        setStartHour(null)
+        setPickGone(`${name} is no longer open for booking. Choose another court, then your hours.`)
       }
     }
-    setLoading(true)
-    setError(null)
-    try {
-      const a = routeClubSlug && publicBrowsingMode && typeof api.publicClubAvailability === 'function'
-        ? await api.publicClubAvailability(routeClubSlug, dateYmd, venueId || undefined)
-        : await api.availability(dateYmd, venueId || undefined)
-      availCacheRef.current.set(cacheKey, a)
-      setAvail(a)
-      setAvailFor(cacheKey)
-      pickCourtId(a)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load availability')
-    } finally {
+    const cached = availCacheRef.current.get(key)
+    const quiet = mode === 'refresh' || (mode === 'open' && cached != null)
+    if (mode === 'open') setTimesNote(null)
+    if (mode === 'open' && cached) {
+      setAvail(cached)
+      setAvailFor(key)
+      setTimesError(null)
       setLoading(false)
+      pickCourtId(cached, false)
+    } else if (!quiet) {
+      setLoading(true)
+      setError(null)
+      setTimesError(null)
     }
-  }, [bootstrappedKey, expectedBootstrapKey, routeClubSlug, activeClub?.slug, publicBrowsingMode, venueId, dateYmd])
+    try {
+      const running = dayRequests.current.get(key)
+      if (running && mode === 'changed') await running.catch(() => undefined)
+      let request = dayRequests.current.get(key)
+      if (!request) {
+        const read = async () => {
+          try {
+            const rows = routeClubSlug && publicBrowsingMode && typeof api.publicClubAvailability === 'function'
+              ? await api.publicClubAvailability(routeClubSlug, dateYmd, venueId || undefined)
+              : await api.availability(dateYmd, venueId || undefined)
+            availCacheRef.current.set(key, rows)
+            return rows
+          } finally {
+            dayReadAt.current.set(key, Date.now())
+            dayRequests.current.delete(key)
+          }
+        }
+        request = read()
+        dayRequests.current.set(key, request)
+      }
+      const rows = await request
+      if (shownKey.current !== key) return false
+      setAvail(rows)
+      setAvailFor(key)
+      setTimesError(null)
+      setTimesNote(null)
+      setLoading(false)
+      pickCourtId(rows, quiet)
+      return true
+    } catch (e) {
+      if (shownKey.current !== key) return false
+      if (quiet && availCacheRef.current.has(key)) {
+        setTimesNote('We could not refresh the times, so they may be out of date.')
+        return false
+      }
+      // Never another day's times under this day's name.
+      setAvail(availCacheRef.current.get(key) ?? [])
+      setTimesError(e instanceof Error ? e.message : 'Failed to load availability')
+      setLoading(false)
+      return false
+    }
+  }, [bootstrappedKey, expectedBootstrapKey, availKey, routeClubSlug, publicBrowsingMode, venueId, dateYmd])
 
   useEffect(() => {
-    void loadAvailability(false)
+    setPickGone(null)
+    void loadAvailability('open')
   }, [loadAvailability])
 
-  async function reloadMine() {
-    if (!user || !member || publicBrowsingMode) return
-    try {
-      setMine(await api.myBookings(member.id, venueId || undefined))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load bookings')
-    }
+  /** The Refresh button: the same quiet read, and it says when it is done. */
+  async function refreshTimes() {
+    if (refreshing) return
+    setRefreshing(true)
+    const key = shownKey.current
+    const updated = await loadAvailability('refresh')
+    setRefreshing(false)
+    if (updated && shownKey.current === key) setTimesNote('Times updated.')
   }
 
   /** Asks again for the day's times and the player's bookings, after hours were taken or let go. */
   async function refreshAfterChange() {
-    await Promise.all([loadAvailability(true), reloadMine()])
+    await Promise.all([loadAvailability('changed'), loadMine(true)])
   }
+
+  // What the timers below run, always as of the latest render.
+  const checkId = step === 'verify' || step === 'waiting' ? pending?.id ?? null : null
+  const live = useRef({ settle, checkWaiting, loadMine, loadAvailability, checkId })
+  useLayoutEffect(() => {
+    live.current = { settle, checkWaiting, loadMine, loadAvailability, checkId }
+  })
+
+  // While the player is choosing: fresh times every 30 seconds, on return to the tab and back online.
+  // Not while hours are being held or the player is logging in, so a pick on its way is left alone.
+  const choosing = step === 'pick' && !busy && !authDialogOpen && !autoCheckoutPending
+  useEffect(() => {
+    if (!choosing) return
+    const refresh = () => {
+      if (document.visibilityState !== 'hidden') void live.current.loadAvailability('refresh')
+    }
+    const readAt = dayReadAt.current.get(availKey)
+    if (readAt != null && Date.now() - readAt >= TIMES_REFRESH_MS) refresh()
+    const timer = window.setInterval(refresh, TIMES_REFRESH_MS)
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('online', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('online', refresh)
+    }
+  }, [choosing, availKey])
+
+  // While this screen is open, whatever it shows, payments waiting for the club are checked.
+  // On return to the tab the list itself is read again where it is showing, which brings the same news.
+  const listShowing = step === 'pick'
+  useEffect(() => {
+    if (!mineKey) return
+    const onReturn = () => {
+      if (document.visibilityState === 'hidden') return
+      if (listShowing) void live.current.loadMine()
+      else void live.current.checkWaiting()
+    }
+    const timer = window.setInterval(() => void live.current.checkWaiting(), PAYMENT_CHECK_MS)
+    document.addEventListener('visibilitychange', onReturn)
+    window.addEventListener('online', onReturn)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onReturn)
+      window.removeEventListener('online', onReturn)
+    }
+  }, [mineKey, listShowing])
 
   /**
    * Emails the receipt once the club has confirmed a booking. Each booking is sent once, and
@@ -930,6 +1215,11 @@ export function MemberBook() {
     setPending(null)
     setHoldEnds(null)
     setNotice(reason === 'expired' ? { text: HOLD_RAN_OUT } : null)
+    // Already let go, so the list must not keep the hours as this player's while it is read again.
+    if (pending) {
+      const released = pending.id
+      setMine((prev) => prev.map((item) => (item.id === released ? { ...item, status: 'cancelled' } : item)))
+    }
     if (reason === 'expired') {
       setStartHour(null)
       // Clean up a lapsed hold unless the player already requested its release.
@@ -984,7 +1274,6 @@ export function MemberBook() {
   }, [step, pending, holdEnds, busy])
 
   // All triggers share one check. Once payment is sent, only the club can decide it.
-  const checkId = step === 'verify' || step === 'waiting' ? pending?.id ?? null : null
   useEffect(() => {
     if (!checkId || !pending) return
     const shown = pending
@@ -1022,6 +1311,7 @@ export function MemberBook() {
           setStep('pay')
         } else if (state === 'booked') {
           active = false
+          seenWaiting.current.delete(current.id)
           setConfirmed(current)
           setStep('done')
           setPending(null)
@@ -1030,7 +1320,7 @@ export function MemberBook() {
           setConfirmEnds(null)
           setStartHour(null)
           // The hours now read as the player's own booking, without asking for the day again.
-          setMine((prev) => [current, ...prev.filter((item) => item.id !== current.id)])
+          putMine(current)
           markSlotsBookedInState(current)
           await sendConfirmationEmail(current)
         } else if (verifying && state === 'released' && !latest.payment_submitted_at) {
@@ -1039,26 +1329,13 @@ export function MemberBook() {
           await leaveCheckout(released ? 'released' : 'expired')
         } else if (state === 'released') {
           active = false
-          const ref = latest.payment_reference ?? shown.payment_reference
+          seenWaiting.current.delete(latest.id)
           setStep('pick')
           setPending(null)
           setConfirmEnds(null)
           setStartHour(null)
-          // The player may want to ring the club; its phone is on its public profile, if it lists one.
-          // Clear any number from an earlier rejection, which may have been at another club.
-          setClubPhone(null)
-          if (clubPageSlug && typeof api.publicClubProfile === 'function') {
-            void api.publicClubProfile(clubPageSlug)
-              .then((profile) => setClubPhone(profile?.phone?.trim() || null))
-              .catch(() => setClubPhone(null))
-          }
-          // The club's reason is in the player's notifications; the hours may have gone for another reason too.
-          setNotice({
-            text:
-              `The club did not confirm your payment${ref ? ` with reference ${ref}` : ''}, so those hours were released. ` +
-              'Check your notifications for the club’s reason. If you did pay, show your payment receipt at the desk.',
-            notifications: true,
-          })
+          loadClubPhone()
+          setNotice({ text: rejectedText(latest.payment_reference ?? shown.payment_reference), notifications: true })
           await refreshAfterChange()
         }
       } catch {
@@ -1117,7 +1394,9 @@ export function MemberBook() {
       for (let i = 0; i < b.hours; i++) map.set(start + i, own)
     }
     return map
-  }, [mine, courtId, dateYmd, unknownId])
+    // `avail`: fresh times also re-read the clock, so a hold that ran out stops showing as the player's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mine, courtId, dateYmd, unknownId, avail])
 
   /** Free hours in a row from `h`, counted up to `cap` (the picked length by default). */
   const freeHoursFrom = (h: number, cap = hours) => {
@@ -1136,6 +1415,23 @@ export function MemberBook() {
     ? `${hourLabel(startHour)} – ${hourLabel(startHour + hours)} · ${hoursWord(hours)}`
     : 'Tap the hours you want'
 
+  // Fresh times can show that picked hours are gone. The whole pick goes, so nobody ends up booking
+  // only part of what they chose, and the screen says so.
+  const pickLost = step === 'pick' && startHour != null && !selectionOk && !loading && availFor === availKey
+    && !busy && !authDialogOpen && !autoCheckoutPending
+  useEffect(() => {
+    if (!pickLost || startHour == null) return
+    setStartHour(null)
+    setHours(1)
+    // A hold the club refused already says why.
+    if (!error && selectedCourt) {
+      setPickGone(
+        `${compactRange(hourLabel(startHour), hourLabel(startHour + hours))} on ${selectedCourt.court.name} is no longer free, so your pick was removed. Choose your hours again.`,
+      )
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickLost])
+
   /**
    * The player builds a booking by tapping hours, as on other court apps: the hours picked are the length.
    * There is no maximum. A booking is one court and whole hours in a row (what the hold accepts), so:
@@ -1144,6 +1440,7 @@ export function MemberBook() {
    */
   const pickSlot = (h: number) => {
     setNotice(null)
+    setPickGone(null)
     if (startHour == null || !selectionOk) {
       setStartHour(h)
       setHours(1)
@@ -1205,6 +1502,8 @@ export function MemberBook() {
         user_id: activeUser.id,
       })
       clearBookingIntent()
+      setBookingsFirst(false)
+      setDecisions([])
       setPending(booking)
       // Counted on this phone from when the hold came back, not from the server's time, so a
       // phone clock that runs fast cannot cut the minutes short.
@@ -1374,7 +1673,7 @@ export function MemberBook() {
   // The times are in for this club and day, so an empty or closed list means just that.
   const availabilityReady = !loading && bootstrappedKey === expectedBootstrapKey
   const bookableRows = avail.filter((row) => row.court.status !== 'maintenance')
-  const noCourts = availabilityReady && !error && avail.length === 0
+  const noCourts = availabilityReady && !error && !timesError && avail.length === 0
   const allOutOfService = availabilityReady && avail.length > 0 && bookableRows.length === 0
   // Every court that is open is full (or past) for the chosen day.
   const dayFull = bookableRows.length > 0 && bookableRows.every((row) =>
@@ -1406,6 +1705,7 @@ export function MemberBook() {
     if (pool.some((row) => row.court.id === courtId && row.court.status !== 'maintenance')) return
     setCourtId(pool.find((row) => row.court.status !== 'maintenance')?.court.id ?? null)
     setNotice(null)
+    setPickGone(null)
     setStartHour(null)
   }
 
@@ -1425,9 +1725,9 @@ export function MemberBook() {
     if (!availabilityReady || availFor !== availKey) return
     const open = avail.filter((row) => row.court.status !== 'maintenance')
     const nothingFree = open.length > 0 && open.every((row) => row.slots.every((slot) => !slot.available))
-    if (error || !nothingFree || dayIndex < 0) {
+    if (error || timesError || !nothingFree || dayIndex < 0) {
       autoDateRef.current = 'done'
-      if (!error && !nothingFree && dayIndex > 0) setAutoMovedTo(dateYmd)
+      if (!error && !timesError && !nothingFree && dayIndex > 0) setAutoMovedTo(dateYmd)
       return
     }
     if (dayIndex < days.length - 1) {
@@ -1436,7 +1736,7 @@ export function MemberBook() {
     }
     autoDateRef.current = 'done'
     setDateYmd(days[0].ymd)
-  }, [step, availabilityReady, availFor, availKey, avail, error, dayIndex, days, dateYmd])
+  }, [step, availabilityReady, availFor, availKey, avail, error, timesError, dayIndex, days, dateYmd])
 
   useEffect(() => {
     if (confirmLeave) stayButton.current?.focus()
@@ -1453,13 +1753,151 @@ export function MemberBook() {
   const priceLine = selectedCourt
     ? `${peso(rate)} per hour${clubBookingFee > 0 ? ` + ${peso(clubBookingFee)} service fee` : ''}`
     : null
-  const errorMessage = error && !(staffCannotBook && error === NOT_A_PLAYER)
-    ? <p role="alert" className="text-sm text-red-700 font-semibold">{error}</p>
+  const shownError = error ?? timesError
+  const errorMessage = shownError && !(staffCannotBook && shownError === NOT_A_PLAYER)
+    ? <p role="alert" className="text-sm text-red-700 font-semibold">{shownError}</p>
     : null
+  // Always on the page while choosing, so screen readers hear a pick that had to be removed.
+  const pickGoneMessage = (
+    <div role="status">
+      {pickGone ? <p className="mb-2 text-body font-semibold text-amber-900">{pickGone}</p> : null}
+    </div>
+  )
   const clubPageLink = clubPageSlug ? (
     <Link to={`/clubs/${clubPageSlug}`} className="text-link inline-flex min-h-12 items-center">
       Go to the club page
     </Link>
+  ) : null
+
+  /** One of the player's bookings in My bookings, with the way back into a checkout left open. */
+  function renderBooking(b: Booking, group: 'attention' | 'upcoming' | 'past') {
+    // An online checkout left open (another visit, or a reload) can be picked up again.
+    // Desk bookings have no hold time and are paid at the desk.
+    const state = b.status === 'pending_payment' ? checkoutState(b) : null
+    const unknown = unknownId === b.id
+    const canPay = !unknown && state === 'holding' && Boolean(b.hold_expires_at) && Boolean(payMethods?.length)
+    const canCheck = unknown || state === 'awaiting_confirmation'
+    const titleId = `my-booking-${b.id}`
+    const opening = resumingId === b.id
+    const isBooked = b.status === 'confirmed'
+    const ref = b.payment_reference ?? b.payment_ref
+    const rowFees = bookingFeeBreakdown(b)
+    const rowVenue = venueOf(b)
+    // Past ones are all grey, so a cancelled or played booking never looks like a game to come.
+    const waiting = unknown || state === 'holding' || state === 'awaiting_confirmation'
+    const tone = group === 'past' ? 'pill-muted' : isBooked ? 'pill-ok' : waiting ? 'pill-warn' : 'pill-muted'
+    return (
+      <div key={b.id} className="space-y-2 border-b border-line py-3 last:border-b-0 last:pb-0">
+        <div className="space-y-0.5 text-body">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 max-sm:justify-between">
+            <p id={titleId} className="text-subtitle font-semibold break-words text-ink">{b.court?.name ?? 'Court'}</p>
+            <span className={`pill ${tone}`}>{unknown ? 'Payment status unknown' : bookingStatusWord(b)}</span>
+          </div>
+          <p id={`${titleId}-when`} className="text-ink">
+            {fmtDate(b.start_at)} · <span className="whitespace-nowrap">{timeRange(b)}</span>
+          </p>
+          {rowVenue ? (
+            <p className="text-muted break-words">
+              {rowVenue.name}
+              {placeLine(rowVenue) ? ` · ${placeLine(rowVenue)}` : ''}
+            </p>
+          ) : b.venue_id && venues.length > 0 ? (
+            <p className="text-muted">At a location the club no longer lists</p>
+          ) : null}
+          <p className="text-ink">
+            <span className="font-bold whitespace-nowrap tabular-nums">{peso(b.amount)}</span> · {hoursWord(b.hours)}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted">
+            {rowFees.serviceFee > 0 ? (
+              <span className="tabular-nums">
+                Court {peso(rowFees.courtFee)} + {peso(rowFees.serviceFee)} service fee
+              </span>
+            ) : null}
+            {isBooked ? <span className="font-semibold text-amber-900">No refund</span> : null}
+            {ref ? <span className="break-all">Ref {ref}</span> : null}
+          </div>
+        </div>
+        {canPay || canCheck ? (
+          <button
+            type="button"
+            className={canPay ? 'btn-primary max-sm:w-full' : 'btn-secondary'}
+            aria-describedby={`${titleId} ${titleId}-when`}
+            disabled={busy || resumingId != null}
+            aria-busy={opening}
+            onClick={() => unknown ? verifyPayment({ release: checkingRelease }) : void resumeCheckout(b)}
+          >
+            {opening ? (
+              <span className="inline-flex items-center gap-2">
+                <Loader2 className="animate-spin" size={18} aria-hidden /> Opening…
+              </span>
+            ) : canPay ? (
+              'Continue to pay'
+            ) : (
+              'Check status'
+            )}
+          </button>
+        ) : null}
+      </div>
+    )
+  }
+
+  const noticeBody = (news: Notice) => (
+    <>
+      <p>{news.text}</p>
+      {news.notifications ? (
+        <div className="mt-1 flex flex-wrap gap-x-6">
+          <Link
+            to="/member/notifications"
+            className="inline-flex min-h-12 items-center font-extrabold text-amber-950 underline underline-offset-2"
+          >
+            Open your notifications
+          </Link>
+          {clubPhone ? (
+            <a
+              href={`tel:${clubPhone.replace(/[^\d+]/g, '')}`}
+              className="inline-flex min-h-12 items-center font-extrabold text-amber-950 underline underline-offset-2"
+            >
+              Call the club: {clubPhone}
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  )
+
+  // The club's answers to payments that were waiting while the player did something else here.
+  const decisionNews = (
+    <div role="status">
+      {decisions.map((decision) => (
+        <div
+          key={decision.bookingId}
+          className={`notice mt-3 text-body font-semibold ${decision.booked ? 'text-brand-900' : 'notice-warn text-amber-950'}`}
+        >
+          {noticeBody(decision)}
+        </div>
+      ))}
+    </div>
+  )
+
+  // Players see their list from the start, loading or not; visitors and staff have none here.
+  const bookingsList = step === 'pick' && !clubMissing && isPlayerUser && !publicBrowsingMode && (member || loading || bootstrapFailed) ? (
+    <MyBookings
+      bookings={mine}
+      loaded={mineLoaded}
+      failed={mineFailed || bootstrapFailed}
+      onRetry={async () => {
+        if (bootstrapFailed) setBootstrapTry((count) => count + 1)
+        else await loadMine()
+        bookingsHeading.current?.focus()
+      }}
+      clubName={summaryClubName}
+      severalClubs={(clubs?.length ?? 0) > 1}
+      unknownId={unknownId}
+      headingRef={bookingsHeading}
+      renderRow={renderBooking}
+    >
+      {decisionNews}
+    </MyBookings>
   ) : null
 
   // The log-in sheet repeats what the visitor picked, so they do not lose track mid-booking.
@@ -1494,6 +1932,9 @@ export function MemberBook() {
           onAuthenticated={handleDialogAuthenticated}
         />
       ) : null}
+
+      {bookingsFirst ? bookingsList : null}
+      {step !== 'pick' && decisions.length > 0 ? decisionNews : null}
 
       {clubMissing ? null : <BookingSteps current={currentStep} visitor={!user || loggedInHere} />}
 
@@ -1558,6 +1999,7 @@ export function MemberBook() {
             onClick={() => {
               setConfirmed(null)
               setEmailReceipt(null)
+              setBookingsFirst(false)
               setStep('pick')
             }}
           >
@@ -1597,15 +2039,9 @@ export function MemberBook() {
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => {
-              setMine((prev) => [pending, ...prev.filter((item) => item.id !== pending.id)])
-              setStartHour(null)
-              setError(null)
-              goToBookings.current = true
-              setStep('pick')
-            }}
+            onClick={openBookings}
           >
-            Back to your bookings
+            Back to my bookings
           </button>
         </section>
       ) : null}
@@ -1789,22 +2225,14 @@ export function MemberBook() {
             />
           </div>
           <p className="text-body text-muted">
-            This screen updates by itself. You can leave this screen: your booking shows under Your bookings as “Waiting for the club to confirm”.
+            This screen updates by itself. You can leave this screen: your booking shows under My bookings as “Waiting for the club to confirm”.
           </p>
           <button
             type="button"
             className="btn-primary max-sm:w-full"
-            onClick={() => {
-              // The list shows the booking as it was last checked; its Check status button comes back here.
-              setMine((prev) => [pending, ...prev.filter((item) => item.id !== pending.id)])
-              setPending(null)
-              setConfirmEnds(null)
-              setStartHour(null)
-              goToBookings.current = true
-              setStep('pick')
-            }}
+            onClick={openBookings}
           >
-            See your bookings
+            See my bookings
           </button>
           <div className="flex flex-wrap gap-x-6">
             <Link to={homeLink} className="text-link inline-flex min-h-12 items-center">
@@ -1831,25 +2259,7 @@ export function MemberBook() {
         <>
           {notice ? (
             <section role="alert" className="notice notice-warn text-sm font-semibold text-amber-950">
-              <p>{notice.text}</p>
-              {notice.notifications ? (
-                <div className="mt-1 flex flex-wrap gap-x-6">
-                  <Link
-                    to="/member/notifications"
-                    className="inline-flex min-h-12 items-center font-extrabold text-amber-950 underline underline-offset-2"
-                  >
-                    Open your notifications
-                  </Link>
-                  {clubPhone ? (
-                    <a
-                      href={`tel:${clubPhone.replace(/[^\d+]/g, '')}`}
-                      className="inline-flex min-h-12 items-center font-extrabold text-amber-950 underline underline-offset-2"
-                    >
-                      Call the club: {clubPhone}
-                    </a>
-                  ) : null}
-                </div>
-              ) : null}
+              {noticeBody(notice)}
             </section>
           ) : null}
           {staffCannotBook ? (
@@ -1888,6 +2298,7 @@ export function MemberBook() {
                             setVenueId(event.target.value)
                             setCourtId(null)
                             setStartHour(null)
+                            setPickGone(null)
                           }}
                         >
                           {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
@@ -1940,6 +2351,13 @@ export function MemberBook() {
                       </Link>
                     </div>
                   </section>
+                ) : timesError && avail.length === 0 ? (
+                  <section className="card p-4 space-y-3">
+                    <p className="text-body font-semibold text-ink">We could not load the times for {dateLabel}.</p>
+                    <button type="button" className="btn-secondary" onClick={() => void loadAvailability('changed')}>
+                      Try again
+                    </button>
+                  </section>
                 ) : (
                   <>
                     <section className="enter-fade card p-3 space-y-3">
@@ -1980,6 +2398,7 @@ export function MemberBook() {
                               onClick={() => {
                                 setCourtId(court.id)
                                 setNotice(null)
+                                setPickGone(null)
                                 setStartHour(null)
                               }}
                               className={`card relative flex min-h-14 flex-col justify-center py-3 pr-9 pl-3 text-left ${
@@ -2010,7 +2429,22 @@ export function MemberBook() {
                     </section>
 
                     <section className="enter-fade card p-3">
-                      <p className="label px-1 mb-1">Available times · {dateLabel}</p>
+                      <div className="mb-1 flex items-center justify-between gap-3 px-1">
+                        <p className="min-w-0 text-subtitle font-semibold text-ink">
+                          Available times · <span className="whitespace-nowrap">{dateLabel}</span>
+                        </p>
+                        <button
+                          type="button"
+                          className="btn-secondary shrink-0 gap-2"
+                          aria-label="Refresh times"
+                          aria-busy={refreshing}
+                          onClick={() => void refreshTimes()}
+                        >
+                          <RefreshCw size={18} className={refreshing ? 'animate-spin' : undefined} aria-hidden />
+                          Refresh
+                        </button>
+                      </div>
+                      <p role="status" className={timesNote ? 'mb-1 px-1 text-body font-semibold text-ink' : undefined}>{timesNote}</p>
                       <p className="px-1 text-body text-muted">
                         Tap each hour you want, in a row. Tap a picked hour at either end to remove it.
                       </p>
@@ -2147,8 +2581,8 @@ export function MemberBook() {
                     <p className="text-sm font-semibold text-amber-900">No refund once booked.</p>
                   ) : null}
 
-                  {/* On phones the error shows in the bottom bar, next to the Continue button that caused it. */}
-                  {wideScreen || !showContinue ? errorMessage : null}
+                  {/* On phones these show in the bottom bar, next to the Continue button. */}
+                  {wideScreen || !showContinue ? <>{pickGoneMessage}{errorMessage}</> : null}
 
                   {staffCannotBook ? null : payMethodsFailed ? (
                     <section role="alert" className="notice notice-error">
@@ -2195,6 +2629,7 @@ export function MemberBook() {
                   }`}
                   style={{ bottom: navHeight }}
                 >
+                  {pickGoneMessage}
                   {errorMessage ? <div className="mb-2">{errorMessage}</div> : null}
                   {/* The pick has the whole width, so nothing is cut off; the total sits beside Continue. */}
                   <p className="text-body tabular-nums text-ink" aria-live="polite">
@@ -2234,84 +2669,7 @@ export function MemberBook() {
             </div>
           )}
 
-          {mine.length > 0 ? (
-            <section className="card p-4">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <h2 ref={bookingsHeading} tabIndex={-1} className="scroll-mt-28 text-title font-extrabold outline-none">Your bookings</h2>
-                <span className="text-sm font-semibold text-muted">All bookings are non-refundable</span>
-              </div>
-              {mine.slice(0, 8).map((b) => {
-                // An online checkout left open (another visit, or a reload) can be picked up again.
-                // Desk bookings have no hold time and are paid at the desk.
-                const state = b.status === 'pending_payment' ? checkoutState(b) : null
-                const unknown = unknownId === b.id
-                const canPay = !unknown && state === 'holding' && Boolean(b.hold_expires_at) && Boolean(payMethods?.length)
-                const canCheck = unknown || state === 'awaiting_confirmation'
-                const titleId = `my-booking-${b.id}`
-                const opening = resumingId === b.id
-                const isBooked = b.status === 'confirmed'
-                const ref = b.payment_reference ?? b.payment_ref
-                const rowFees = bookingFeeBreakdown(b)
-                const rowVenue = venueOf(b)
-                const tone = isBooked
-                  ? 'pill-ok'
-                  : state === 'holding' || state === 'awaiting_confirmation'
-                    ? 'pill-warn'
-                    : 'pill-muted'
-                return (
-                  <div key={b.id} className="space-y-2 border-b border-line py-3 last:border-b-0 last:pb-0">
-                    <div className="space-y-0.5 text-body">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 max-sm:justify-between">
-                        <p id={titleId} className="text-subtitle font-semibold break-words text-ink">{b.court?.name ?? 'Court'}</p>
-                        <span className={`pill ${tone}`}>{unknown ? 'Payment status unknown' : bookingStatusWord(b)}</span>
-                      </div>
-                      <p id={`${titleId}-when`} className="text-ink">
-                        {fmtDate(b.start_at)} · <span className="whitespace-nowrap">{timeRange(b)}</span>
-                      </p>
-                      {rowVenue ? (
-                        <p className="text-muted break-words">
-                          {rowVenue.name}
-                          {placeLine(rowVenue) ? ` · ${placeLine(rowVenue)}` : ''}
-                        </p>
-                      ) : null}
-                      <p className="text-ink">
-                        <span className="font-bold whitespace-nowrap tabular-nums">{peso(b.amount)}</span> · {hoursWord(b.hours)}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted">
-                        {rowFees.serviceFee > 0 ? (
-                          <span className="tabular-nums">
-                            Court {peso(rowFees.courtFee)} + {peso(rowFees.serviceFee)} service fee
-                          </span>
-                        ) : null}
-                        {isBooked ? <span className="font-semibold text-amber-900">No refund</span> : null}
-                        {ref ? <span className="break-all">Ref {ref}</span> : null}
-                      </div>
-                    </div>
-                    {canPay || canCheck ? (
-                      <button
-                        type="button"
-                        className={canPay ? 'btn-primary max-sm:w-full' : 'btn-secondary'}
-                        aria-describedby={`${titleId} ${titleId}-when`}
-                        disabled={busy || resumingId != null}
-                        aria-busy={opening}
-                        onClick={() => unknown ? verifyPayment({ release: checkingRelease }) : void resumeCheckout(b)}
-                      >
-                        {opening ? (
-                          <span className="inline-flex items-center gap-2">
-                            <Loader2 className="animate-spin" size={18} aria-hidden /> Opening…
-                          </span>
-                        ) : canPay ? (
-                          'Continue to pay'
-                        ) : (
-                          'Check status'
-                        )}
-                      </button>
-                    ) : null}
-                  </div>
-                )
-              })}
-            </section>
-          ) : null}
+          {bookingsFirst ? null : bookingsList}
         </>
       ) : null}
     </>

@@ -34,9 +34,9 @@ beforeEach(() => {
   auth.signOut.mockReset()
 })
 
-function renderMenu() {
+function renderMenu(path = '/clubs') {
   return render(
-    <MemoryRouter initialEntries={['/clubs']}>
+    <MemoryRouter initialEntries={[path]}>
       <AccountMenu />
       <p>Outside</p>
     </MemoryRouter>,
@@ -57,7 +57,7 @@ describe('AccountMenu', () => {
     const menu = within(screen.getByRole('navigation', { name: 'Your account' }))
     expect(menu.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['My QR codes', '/member/pass'],
-      ['My bookings', '/member/book'],
+      ['My bookings', '/member/book?view=bookings'],
       ['Account & memberships', '/member'],
       ['Open play', '/member/open'],
       ['Book a coach', '/member/coaches'],
@@ -66,6 +66,16 @@ describe('AccountMenu', () => {
       ['Help', '/member/help'],
     ])
     expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument()
+  })
+
+  it('closes when My bookings is tapped, also when that page is already open', async () => {
+    const user = userEvent.setup()
+    renderMenu('/member/book?view=bookings')
+    const button = screen.getByRole('button', { name: /Account menu/ })
+    await user.click(button)
+    expect(screen.getByRole('link', { name: 'My bookings' })).toHaveAttribute('aria-current', 'page')
+    await user.click(screen.getByRole('link', { name: 'My bookings' }))
+    expect(button).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('closes with Escape and gives focus back to the button', async () => {

@@ -724,19 +724,39 @@ export const api = {
     return normalizeBooking(data as Booking)
   },
 
+  /**
+   * Every booking a player has at the active club (or at one of its venues), newest start first.
+   * The API caps the rows of one answer, so this reads page after page until it has them all.
+   */
   async myBookings(memberId: string, venueId?: string): Promise<Booking[]> {
     if (isDemoMode) return demoStore.myBookings(memberId, venueId)
-    let query = supabase!
-      .from('bookings')
-      .select('*, court:courts!bookings_court_id_fkey(*)')
-      .eq('club_id', requireActiveClubId())
-      .eq('member_id', memberId)
-      .order('start_at', { ascending: false })
-    if (venueId) query = query.eq('venue_id', venueId)
-    const { data, error } = await query
-    if (error) throw error
+    const pageSize = 500
+    const clubId = requireActiveClubId()
+    // By id, because a booking made while reading moves the later pages along by one.
+    const rows = new Map<string, Booking>()
+    let read = 0
+    let total: number | null = null
+    for (;;) {
+      let query = supabase!
+        .from('bookings')
+        .select('*, court:courts!bookings_court_id_fkey(*)', { count: 'exact' })
+        .eq('club_id', clubId)
+        .eq('member_id', memberId)
+        .order('start_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(read, read + pageSize - 1)
+      if (venueId) query = query.eq('venue_id', venueId)
+      const { data, error, count } = await query
+      if (error) throw error
+      const page = (data ?? []) as Booking[]
+      for (const row of page) rows.set(row.id, row)
+      read += page.length
+      total = count ?? total
+      // The server may send fewer rows than asked for, so a short page alone is not the end.
+      if (page.length === 0 || (total == null ? page.length < pageSize : read >= total)) break
+    }
     const roster = await this.memberRoster().catch(() => [] as Member[])
-    return (data ?? []).map((b) => normalizeBooking({
+    return [...rows.values()].map((b) => normalizeBooking({
       ...b,
       court: b.court as Court,
       member: roster.find((member) => member.id === b.member_id),

@@ -50,9 +50,10 @@ function TournamentsListLoading() {
   return (
     <div className="space-y-3" aria-label="Loading tournaments…">
       {[0, 1].map((key) => (
-        <SkeletonCard key={key} className="space-y-2">
-          <SkeletonLine size="subtitle" className="w-2/3" />
+        <SkeletonCard key={key}>
+          <SkeletonLine size="title" className="w-2/3" />
           <SkeletonLine className="w-1/2" />
+          <SkeletonLine className="w-3/5" />
         </SkeletonCard>
       ))}
     </div>
@@ -143,7 +144,7 @@ export function PublicTournamentsPage() {
             </button>
           </section>
         ) : sections.length === 0 ? (
-          <section className="card p-6 text-center space-y-3">
+          <section className="card p-4 text-center space-y-3">
             <p className="text-subtitle font-semibold text-ink">{emptyText}</p>
             <p className="text-body text-muted">Clubs add their tournaments here. You can also look up a club and its courts.</p>
             <Link to="/clubs" className="btn-secondary">See all clubs</Link>
@@ -240,7 +241,7 @@ export function PublicClubTournamentsPage() {
       <div className="space-y-4">
         <Link
           to={`/clubs/${slug}/leaderboard`}
-          className="btn-secondary"
+          className="btn-compact"
         >
           <Trophy size={18} aria-hidden />
           Club leaderboard
@@ -256,7 +257,7 @@ export function PublicClubTournamentsPage() {
             </button>
           </section>
         ) : tournaments.length === 0 ? (
-          <section className="card p-6 text-center space-y-2">
+          <section className="card p-4 text-center space-y-2">
             <p className="text-subtitle font-semibold text-ink">No tournaments listed yet</p>
             <p className="text-body text-muted">
               Upcoming brackets and queue mixers appear here once created by the club.
@@ -401,7 +402,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
         right={<SignOutButton />}
       />
       <main className="safe-bottom px-4 pt-4 space-y-4">
-        <div className="flex flex-wrap gap-2">
+        <div className="action-row">
           {role === 'admin' ? (
             <button
               type="button"
@@ -414,7 +415,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
           ) : null}
           <Link
             to={`/${role}/leaderboard`}
-            className="btn-secondary"
+            className="btn-compact"
           >
             <Trophy size={18} aria-hidden />
             Leaderboard
@@ -431,9 +432,9 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
             </button>
           </section>
         ) : tournaments.length === 0 ? (
-          <section className="card p-6 text-center space-y-2">
+          <section className="card p-4 text-center space-y-2">
             <p className="text-subtitle font-semibold text-ink">No tournaments yet</p>
-            <p className="text-body text-slate-600">
+            <p className="text-body text-muted">
               {role === 'admin'
                 ? 'Tap New tournament above to set up a bracket or random queue mixer.'
                 : 'Brackets and queue mixers created by your club appear here.'}
@@ -669,7 +670,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
           <section className="card p-4 space-y-3" aria-label="Tournament setup controls">
             <div className="space-y-1">
               <p className="text-subtitle font-bold text-ink">Setup controls</p>
-              {rosterHint ? <p className="text-body text-slate-600">{rosterHint}</p> : null}
+              {rosterHint ? <p className="text-body text-muted">{rosterHint}</p> : null}
             </div>
 
             {actionError ? (
@@ -683,18 +684,18 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                   <button
                     type="button"
                     onClick={() => setEditingRoster(false)}
-                    className="min-h-12 px-3 text-body font-semibold text-slate-600"
+                    className="control-feedback play-quiet"
                   >
                     Close
                   </button>
                 </div>
                 <div className="relative">
-                  <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
+                  <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
                   <input
                     type="search"
                     aria-label="Filter club players"
                     placeholder="Search players…"
-                    className="input pl-10 min-h-12"
+                    className="input input-with-icon"
                     value={rosterSearch}
                     onChange={(e) => setRosterSearch(e.target.value)}
                   />
@@ -714,7 +715,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                           }
                           className="h-5 w-5 rounded border-field accent-brand-700"
                         />
-                        <span className="text-body font-semibold text-ink truncate">{m.full_name}</span>
+                        <span className="text-subtitle font-medium text-ink">{m.full_name}</span>
                       </label>
                     )
                   })}
@@ -732,7 +733,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
               </div>
             ) : null}
 
-            <div className="flex flex-wrap gap-2">
+            <div className="action-row">
               {!editingRoster ? (
                 <button
                   type="button"
@@ -783,7 +784,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
 
             <div className="pt-1 flex justify-end">
               {confirmCancel ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="action-row">
                   <button
                     type="button"
                     disabled={Boolean(actionBusy)}
@@ -794,7 +795,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                         'Tournament cancelled.',
                       )
                     }
-                    className="btn-danger min-h-12 px-4"
+                    className="btn-primary btn-primary-danger"
                   >
                     Confirm cancel
                   </button>
@@ -812,7 +813,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                   type="button"
                   disabled={Boolean(actionBusy)}
                   onClick={() => setConfirmCancel(true)}
-                  className="min-h-12 px-3 text-body font-semibold text-red-700"
+                  className="btn-compact btn-compact-danger"
                 >
                   Cancel tournament
                 </button>
@@ -827,7 +828,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
               <p role="alert" className="text-body font-semibold text-red-700">{actionError}</p>
             ) : null}
 
-            <div className="flex flex-wrap gap-2">
+            <div className="action-row">
               <Link
                 to={`/board/tv/${clubSlug}?view=tournament&tournament=${tournament.id}`}
                 target="_blank"
@@ -861,7 +862,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                 <label className="sr-only" htmlFor="add-late-player">Add player to queue</label>
                 <select
                   id="add-late-player"
-                  className="input min-h-12 flex-1"
+                  className="input min-w-0 flex-1 sm:max-w-[320px]"
                   value={latePlayerId}
                   onChange={(e) => setLatePlayerId(e.target.value)}
                 >
@@ -911,20 +912,20 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                 <h2 id="tournament-scorers-heading" className="text-subtitle font-semibold text-ink">
                   Tournament scorers
                 </h2>
-                <p className="text-body text-slate-600">
+                <p className="text-body text-muted">
                   Club admins and club-wide scorers can always score. Add extra staff just for this event if needed.
                 </p>
               </div>
             </div>
             {(detail.scorers ?? []).length === 0 ? (
-              <p className="text-body text-slate-600">No active staff accounts in this club yet.</p>
+              <p className="text-body text-muted">No active staff accounts in this club yet.</p>
             ) : (
               <div className="divide-y divide-line">
                 {(detail.scorers ?? []).map((staff) => (
                   <div key={staff.user_id} className="list-row">
                     <div className="flex-1 min-w-0">
-                      <p className="text-subtitle font-semibold truncate text-ink">{staff.full_name}</p>
-                      <p className="text-caption text-slate-500 truncate">{staff.email}</p>
+                      <p className="text-subtitle font-semibold text-ink">{staff.full_name}</p>
+                      <p className="text-body text-muted break-words">{staff.email}</p>
                     </div>
                     {staff.is_club_scorer ? (
                       <span className="pill pill-ok shrink-0">Club-wide scorer</span>
@@ -934,11 +935,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                         disabled={Boolean(actionBusy)}
                         aria-busy={actionBusy === `scorer-${staff.user_id}`}
                         onClick={() => void toggleTournamentScorer(staff)}
-                        className={`control-feedback min-h-12 shrink-0 rounded-xl border px-3 text-body font-semibold ${
-                          staff.can_score
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                            : 'border-slate-300 bg-white text-ink'
-                        }`}
+                        className="btn-compact shrink-0 max-w-[50%]!"
                       >
                         {staff.can_score ? 'Can score — remove' : 'Allow scoring'}
                       </button>

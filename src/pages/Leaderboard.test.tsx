@@ -205,6 +205,9 @@ describe('Leaderboard pages & public views', () => {
     expect(screen.getAllByText('Mia Member').length).toBeGreaterThan(0)
     expect(screen.getAllByText('6 pts').length).toBeGreaterThan(0)
 
+    // Same rule as the database and the demo: 3 for a win, 1 for a loss (so 2 wins are 6 points, not 8).
+    expect(screen.getByText(/^3 points for a win, 1 point for a loss\./)).toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: 'All time' }))
     await waitFor(() => expect(api.publicClubLeaderboard).toHaveBeenCalledWith('rally-point-gensan', 'all', 'all', 50))
 
@@ -234,6 +237,21 @@ describe('Leaderboard pages & public views', () => {
     expect(await screen.findByRole('heading', { name: 'Leaderboard' })).toBeInTheDocument()
     const link = screen.getByRole('link', { name: /See full leaderboard/i })
     expect(link).toHaveAttribute('href', '/clubs/rally-point-gensan/leaderboard')
+  })
+
+  it('shows an empty preview on the club page as one line and a link', async () => {
+    vi.mocked(api.publicClubLeaderboard).mockResolvedValue({ ...snapshot, entries: [], total_players: 0, total_matches: 0 })
+    render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan']}>
+        <Routes>
+          <Route path="/clubs/:slug" element={<ClubDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const preview = await screen.findByRole('region', { name: 'Leaderboard' })
+    expect(within(preview).getByText('No matches recorded this month yet.')).toBeInTheDocument()
+    expect(within(preview).getByRole('link', { name: 'Open leaderboard' })).toHaveAttribute('href', '/clubs/rally-point-gensan/leaderboard')
   })
 
   it('renders member standing summary and personal match history', async () => {
@@ -482,7 +500,7 @@ describe('Leaderboard pages & public views', () => {
 
     expect(await screen.findByText(/You have no completed matches in this view yet/i)).toBeInTheDocument()
     expect(screen.getAllByText('Chef J').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('L2').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('2 losses in a row').length).toBeGreaterThan(0)
     await user.click(screen.getByRole('tab', { name: /Recent games/i }))
     expect(screen.getByText('Voided')).toBeInTheDocument()
     expect(screen.getByText(/Void reason: Duplicate entry/i)).toBeInTheDocument()

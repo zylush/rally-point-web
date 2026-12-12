@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, Shuffle, Trophy, Users } from 'lucide-react'
+import { Plus, Shuffle, Trophy } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonCard, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
@@ -8,25 +8,35 @@ import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
 import { isDemoMode } from '../lib/supabase'
 import type { Court, Member, OpenPlaySession, Role, SkillLevel, Venue } from '../types'
-import { fmtDateTime, peso, ymdLocal } from '../types'
+import { fmtDateTimeRange, friendlyStatus, hourLabel, localRangeISO, peso, ymdLocal } from '../types'
 
-/** Two open play cards as members see them: title, time, details, fee and the join button. */
-function MemberOpenPlayLoading() {
+const LEVELS: Record<SkillLevel, string> = {
+  all: 'All levels',
+  beginner: 'Beginner',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
+}
+
+/** Sessions start on the hour, 6:00 AM to 9:00 PM, and run 1 to 4 hours. */
+const START_HOURS = Array.from({ length: 16 }, (_, i) => i + 6)
+const DURATIONS = [1, 2, 3, 4]
+
+/** Session rows as they will look: name, time, court and level, then the fee (and the join button). */
+function OpenPlayLoading({ label, rows, withAction = false }: { label: string; rows: number; withAction?: boolean }) {
   return (
-    <LoadingShapes label="Loading open play games…">
+    <LoadingShapes label={label}>
       <div className="space-y-3" aria-hidden>
-        {[0, 1].map((key) => (
-          <SkeletonCard key={key} className="space-y-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex-1 min-w-0">
-                <SkeletonLine size="title" className="w-3/5" />
-                <SkeletonLine className="w-2/5" />
-                <SkeletonLine size="caption" className="w-1/2 mt-1" />
-              </div>
-              <SkeletonBlock className="h-7 w-16 rounded-full!" />
+        {Array.from({ length: rows }, (_, key) => (
+          <SkeletonCard key={key} className="play-session">
+            <div className="min-w-0">
+              <SkeletonLine size="title" className="w-3/5" />
+              <SkeletonLine size="subtitle" className="w-4/5" />
+              <SkeletonLine className="w-2/3" />
             </div>
-            <SkeletonLine className="w-20" />
-            <SkeletonBlock className="h-[52px] w-24 sm:h-[48px] sm:w-[144px] rounded-[16px]!" />
+            <div className="play-session-side">
+              <SkeletonLine className="w-20" />
+              {withAction ? <SkeletonBlock className="h-[52px] w-36 rounded-[10px]! sm:h-12" /> : null}
+            </div>
           </SkeletonCard>
         ))}
       </div>
@@ -34,23 +44,49 @@ function MemberOpenPlayLoading() {
   )
 }
 
-/** Session cards on the staff and admin list: title and status, time, seats and fee. */
-function ManageOpenPlayLoading() {
+/** What a session is: name, date and time, then court, level and how many have joined. */
+function SessionDetails({ op }: { op: OpenPlaySession }) {
   return (
-    <LoadingShapes label="Loading open play sessions…">
-      <div className="space-y-3" aria-hidden>
-        {[0, 1, 2].map((key) => (
-          <SkeletonCard key={key}>
-            <div className="flex items-center justify-between gap-2">
-              <SkeletonLine size="subtitle" className="w-1/2" />
-              <SkeletonLine size="caption" className="w-12" />
-            </div>
-            <SkeletonLine className="w-2/5 mt-1" />
-            <SkeletonLine size="caption" className="w-3/5 mt-1" />
-          </SkeletonCard>
-        ))}
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <h2 className="min-w-0 text-title font-semibold text-ink">{op.title}</h2>
+        {op.status !== 'open' ? (
+          <span className={`pill ${op.status === 'cancelled' ? 'pill-warn' : 'pill-muted'}`}>{friendlyStatus(op.status)}</span>
+        ) : null}
       </div>
-    </LoadingShapes>
+      <p className="text-subtitle text-ink">{fmtDateTimeRange(op.start_at, op.end_at)}</p>
+      <p className="text-body text-muted">
+        {op.court?.name ?? 'Open floor'} · {LEVELS[op.skill_level] ?? op.skill_level} · {op.seats_taken ?? 0} of {op.capacity} joined
+      </p>
+    </div>
+  )
+}
+
+/** The choice of venue, above the sessions it changes. */
+function VenuePicker({ id, venues, value, onChange }: { id: string; venues: Venue[]; value: string; onChange: (id: string) => void }) {
+  return (
+    <div>
+      <label className="label" htmlFor={id}>Venue</label>
+      <select id={id} className="input sm:max-w-[400px]" value={value} onChange={(event) => onChange(event.target.value)}>
+        {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+      </select>
+    </div>
+  )
+}
+
+/** Where else to go from here, kept under the sessions. */
+function RelatedPages({ role }: { role: 'member' | 'staff' | 'admin' }) {
+  return (
+    <nav aria-label="Related pages" className="action-grid pt-2">
+      <Link to={`/${role}/leaderboard`} className="btn-compact">
+        <Trophy size={18} className="shrink-0" aria-hidden />
+        Leaderboard
+      </Link>
+      <Link to={`/${role}/tournaments`} className="btn-compact">
+        <Shuffle size={18} className="shrink-0" aria-hidden />
+        Tournaments
+      </Link>
+    </nav>
   )
 }
 
@@ -138,44 +174,13 @@ export function MemberOpenPlay() {
     <AppShell role="member">
       <AppHeader title="Open play" subtitle="Join a drop-in game — no private court needed" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-3">
-        <Link
-          to="/member/leaderboard"
-          className="control-feedback card p-4 flex items-center gap-3 min-h-[64px]"
-        >
-          <span className="action-tile-icon shrink-0" aria-hidden>
-            <Trophy size={22} />
-          </span>
-          <span className="flex-1 min-w-0">
-            <span className="block text-subtitle font-semibold text-ink">Club leaderboard</span>
-            <span className="block text-body text-slate-600">See your rank, points and recent matches</span>
-          </span>
-          <ChevronRight className="text-slate-400" size={20} aria-hidden />
-        </Link>
-        <Link
-          to="/member/tournaments"
-          className="control-feedback card p-4 flex items-center gap-3 min-h-[64px]"
-        >
-          <span className="action-tile-icon shrink-0" aria-hidden>
-            <Shuffle size={22} />
-          </span>
-          <span className="flex-1 min-w-0">
-            <span className="block text-subtitle font-semibold text-ink">Club tournaments</span>
-            <span className="block text-body text-slate-600">Follow live brackets and random queue games</span>
-          </span>
-          <ChevronRight className="text-slate-400" size={20} aria-hidden />
-        </Link>
         {venues.length > 1 ? (
-          <section className="card p-3">
-            <label className="label" htmlFor="member-open-play-venue">Venue</label>
-            <select id="member-open-play-venue" className="input" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
-              {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
-            </select>
-          </section>
+          <VenuePicker id="member-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
         ) : null}
         {loading ? (
-          <MemberOpenPlayLoading />
+          <OpenPlayLoading label="Loading open play games…" rows={2} withAction />
         ) : list.length === 0 ? (
-          <section className="enter-rise card p-4 text-sm text-slate-500">
+          <section className="enter-rise card p-4 text-body text-muted">
             {loadFailed ? "Couldn't load open play games. Please try again later." : 'No open play sessions right now.'}
           </section>
         ) : (
@@ -183,51 +188,45 @@ export function MemberOpenPlay() {
             const mine = op.signups?.find((s) => s.member_id === member?.id && s.status !== 'cancelled')
             const seats = op.seats_taken ?? 0
             return (
-              <section key={op.id} className="enter-rise card p-4 space-y-2" style={stagger(index)}>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-extrabold text-lg">{op.title}</p>
-                    <p className="text-sm text-slate-500">{fmtDateTime(op.start_at)}</p>
-                    <p className="text-xs text-slate-400 mt-1 capitalize">
-                      {op.court?.name ?? 'Open floor'} · {op.skill_level} · {seats}/{op.capacity}
-                    </p>
-                  </div>
-                  <span className="pill bg-brand-50 text-brand-800 capitalize">{op.status}</span>
+              <section key={op.id} className="enter-rise card p-4 play-session" style={stagger(index)}>
+                <div className="min-w-0">
+                  <SessionDetails op={op} />
+                  {op.notes ? <p className="text-body text-muted">{op.notes}</p> : null}
                 </div>
-                <p className="text-sm font-bold text-brand-800">
-                  {isDemoMode ? (op.fee > 0 ? peso(op.fee) : 'Free') : op.fee > 0 ? `${peso(op.fee)} · recorded charge` : 'No charge recorded'}
-                </p>
-                {op.notes ? <p className="text-xs text-slate-500">{op.notes}</p> : null}
-                {mine ? (
-                  <div className="flex gap-2">
-                    <span className="btn-secondary pointer-events-none capitalize">
-                      {mine.status}
-                    </span>
+                <div className="play-session-side">
+                  <p className="text-subtitle font-semibold text-ink">
+                    {isDemoMode ? (op.fee > 0 ? peso(op.fee) : 'Free') : op.fee > 0 ? `${peso(op.fee)} · recorded charge` : 'No charge recorded'}
+                  </p>
+                  {mine ? (
+                    <div className="flex items-center gap-2">
+                      <span className={`pill ${mine.status === 'joined' ? 'pill-ok' : 'pill-warn'}`}>{friendlyStatus(mine.status)}</span>
+                      <button
+                        type="button"
+                        className="btn-compact"
+                        disabled={busyId === op.id}
+                        aria-busy={busyId === op.id}
+                        onClick={() => void leave(op.id)}
+                      >
+                        Leave
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      className="btn-secondary"
-                      disabled={busyId === op.id}
+                      className="btn-primary"
+                      disabled={!member || busyId === op.id || op.status === 'cancelled'}
                       aria-busy={busyId === op.id}
-                      onClick={() => void leave(op.id)}
+                      onClick={() => void join(op.id)}
                     >
-                      Leave
+                      {busyId === op.id ? 'Please wait…' : seats >= op.capacity ? 'Join waitlist' : 'Join this game'}
                     </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={!member || busyId === op.id || op.status === 'cancelled'}
-                    aria-busy={busyId === op.id}
-                    onClick={() => void join(op.id)}
-                  >
-                    {busyId === op.id ? 'Please wait…' : seats >= op.capacity ? 'Join waitlist' : 'Join this game'}
-                  </button>
-                )}
+                  )}
+                </div>
               </section>
             )
           })
         )}
+        <RelatedPages role="member" />
       </main>
       {msg ? <div className="toast">{msg}</div> : null}
     </AppShell>
@@ -274,7 +273,8 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
       if (!isLatest()) return
       setList(ops)
       setCourts(c)
-      if (c[0]) setCourtId((current) => current || c[0].id)
+      // Keep the pick while it is a court of this venue; another venue's court would be refused.
+      setCourtId((current) => (c.some((court) => court.id === current) ? current : c[0]?.id ?? ''))
       setLoadFailed(false)
     } catch {
       if (isLatest()) setLoadFailed(true)
@@ -289,16 +289,15 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
 
   async function create(e: FormEvent) {
     e.preventDefault()
-    const [y, m, d] = date.split('-').map(Number)
-    const start = new Date(y, m - 1, d, startH, 0, 0, 0)
-    const end = new Date(start.getTime() + hours * 3600000)
     try {
+      // The chosen hour is Philippine time, whatever timezone this device is set to.
+      const { start_at, end_at } = localRangeISO(date, startH, hours)
       await api.createOpenPlay({
         title,
         court_id: courtId || undefined,
         ...(venueId ? { venue_id: venueId } : {}),
-        start_at: start.toISOString(),
-        end_at: end.toISOString(),
+        start_at,
+        end_at,
         capacity,
         fee,
         skill_level: skill,
@@ -319,84 +318,47 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
         title="Open play"
         subtitle="Create & manage drop-ins"
         right={
-          <button type="button" className="btn-primary" onClick={() => setShowForm((v) => !v)}>
-            {showForm ? 'Close' : 'New'}
+          <button
+            type="button"
+            className={showForm ? 'control-feedback play-quiet' : 'btn-primary'}
+            onClick={() => setShowForm((v) => !v)}
+          >
+            {showForm ? 'Close' : <><Plus size={18} className="shrink-0" aria-hidden /> New session</>}
           </button>
         }
       />
       <main className="safe-bottom px-4 pt-4 space-y-3">
-        <Link
-          to={role === 'admin' ? '/admin/leaderboard' : '/staff/leaderboard'}
-          className="control-feedback card p-4 flex items-center gap-3 min-h-[64px]"
-        >
-          <span className="action-tile-icon shrink-0" aria-hidden>
-            <Trophy size={22} />
-          </span>
-          <span className="flex-1 min-w-0">
-            <span className="block text-subtitle font-semibold text-ink">Leaderboard & match scoring</span>
-            <span className="block text-body text-slate-600">View club standings or record match results</span>
-          </span>
-          <ChevronRight className="text-slate-400" size={20} aria-hidden />
-        </Link>
-        <Link
-          to={role === 'admin' ? '/admin/tournaments' : '/staff/tournaments'}
-          className="control-feedback card p-4 flex items-center gap-3 min-h-[64px]"
-        >
-          <span className="action-tile-icon shrink-0" aria-hidden>
-            <Shuffle size={22} />
-          </span>
-          <span className="flex-1 min-w-0">
-            <span className="block text-subtitle font-semibold text-ink">Tournaments & random queue</span>
-            <span className="block text-body text-slate-600">Run live brackets or draw random matchups</span>
-          </span>
-          <ChevronRight className="text-slate-400" size={20} aria-hidden />
-        </Link>
         {venues.length > 1 ? (
-          <section className="card p-3">
-            <label className="label" htmlFor="manage-open-play-venue">Venue</label>
-            <select id="manage-open-play-venue" className="input" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
-              {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
-            </select>
-          </section>
+          <VenuePicker id="manage-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
         ) : null}
         {showForm ? (
-          <form className="card p-4 space-y-3" onSubmit={create}>
+          <form className="form-panel card p-4 space-y-3" aria-labelledby="new-open-play-heading" onSubmit={create}>
+            <h2 id="new-open-play-heading" className="text-title font-semibold text-ink">New open play session</h2>
             <div>
-              <label className="label">Title</label>
-              <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
+              <label className="label" htmlFor="open-play-title">Title</label>
+              <input id="open-play-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="label">Date</label>
-                <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <div className="play-fields">
+              <div className="play-field-date">
+                <label className="label" htmlFor="open-play-date">Date</label>
+                <input id="open-play-date" className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
               </div>
               <div>
-                <label className="label">Start hour</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={6}
-                  max={21}
-                  value={startH}
-                  onChange={(e) => setStartH(Number(e.target.value))}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="label">Hours</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={4}
-                  value={hours}
-                  onChange={(e) => setHours(Number(e.target.value))}
-                />
+                <label className="label" htmlFor="open-play-start">Start time</label>
+                <select id="open-play-start" className="input" value={startH} onChange={(e) => setStartH(Number(e.target.value))}>
+                  {START_HOURS.map((hour) => <option key={hour} value={hour}>{hourLabel(hour)}</option>)}
+                </select>
               </div>
               <div>
-                <label className="label">Capacity</label>
+                <label className="label" htmlFor="open-play-duration">Duration</label>
+                <select id="open-play-duration" className="input" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+                  {DURATIONS.map((count) => <option key={count} value={count}>{count === 1 ? '1 hour' : `${count} hours`}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="open-play-limit">Player limit</label>
                 <input
+                  id="open-play-limit"
                   className="input"
                   type="number"
                   min={2}
@@ -406,8 +368,9 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
                 />
               </div>
               <div>
-                <label className="label">Fee</label>
+                <label className="label" htmlFor="open-play-fee">Fee per player (Php)</label>
                 <input
+                  id="open-play-fee"
                   className="input"
                   type="number"
                   min={0}
@@ -416,24 +379,23 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
                 />
               </div>
             </div>
-            <div>
-              <label className="label">Court</label>
-              <select className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
-                {courts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label">Skill</label>
-              <select className="input" value={skill} onChange={(e) => setSkill(e.target.value as SkillLevel)}>
-                <option value="all">All levels</option>
-                <option value="beginner">Beginner</option>
-                <option value="intermediate">Intermediate</option>
-                <option value="advanced">Advanced</option>
-              </select>
+            <div className="form-grid">
+              <div>
+                <label className="label" htmlFor="open-play-court">Court</label>
+                <select id="open-play-court" className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
+                  {courts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="open-play-level">Level</label>
+                <select id="open-play-level" className="input" value={skill} onChange={(e) => setSkill(e.target.value as SkillLevel)}>
+                  {Object.entries(LEVELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </div>
             </div>
             <button className="btn-primary max-sm:w-full" type="submit">
               Publish session
@@ -442,36 +404,39 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
         ) : null}
 
         {loading ? (
-          <ManageOpenPlayLoading />
-        ) : loadFailed && list.length === 0 ? (
-          <section className="enter-rise card p-4 text-sm text-slate-500">Couldn't load open play sessions. Please try again later.</section>
+          <OpenPlayLoading label="Loading open play sessions…" rows={3} />
+        ) : list.length === 0 ? (
+          <section className="enter-rise card p-4 text-body text-muted">
+            {loadFailed ? "Couldn't load open play sessions. Please try again later." : 'No open play sessions yet.'}
+          </section>
         ) : (
-          list.map((op, index) => (
-            <section key={op.id} className="enter-rise card p-4" style={stagger(index)}>
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-extrabold">{op.title}</p>
-                <span className="text-xs font-bold capitalize text-slate-500">{op.status}</span>
-              </div>
-              <p className="text-sm text-slate-500 mt-1">{fmtDateTime(op.start_at)}</p>
-              <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
-                <Users size={12} /> {op.seats_taken ?? 0}/{op.capacity} · {op.court?.name ?? '—'} ·{' '}
-                {isDemoMode ? (op.fee > 0 ? peso(op.fee) : 'Free') : op.fee > 0 ? `${peso(op.fee)} recorded` : 'No charge recorded'}
-              </p>
-              {(op.signups ?? []).filter((s) => s.status !== 'cancelled').length > 0 ? (
-                <div className="mt-2 border-t border-slate-100 pt-2 space-y-1">
-                  {(op.signups ?? [])
-                    .filter((s) => s.status !== 'cancelled')
-                    .map((s) => (
-                      <p key={s.id} className="text-xs text-slate-600">
-                        {s.member?.full_name ?? s.member_id}{' '}
-                        <span className="text-slate-400 capitalize">· {s.status}</span>
-                      </p>
-                    ))}
+          list.map((op, index) => {
+            const signups = (op.signups ?? []).filter((s) => s.status !== 'cancelled')
+            return (
+              <section key={op.id} className="enter-rise card p-4" style={stagger(index)}>
+                <div className="play-session">
+                  <SessionDetails op={op} />
+                  <div className="play-session-side">
+                    <p className="text-subtitle font-semibold text-ink">
+                      {isDemoMode ? (op.fee > 0 ? peso(op.fee) : 'Free') : op.fee > 0 ? `${peso(op.fee)} recorded` : 'No charge recorded'}
+                    </p>
+                  </div>
                 </div>
-              ) : null}
-            </section>
-          ))
+                {signups.length > 0 ? (
+                  <ul className="mt-2 grid gap-x-4 gap-y-1 border-t border-line pt-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {signups.map((s) => (
+                      <li key={s.id} className="text-body text-ink">
+                        {s.member?.full_name ?? s.member_id}{' '}
+                        <span className="text-muted">· {s.status === 'joined' ? 'Joined' : friendlyStatus(s.status)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
+            )
+          })
         )}
+        <RelatedPages role={role} />
       </main>
       {msg ? <div className="toast">{msg}</div> : null}
     </AppShell>

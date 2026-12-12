@@ -91,7 +91,7 @@ export function PublicClubLeaderboardPage() {
       back={back}
     >
       <div className="mb-4">
-        <Link to={`/clubs/${slug}/tournaments`} className="btn-secondary">
+        <Link to={`/clubs/${slug}/tournaments`} className="btn-compact">
           <Shuffle size={18} aria-hidden />
           Tournaments & live brackets
         </Link>
@@ -225,7 +225,7 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
         right={<SignOutButton />}
       />
       <main className="safe-bottom px-4 pt-4 space-y-4">
-        <div className="flex flex-wrap gap-2">
+        <div className="action-row">
           {canScore ? (
             <button
               type="button"
@@ -236,7 +236,7 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
               Record match
             </button>
           ) : null}
-          <Link to={`/${role}/tournaments`} className="btn-secondary">
+          <Link to={`/${role}/tournaments`} className="btn-compact">
             <Shuffle size={18} aria-hidden />
             Tournaments
           </Link>
@@ -270,7 +270,7 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
                 <h2 id="designated-scorers-heading" className="text-subtitle font-semibold text-ink">
                   Designated scorers
                 </h2>
-                <p className="text-body text-slate-600">
+                <p className="text-body text-muted">
                   Club admins can always record matches. Choose which staff members can also score matches courtside.
                 </p>
               </div>
@@ -279,7 +279,7 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
               <p role="alert" className="text-body font-semibold text-red-700">{scorerError}</p>
             ) : null}
             {scorers.length === 0 ? (
-              <p className="text-body text-slate-600">No active staff accounts in this club yet.</p>
+              <p className="text-body text-muted">No active staff accounts in this club yet.</p>
             ) : (
               <div className="divide-y divide-line">
                 {scorers.map((staff) => {
@@ -287,19 +287,15 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
                   return (
                     <div key={staff.user_id} className="list-row">
                       <div className="flex-1 min-w-0">
-                        <p className="text-subtitle font-semibold truncate text-ink">{staff.full_name}</p>
-                        <p className="text-caption text-slate-500 truncate">{staff.email}</p>
+                        <p className="text-subtitle font-semibold text-ink">{staff.full_name}</p>
+                        <p className="text-body text-muted break-words">{staff.email}</p>
                       </div>
                       <button
                         type="button"
                         disabled={Boolean(scorerBusyId)}
                         aria-busy={busy}
                         onClick={() => void toggleScorer(staff)}
-                        className={`control-feedback min-h-12 shrink-0 rounded-xl border px-3 text-body font-semibold ${
-                          staff.can_score
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                            : 'border-slate-300 bg-white text-ink'
-                        }`}
+                        className="btn-compact shrink-0 max-w-[50%]!"
                       >
                         {busy
                           ? 'Saving…'

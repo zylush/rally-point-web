@@ -1896,6 +1896,8 @@ export const api = {
         .select('*, court:courts!open_plays_court_id_fkey(*)')
         .eq('club_id', requireActiveClubId())
         .order('start_at', { ascending: true })
+      // Players see what they can still join: the same rule as the demo, with half an hour of grace.
+      if (!includePast) query = query.gte('end_at', new Date(Date.now() - 30 * 60000).toISOString()).neq('status', 'cancelled')
       if (venueId) query = query.eq('venue_id', venueId)
       const { data, error } = await query
       if (error) throw error

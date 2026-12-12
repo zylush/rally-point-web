@@ -85,6 +85,15 @@ describe('TermsPage', () => {
     const contents = screen.getByRole('navigation', { name: 'On this page' })
     expect(within(contents).getAllByRole('link').map((link) => link.textContent)).toEqual(sectionTitles)
 
+    // Phones start with the list closed (hidden by CSS there only) and open it with one tap.
+    const toggle = within(contents).getByRole('button', { name: 'Contents' })
+    const list = document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(list).toHaveClass('max-sm:hidden')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(list).not.toHaveClass('max-sm:hidden')
+
     await user.click(within(contents).getByRole('link', { name: 'Cancellations and refunds' }))
     expect(scrolledTo).toEqual(['cancellations-and-refunds'])
     expect(screen.getByRole('heading', { name: 'Cancellations and refunds' })).toHaveFocus()

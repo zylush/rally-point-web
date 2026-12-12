@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { HelpCircle, Mail, Phone, RefreshCw, Send } from 'lucide-react'
+import { Mail, Phone, RefreshCw, Send } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { AppHeader, AppShell, SignOutButton, Toast } from '../components/Shell'
 import { useAuth } from '../context/AuthContext'
@@ -199,22 +199,19 @@ export function HelpPage() {
   return (
     <AppShell role={role}>
       <AppHeader title="Help" subtitle="Answers and a direct line to the team" right={<SignOutButton />} />
-      <main className="safe-bottom px-4 pt-4 space-y-4">
-        <details className="card p-4">
-          <summary className="disclosure-summary gap-3">
-            <HelpCircle className="text-brand-700 shrink-0" size={24} aria-hidden />
-            <span className="block">
-              <span role="heading" aria-level={2} className="block text-title font-bold text-slate-900">Quick answers</span>
-              <span className="block text-body text-slate-600 mt-1">Answers for {role === 'member' ? 'members' : role === 'staff' ? 'Staff' : role === 'admin' ? 'Admins' : 'platform operations'}.</span>
-            </span>
+      <main className="safe-bottom px-4 pt-4">
+        <div className="card divide-y divide-line">
+        <details className="px-4">
+          <summary className="disclosure-summary text-subtitle font-semibold text-ink">
+            <span role="heading" aria-level={2}>Quick answers</span>
           </summary>
-          <div className="mt-3 divide-y divide-slate-200">
+          <div className="divide-y divide-line border-t border-line">
             {signedInHelpFaqs[role].map(({ question, answer, action }) => (
-              <details key={question} className="py-3">
-                <summary className="disclosure-summary text-subtitle font-semibold text-slate-800">{question}</summary>
-                <p className="text-body text-slate-600 pb-1">{answer}</p>
+              <details key={question}>
+                <summary className="disclosure-summary text-subtitle font-medium text-ink">{question}</summary>
+                <p className="max-w-[68ch] text-subtitle text-muted">{answer}</p>
                 {action ? (
-                  <Link className="mt-2 inline-flex min-h-12 items-center font-semibold text-brand-800 underline" to={action.to}>
+                  <Link className="text-link inline-flex min-h-12 min-w-12 items-center text-subtitle" to={action.to}>
                     {action.label}
                   </Link>
                 ) : null}
@@ -224,12 +221,12 @@ export function HelpPage() {
         </details>
 
         {canUseInquiries ? (
-          <details className="card p-4">
-            <summary className="disclosure-summary text-title font-bold text-slate-900">
-              <span role="heading" aria-level={2}>Ask a question or submit an inquiry</span>
+          <details className="px-4">
+            <summary className="disclosure-summary text-subtitle font-semibold text-ink">
+              <span role="heading" aria-level={2}>Ask a question</span>
             </summary>
-            <p className="text-body text-slate-600 mt-1">Send the details so the right admin team can follow up.</p>
-            <form className="form-panel mt-4 max-w-[600px] space-y-3" onSubmit={(event) => void submit(event)}>
+            <p className="text-body text-muted">Send the details so the right admin team can follow up.</p>
+            <form className="form-panel mt-3 max-w-[600px] space-y-3" onSubmit={(event) => void submit(event)}>
               <label className="label" htmlFor="inquiry-category">Category</label>
               <select id="inquiry-category" className="input sm:max-w-[320px]" value={category} onChange={(event) => setCategory(event.target.value as InquiryCategory)}>
                 <option value="booking">Booking or schedule</option>
@@ -250,11 +247,11 @@ export function HelpPage() {
         ) : null}
 
         {role === 'staff' ? (
-          <details className="card p-4" onToggle={(event) => {
+          <details className="px-4" onToggle={(event) => {
             if (event.currentTarget.open) void loadInquiries()
           }}>
             <summary className="disclosure-summary">
-              <span role="heading" aria-level={2} className="text-title font-bold text-slate-900">Your inquiries</span>
+              <span role="heading" aria-level={2} className="text-subtitle font-semibold text-ink">Your inquiries</span>
               {unreadUpdateCount > 0 ? (
                 <span className="ml-2 text-body font-semibold text-brand-800">
                   {unreadUpdateCount} unread {unreadUpdateCount === 1 ? 'update' : 'updates'}
@@ -263,7 +260,7 @@ export function HelpPage() {
             </summary>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-body text-slate-600 mt-1">Track your questions and see replies from Admin.</p>
+                <p className="text-body text-muted">Track your questions and see replies from Admin.</p>
               </div>
               <button
                 type="button"
@@ -283,11 +280,11 @@ export function HelpPage() {
                       <div>
                         <p className="text-body font-bold text-brand-900">{notification.title}</p>
                         <p className="text-body text-slate-700 mt-1">{notification.body}</p>
-                        <p className="text-caption text-slate-500 mt-1">{fmtDateTime(notification.created_at)}</p>
+                        <p className="text-body text-muted mt-1">{fmtDateTime(notification.created_at)}</p>
                       </div>
                       <button
                         type="button"
-                        className="min-h-11 shrink-0 rounded-lg px-3 text-body font-semibold text-brand-800 underline"
+                        className="quiet-action shrink-0"
                         disabled={readingNotificationId === notification.id}
                         onClick={() => void markUpdateRead(notification)}
                       >
@@ -298,10 +295,10 @@ export function HelpPage() {
                 ))}
               </div>
             ) : null}
-            {loadingInquiries ? <p className="text-body text-slate-500 mt-3">Loading inquiries…</p> : null}
+            {loadingInquiries ? <p className="text-body text-muted mt-3">Loading inquiries…</p> : null}
             {loadingError ? <p role="alert" className="text-body text-red-700 mt-3">{loadingError}</p> : null}
             {!loadingInquiries && !loadingError && inquiries.length === 0 ? (
-              <p className="text-body text-slate-600 mt-3">You have not sent any inquiries yet.</p>
+              <p className="text-body text-muted mt-3">You have not sent any inquiries yet.</p>
             ) : null}
             <div className="mt-3 space-y-3">
               {inquiries.map((inquiry) => (
@@ -312,11 +309,11 @@ export function HelpPage() {
         ) : null}
 
         {role === 'admin' ? (
-          <details className="card p-4" onToggle={(event) => {
+          <details className="px-4" onToggle={(event) => {
             if (event.currentTarget.open) void loadInquiries()
           }}>
             <summary className="disclosure-summary">
-              <span role="heading" aria-level={2} className="text-title font-bold text-slate-900">Inquiry inbox</span>
+              <span role="heading" aria-level={2} className="text-subtitle font-semibold text-ink">Inquiry inbox</span>
               {hasLoadedInquiries && openInquiryCount > 0 ? (
                 <span className="ml-2 text-body font-semibold text-brand-800">
                   {openInquiryCount} open {openInquiryCount === 1 ? 'inquiry' : 'inquiries'}
@@ -325,7 +322,7 @@ export function HelpPage() {
             </summary>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-body text-slate-600 mt-1">Review submissions, update status, and send one reply for each inquiry.</p>
+                <p className="text-body text-muted">Review submissions, update status, and send one reply for each inquiry.</p>
               </div>
               <button
                 type="button"
@@ -354,13 +351,13 @@ export function HelpPage() {
                 </button>
               ))}
             </div>
-            {loadingInquiries ? <p className="text-body text-slate-500 mt-3">Loading inquiries…</p> : null}
+            {loadingInquiries ? <p className="text-body text-muted mt-3">Loading inquiries…</p> : null}
             {loadingError ? <p role="alert" className="text-body text-red-700 mt-3">{loadingError}</p> : null}
             {!loadingInquiries && !loadingError && inquiries.length === 0 ? (
-              <p className="text-body text-slate-600 mt-3">There are no inquiries yet.</p>
+              <p className="text-body text-muted mt-3">There are no inquiries yet.</p>
             ) : null}
             {!loadingInquiries && !loadingError && inquiries.length > 0 && inquiries.filter((i) => statusFilter === 'all' || i.status === statusFilter).length === 0 ? (
-              <p className="text-body text-slate-600 mt-3">No inquiries in this category.</p>
+              <p className="text-body text-muted mt-3">No inquiries in this category.</p>
             ) : null}
             <div className="mt-3 space-y-3">
               {inquiries
@@ -377,31 +374,29 @@ export function HelpPage() {
           </details>
         ) : null}
 
-        <details className="card p-4">
-          <summary className="disclosure-summary text-title font-bold text-slate-900">
+        <details className="px-4">
+          <summary className="disclosure-summary text-subtitle font-semibold text-ink">
             <span role="heading" aria-level={2}>{contact.title}</span>
           </summary>
-          <p className="text-body text-slate-600 mt-1">{contact.body}</p>
-          <div className="mt-3 grid gap-2">
-            <a className="btn-secondary justify-start" href={`mailto:${contact.email}`}><Mail size={18} aria-hidden /> {contact.email}</a>
-            <a className="btn-secondary justify-start" href={`tel:${contact.phone.replace(/\s/g, '')}`}><Phone size={18} aria-hidden /> {contact.phone}</a>
+          <p className="text-body text-muted">{contact.body}</p>
+          <div className="action-row mt-2">
+            <a className="btn-secondary" href={`mailto:${contact.email}`}><Mail size={18} aria-hidden /> {contact.email}</a>
+            <a className="btn-secondary" href={`tel:${contact.phone.replace(/\s/g, '')}`}><Phone size={18} aria-hidden /> {contact.phone}</a>
           </div>
         </details>
-        <section className="card p-4" aria-labelledby="privacy-notice-help-title">
-          <h2 id="privacy-notice-help-title" className="text-title font-bold text-slate-900">
+        <section className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-4 px-4" aria-labelledby="privacy-notice-help-title">
+          <h2 id="privacy-notice-help-title" className="text-subtitle font-semibold text-ink">
             Privacy Notice
           </h2>
-          <p className="mt-1 text-body text-slate-600">
-            Learn how we handle your personal information and understand your privacy rights.
-          </p>
           <Link
-            className="mt-2 inline-flex min-h-12 items-center font-semibold text-brand-800 underline underline-offset-2"
+            className="text-link inline-flex min-h-12 items-center text-subtitle"
             to="/privacy"
             state={{ from: location.pathname } satisfies PrivacyNoticeState}
           >
             Read the Privacy Notice
           </Link>
         </section>
+        </div>
         <Toast message={toast?.message ?? null} fadingOut={toastFadingOut} />
       </main>
     </AppShell>
@@ -418,11 +413,11 @@ function InquirySummary({ inquiry }: { inquiry: SupportInquiry }) {
           {statusLabel}
         </span>
       </div>
-      <p className="text-caption text-slate-500 mt-1">{inquiry.category} · {fmtDateTime(inquiry.created_at)}</p>
+      <p className="text-body text-muted mt-1">{inquiry.category} · {fmtDateTime(inquiry.created_at)}</p>
       <p className="text-body text-slate-700 mt-2 whitespace-pre-wrap">{inquiry.message}</p>
       {inquiry.response ? (
         <div className="mt-3 rounded-lg bg-brand-50 p-3">
-          <p className="text-caption font-bold text-brand-800">Admin reply · {inquiry.responded_at ? fmtDateTime(inquiry.responded_at) : ''}</p>
+          <p className="text-body font-bold text-brand-800">Admin reply · {inquiry.responded_at ? fmtDateTime(inquiry.responded_at) : ''}</p>
           <p className="text-body text-slate-800 mt-1 whitespace-pre-wrap">{inquiry.response}</p>
         </div>
       ) : null}
@@ -455,7 +450,7 @@ function AdminInquiryCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-subtitle font-bold text-slate-900">{inquiry.subject}</h3>
-          <p className="text-caption text-slate-500 mt-1">
+          <p className="text-body text-muted mt-1">
             {inquiry.sender?.full_name ?? 'Staff member'} · {inquiry.sender?.email ?? 'No email'} · {inquiry.category} · {fmtDateTime(inquiry.created_at)}
           </p>
         </div>
@@ -466,7 +461,7 @@ function AdminInquiryCard({
       <p className="text-body text-slate-700 mt-3 whitespace-pre-wrap">{inquiry.message}</p>
       {inquiry.response ? (
         <div className="mt-3 rounded-lg bg-brand-50 p-3">
-          <p className="text-caption font-bold text-brand-800">Reply sent · {inquiry.responded_at ? fmtDateTime(inquiry.responded_at) : ''}</p>
+          <p className="text-body font-bold text-brand-800">Reply sent · {inquiry.responded_at ? fmtDateTime(inquiry.responded_at) : ''}</p>
           <p className="text-body text-slate-800 mt-1 whitespace-pre-wrap">{inquiry.response}</p>
         </div>
       ) : null}
@@ -504,7 +499,7 @@ function AdminInquiryCard({
           {saving ? 'Saving…' : 'Save update'}
         </button>
         {!changed && !saving ? (
-          <p className="text-caption text-slate-500" role="note">
+          <p className="text-body text-muted" role="note">
             Choose a different status or write a reply to enable Save update.
           </p>
         ) : null}

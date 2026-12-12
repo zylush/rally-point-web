@@ -252,7 +252,7 @@ describe("LoginPage authentication form safety", () => {
     const bookingQuestion = screen.getByText("How do I book a court?");
     await user.click(bookingQuestion);
     expect(
-      screen.getByText(/choose a date, court, and time, then complete payment/i),
+      screen.getByText(/held for 15 minutes while you pay the club.*up to 72 hours/i),
     ).toBeInTheDocument();
   });
 

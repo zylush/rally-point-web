@@ -56,13 +56,13 @@ describe('AccountMenu', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true')
     const menu = within(screen.getByRole('navigation', { name: 'Your account' }))
     expect(menu.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-      ['My QR codes', '/member/pass'],
+      ['My QR', '/member/pass'],
       ['My bookings', '/member/book?view=bookings'],
-      ['Account & memberships', '/member'],
+      ['Account', '/member'],
       ['Open play', '/member/open'],
       ['Book a coach', '/member/coaches'],
-      ['Messages', '/member/notifications'],
-      ['Payments', '/member/transactions'],
+      ['Notifications', '/member/notifications'],
+      ['Transactions', '/member/transactions'],
       ['Help', '/member/help'],
     ])
     expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument()

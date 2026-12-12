@@ -62,9 +62,9 @@ describe('Landing page', () => {
   it('shows the hero heading and photo', async () => {
     renderWelcome()
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Pay the court directly online.' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Find a pickleball court' })).toBeInTheDocument()
     expect(
-      screen.getByText('See free hours at the clubs listed on bRineLy, book by the hour, and pay the court directly online.'),
+      screen.getByText('See free hours, book a court and pay the club directly online.'),
     ).toBeInTheDocument()
     expect(screen.getByRole('img', { name: HERO_PHOTO.alt })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'I own a court' })).toHaveAttribute('href', '/owners')
@@ -100,7 +100,10 @@ describe('Landing page', () => {
     const items = within(steps).getAllByRole('listitem')
     expect(items).toHaveLength(3)
     expect(items[0]).toHaveTextContent('Pick a club and a time')
+    // The booking page shows seven days, counting today.
+    expect(items[0]).toHaveTextContent('See free hours for the next 7 days, including today.')
     expect(items[1]).toHaveTextContent('Your hours are held for 15 minutes.')
+    expect(items[2]).toHaveTextContent('up to 72 hours')
     expect(items[2]).toHaveTextContent('The club confirms')
     await screen.findByText('Rally Point Gensan')
   })

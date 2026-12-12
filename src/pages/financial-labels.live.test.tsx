@@ -106,7 +106,8 @@ describe('live financial labels', () => {
   it('calls member activity recorded charges, not payments or online checkout', async () => {
     render(<MemoryRouter><MemberAccount /></MemoryRouter>)
     expect(await screen.findByText('Recent charges')).toBeInTheDocument()
-    expect(screen.getByText('Php 500.00 recorded')).toBeInTheDocument()
+    expect(screen.getByText('Php 500.00')).toBeInTheDocument()
+    expect(screen.getByText('Recorded Sep 23, 2026')).toBeInTheDocument()
     expect(screen.queryByText('Quick actions')).not.toBeInTheDocument()
     expect(screen.queryByText('Recent payments')).not.toBeInTheDocument()
     expect(screen.queryByText('Pick time & pay')).not.toBeInTheDocument()
@@ -123,7 +124,8 @@ describe('live financial labels', () => {
     render(<MemoryRouter><MemberTransactions /></MemoryRouter>)
     expect(await screen.findByText('Court rental')).toBeInTheDocument()
     expect(screen.getByText('Recorded charges')).toBeInTheDocument()
-    expect(screen.getByText('Php 500.00 recorded')).toBeInTheDocument()
+    expect(screen.getByText('Php 500.00')).toBeInTheDocument()
+    expect(screen.getByText('Recorded Sep 23, 2026')).toBeInTheDocument()
     expect(screen.queryByText('Your payments')).not.toBeInTheDocument()
   })
 

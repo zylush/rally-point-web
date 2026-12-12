@@ -1660,3 +1660,62 @@ input[type='checkbox'] {
     background: var(--color-brand-50);
   }
 }
+
+/*
+ * Public pages and the player's account (BR-07f).
+ * - .landing-title: the headline of Home and For court owners.
+ * - .quiet-action: a small text link or button beside a main button, still a 48px target.
+ * - .court-thumb: the small sample court drawing; its label is one line along the bottom.
+ * - .lesson-row: a coach's lesson time with its action beside it; an opened form takes the whole row.
+ */
+.landing-title {
+  color: var(--color-ink);
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 600;
+}
+@media (min-width: 1024px) {
+  .landing-title {
+    font-size: 40px;
+    line-height: 48px;
+  }
+}
+.quiet-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 48px;
+  min-height: 48px;
+  padding-inline: 8px;
+  border-radius: 10px;
+  color: var(--color-brand-700);
+  font-size: var(--text-subtitle);
+  line-height: 1.25;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.quiet-action:focus-visible {
+  outline: 3px solid var(--color-brand-700);
+  outline-offset: 0;
+}
+.court-thumb > .photo-label {
+  inset-inline: 0;
+  bottom: 0;
+  padding: 0;
+  border-radius: 0;
+  text-align: center;
+}
+.lesson-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-block: 10px;
+}
+.lesson-row > details[open] {
+  flex-basis: 100%;
+}

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDaysYmd, callDayLabel, monthOfYmd, ownerCallDateRange } from '../lib/ownerRequests'
 import { OWNERS_PHOTO } from '../lib/stockPhotos'
 import { OwnersPage } from './Owners'
@@ -23,12 +23,13 @@ function renderPage() {
 }
 
 async function fillIn(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText('Your name'), 'Ana Reyes')
-  await user.type(screen.getByLabelText('Club or venue name'), 'Lagao Smash Courts')
-  await user.type(screen.getByLabelText('City'), 'General Santos City')
-  await user.clear(screen.getByLabelText('Number of courts'))
-  await user.type(screen.getByLabelText('Number of courts'), '4')
-  await user.type(screen.getByLabelText('Mobile number (optional)'), '0917 555 0101')
+  // Set in one go: typing letter by letter is slow on this long form.
+  const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  type('Your name', 'Ana Reyes')
+  type('Club or venue name', 'Lagao Smash Courts')
+  type('City', 'General Santos City')
+  type('Number of courts', '4')
+  type('Mobile number (optional)', '0917 555 0101')
   await user.click(screen.getByRole('radio', { name: /Afternoon/ }))
 }
 
@@ -46,15 +47,28 @@ async function unlockAndTickConsent(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('checkbox', { name: /bRineLy may contact me/ }))
 }
 
+/** Sets only the clock: typing and waiting still run on real timers. */
+function setClock(at: string) {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(at))
+}
+
 beforeEach(() => {
+  // 9:00 AM on Monday, 16 November 2026 in the Philippines: every part of today is still ahead.
+  setClock('2026-11-16T09:00:00+08:00')
   requestOwnerCall.mockReset()
   requestOwnerCall.mockResolvedValue('request-1')
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
 })
 
 describe('OwnersPage', () => {
   it('explains how listing works and offers a call and an owner account', () => {
     renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Take court bookings online, paid straight to your GCash' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Take court bookings online, paid straight to your club' })).toBeInTheDocument()
     expect(document.title).toContain('List your club')
     const steps = screen.getByRole('heading', { name: 'How listing works' }).closest('section')!
     expect(within(steps).getAllByRole('listitem').map((item) => within(item).getByRole('heading').textContent)).toEqual([
@@ -86,14 +100,14 @@ describe('OwnersPage', () => {
     const benefits = within(main).getByRole('heading', { name: 'What you get' }).closest('section')!
     expect(within(benefits).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
       'Your own club page',
-      'GCash straight to you',
+      'Online payments straight to you',
       'Confirm payments on your phone',
       'A TV board for your courts',
     ])
     const hero = within(main).getByRole('heading', { level: 1 }).closest('section')!
     expect(within(hero).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'Your own club page with photos, hours and a map',
-      'Players pay your GCash directly',
+      'Players pay your club directly online',
       'Staff confirm payments from their phone',
       'A TV board for your courts',
     ])
@@ -204,5 +218,82 @@ describe('OwnersPage', () => {
     await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Thank you, Ana')
     expect(requestOwnerCall).not.toHaveBeenCalled()
+  })
+
+  const callTimes = () => screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)
+  const chosenDay = () => screen.getByRole('gridcell', { selected: true })
+
+  it('offers only the parts of today that are still ahead, also on a device in another time zone', async () => {
+    const user = userEvent.setup()
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    setClock('2026-11-16T13:00:00+08:00')
+    expect(new Date().getHours()).not.toBe(13)
+    renderPage()
+
+    expect(chosenDay()).toHaveAccessibleName('Monday, November 16, today')
+    expect(callTimes()).toEqual(['afternoon', 'evening'])
+    expect(screen.getByRole('radio', { name: /Afternoon/ })).toBeChecked()
+
+    // Another day has the whole day again; coming back to today keeps a time that can still be asked for.
+    await user.click(screen.getByRole('gridcell', { name: 'Tuesday, November 17' }))
+    expect(callTimes()).toEqual(['morning', 'afternoon', 'evening'])
+    await user.click(screen.getByRole('radio', { name: /Morning/ }))
+    await user.click(screen.getByRole('gridcell', { name: 'Monday, November 16, today' }))
+    expect(callTimes()).toEqual(['afternoon', 'evening'])
+    expect(screen.getByRole('radio', { name: /Afternoon/ })).toBeChecked()
+  })
+
+  it('starts from tomorrow morning once today is over, and today cannot be picked', async () => {
+    const user = userEvent.setup()
+    setClock('2026-11-16T20:30:00+08:00')
+    renderPage()
+
+    expect(chosenDay()).toHaveAccessibleName('Tuesday, November 17')
+    expect(callTimes()).toEqual(['morning', 'afternoon', 'evening'])
+    expect(screen.getByRole('radio', { name: /Morning/ })).toBeChecked()
+    await user.click(screen.getByRole('gridcell', { name: 'Monday, November 16, today, not available' }))
+    expect(chosenDay()).toHaveAccessibleName('Tuesday, November 17')
+  })
+
+  it('checks the time again on submit, moves to the next one and keeps what was typed', async () => {
+    const user = userEvent.setup()
+    setClock('2026-11-16T16:50:00+08:00')
+    renderPage()
+    await fillIn(user)
+    await unlockAndTickConsent(user)
+
+    // The page stays open past 5 PM, so the afternoon is over by the time it is sent.
+    setClock('2026-11-16T17:05:00+08:00')
+    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The time you picked has passed. We changed it to Monday, November 16, Evening (5 PM to 8 PM). Check it, then send your request.',
+    )
+    expect(requestOwnerCall).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Your name')).toHaveValue('Ana Reyes')
+    expect(screen.getByLabelText('Club or venue name')).toHaveValue('Lagao Smash Courts')
+    expect(screen.getByLabelText('Mobile number (optional)')).toHaveValue('0917 555 0101')
+    expect(screen.getByRole('checkbox', { name: /bRineLy may contact me/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Evening/ })).toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    expect(requestOwnerCall).toHaveBeenCalledWith(expect.objectContaining({
+      full_name: 'Ana Reyes', preferred_date: '2026-11-16', preferred_time: 'evening',
+    }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Thank you, Ana')
+  })
+
+  it('moves a form left open past midnight to the new day', async () => {
+    const user = userEvent.setup()
+    setClock('2026-11-16T19:00:00+08:00')
+    renderPage()
+    await user.type(screen.getByLabelText('Your name'), 'Ana Reyes')
+    setClock('2026-11-17T06:00:00+08:00')
+    await user.type(screen.getByLabelText('City'), 'G')
+    // Nothing that has passed is promised while the form is still being filled in.
+    expect(screen.getByText('That time has passed. Choose another day or time.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Tuesday, November 17, Morning (8 AM to 12 noon)')
+    expect(screen.getByLabelText('Your name')).toHaveValue('Ana Reyes')
+    expect(chosenDay()).toHaveAccessibleName('Tuesday, November 17, today')
   })
 })

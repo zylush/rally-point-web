@@ -1167,6 +1167,74 @@ button[aria-busy='true'],
 }
 
 /*
+ * Schedule board. The desk's day grid scrolls inside the screen, so it can open near the current
+ * hour with the court names in view. Held hours are pale with a dashed edge; booked ones are solid.
+ * On phones the three TV modes share one row, and the toolbar is two: the venue, then the rest.
+ */
+.schedule-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+.schedule-toolbar > .schedule-date {
+  flex: 1 1 0;
+  padding-inline: 10px;
+}
+@media (min-width: 640px) {
+  .schedule-toolbar > .schedule-venue {
+    flex: 0 1 auto;
+    width: auto;
+  }
+  .schedule-toolbar > .schedule-date {
+    flex: none;
+    width: 11rem;
+  }
+}
+.schedule-day {
+  max-height: max(24rem, calc(100dvh - 17rem));
+}
+.schedule-held {
+  background: #fffbeb;
+  border: 1.5px dashed var(--color-warn);
+  color: var(--color-ink);
+}
+.schedule-earlier > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding-inline: 0.25rem;
+  color: var(--color-ink);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.schedule-earlier > summary::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+.schedule-earlier[open] > summary::before {
+  transform: rotate(45deg);
+}
+@media (max-width: 639.98px) {
+  .schedule-tv-modes {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+  .schedule-tv-modes > button {
+    min-width: 0;
+    padding-inline: 6px;
+    font-size: 15px;
+  }
+}
+
+/*
  * The search and filter bar above a list (Find a court, Book a coach): the same fields and choice
  * bar as a form, one size smaller, so the list starts higher. Fields are 48px tall and keep 16px
  * words, since phones zoom into a field with smaller words; the choice bar's words are a little

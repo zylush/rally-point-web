@@ -89,7 +89,10 @@ import type {
   PublicTournamentSummary,
   TournamentTeam,
 } from '../types'
-import { CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, DEFAULT_BOOKING_FEE, fmtDateTime, fmtTime, isCourtType, localRangeISO, timeSlot, venueHours } from '../types'
+import {
+  CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, DEFAULT_BOOKING_FEE, MANAGED_STATE_LABEL, checkoutState, fmtDateTime, fmtTime, isCourtType,
+  localRangeISO, managedBookingState, timeSlot, venueHours,
+} from '../types'
 import { CLUB_HEADER, getActiveClubId, notifyClubUnavailable, requireActiveClubId } from './clubContext'
 import { emitClubLiveUpdate } from './livePulse'
 import { MEMBER_PHOTO_BUCKET, PHOTO_BUCKET, memberPhotoUrl, photoUrl, shrinkPhoto, shrinkPhotoToDataUrl } from './photos'
@@ -1940,9 +1943,9 @@ export const api = {
 
     async daySchedule(dateYmd: string, venueId?: string): Promise<ScheduleBlock[]> {
       if (isDemoMode) return demoStore.daySchedule(dateYmd, venueId)
-      // Best-effort live: sessions + bookings
       const sessions = await this.playingSessions(venueId)
-      const bookings = await this.listBookings(venueId)
+      const bookings = await dayBookings(dateYmd, venueId)
+      const roster = bookings.length ? await this.memberRoster().catch(() => [] as Member[]) : []
       const open = await this.listOpenPlays(true, venueId)
       const venues = await this.listVenues()
       const venueNames = new Map(venues.map((venue) => [venue.id, venue.name]))
@@ -1967,8 +1970,6 @@ export const api = {
         })
       }
       for (const b of bookings) {
-        if (b.status !== 'confirmed') continue
-        if (!(new Date(b.start_at) < new Date(dayEnd) && new Date(b.end_at) > new Date(dayStart))) continue
         blocks.push({
           id: b.id,
           kind: 'booking',
@@ -1976,8 +1977,8 @@ export const api = {
           venue_id: b.venue_id,
           venue_name: b.venue_id ? venueNames.get(b.venue_id) : undefined,
           court_name: b.court?.name ?? 'Court',
-          title: b.member?.full_name ?? 'Booking',
-          subtitle: 'online',
+          title: roster.find((member) => member.id === b.member_id)?.full_name ?? 'Booking',
+          subtitle: b.status === 'pending_payment' ? MANAGED_STATE_LABEL[managedBookingState({ payment_submitted_at: null, confirm_by: null, hold_expires_at: null, ...b })] : 'online',
           start_at: b.start_at,
           end_at: b.end_at,
           status: b.status,
@@ -2021,8 +2022,9 @@ export const api = {
       let query = supabase!
         .from('public_schedule')
         .select('id, venue_id, venue_name, court_id, court_name, title, kind, start_at, end_at, status, subtitle')
-        .gte('start_at', localRangeISO(dateYmd, 0, 1).start_at)
+        // Everything that overlaps the day, so a late rental stays on the board past midnight.
         .lt('start_at', localRangeISO(dateYmd, 24, 1).start_at)
+        .gt('end_at', localRangeISO(dateYmd, 0, 1).start_at)
       if (club) query = query.eq('club_id', club).setHeader(CLUB_HEADER, club)
       if (venueId) query = query.eq('venue_id', venueId)
       const { data, error } = await query
@@ -2963,6 +2965,29 @@ async function readPages<T>(
     rows.push(...batch.slice(0, ANALYTICS_ROW_CAP - rows.length))
   }
   return rows
+}
+
+/**
+ * The bookings that take up court time on one Philippine day at the active club, for the desk
+ * schedule: booked hours, and hours still held (being paid, or paid and waiting for the club;
+ * their status stays `pending_payment`). Lapsed holds and cancelled bookings are left out, and
+ * so is a checked-in booking, which the board already shows as its session. Reads only the
+ * columns the board needs, under the same staff read policies as listBookings.
+ */
+async function dayBookings(dateYmd: string, venueId?: string): Promise<Booking[]> {
+  const clubId = requireActiveClubId()
+  const rows = await readPages<Booking>((first, last) => {
+    let query = supabase!
+      .from('bookings')
+      .select('id, venue_id, court_id, member_id, session_id, start_at, end_at, amount, status, payment_submitted_at, hold_expires_at, confirm_by, court:courts!bookings_court_id_fkey(name)')
+      .eq('club_id', clubId)
+      .in('status', ['pending_payment', 'confirmed', 'completed', 'no_show'])
+      .lt('start_at', localRangeISO(dateYmd, 23, 1).end_at)
+      .gt('end_at', localRangeISO(dateYmd, 0, 1).start_at)
+    if (venueId) query = query.eq('venue_id', venueId)
+    return query.order('start_at', { ascending: true }).order('id', { ascending: true }).range(first, last)
+  })
+  return rows.filter((b) => !b.session_id && checkoutState(b) !== 'released').map(normalizeBooking)
 }
 
 type Loose = Record<string, unknown> | null | undefined

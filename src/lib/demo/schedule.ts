@@ -1,5 +1,5 @@
 import type { ScheduleBlock } from '../../types'
-import { localRangeISO } from '../../types'
+import { MANAGED_STATE_LABEL, checkoutState, localRangeISO, managedBookingState } from '../../types'
 import { activeClubId } from './access'
 import { todayISO, uid } from './common'
 import { load, save } from './persistence'
@@ -37,7 +37,7 @@ export const scheduleOperations = {
       })
     }
     for (const b of db.bookings) {
-      if (b.club_id !== club || b.status !== 'confirmed' || (venueId && b.venue_id !== venueId)) continue
+      if (b.club_id !== club || checkoutState(b) === 'released' || (venueId && b.venue_id !== venueId)) continue
       if (b.session_id) continue // already as session
       if (!(new Date(b.start_at) < new Date(dayEnd) && new Date(b.end_at) > new Date(dayStart))) continue
       const court = db.courts.find((c) => c.id === b.court_id)
@@ -51,7 +51,7 @@ export const scheduleOperations = {
         venue_name: venue?.name,
         court_name: court?.name ?? 'Court',
         title: mem?.full_name ?? 'Booking',
-        subtitle: 'online booking',
+        subtitle: b.status === 'pending_payment' ? MANAGED_STATE_LABEL[managedBookingState({ payment_submitted_at: null, confirm_by: null, hold_expires_at: null, ...b })] : 'online booking',
         start_at: b.start_at,
         end_at: b.end_at,
         status: b.status,

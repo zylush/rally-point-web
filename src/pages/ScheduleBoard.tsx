@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Maximize2, RefreshCw } from 'lucide-react'
 import { LeaderboardView } from '../components/LeaderboardView'
@@ -21,20 +21,122 @@ import type {
   TournamentSummary,
   Venue,
 } from '../types'
-import { APP_TIME_ZONE, appHour, courtTypeLabel, fmtTime, hourLabel, ymdLocal } from '../types'
+import { APP_TIME_ZONE, appHour, courtTypeLabel, fmtTime, hourLabel, localRangeISO, ymdLocal } from '../types'
 import { CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, venueHours } from '../types'
 
 /** A TV board court: every court of the club, with its location, whether or not it has bookings. */
 type BoardCourt = Court & { venue_name?: string }
 
 function kindColor(kind: ScheduleBlock['kind']) {
-  if (kind === 'open_play') return 'bg-violet-500/90 border-violet-300'
-  if (kind === 'booking') return 'bg-sky-500/90 border-sky-300'
-  return 'bg-brand-600/95 border-brand-300'
+  if (kind === 'open_play') return 'bg-violet-700 border-violet-300'
+  if (kind === 'booking') return 'bg-brand-700 border-brand-300'
+  return 'bg-brand-900 border-brand-300'
 }
 
 /** Sentence-case names for the kinds of block on the board. */
 const kindLabel: Record<ScheduleBlock['kind'], string> = { session: 'Session', booking: 'Booking', open_play: 'Open play' }
+
+/** Hours kept for someone who is still paying, or whose payment the club has not checked yet. */
+const isHeld = (block: ScheduleBlock) => block.kind === 'booking' && block.status === 'pending_payment'
+
+/** One hour of the grid, in rem (the h-16 rows). */
+const HOUR_REM = 4
+/** Half an hour is the shortest entry that still fits a line of text. */
+const SHORTEST_HOURS = 0.5
+
+interface PlacedBlock {
+  block: ScheduleBlock
+  /** Hours since midnight of the day on screen; an entry that runs over midnight is cut at the edge. */
+  from: number
+  to: number
+  /** Entries of one court that share time stand side by side, so none hides another. */
+  lane: number
+  lanes: number
+}
+
+/** An entry's start and end as hours since the day's Philippine midnight, kept within the day. */
+function hoursOfDay(block: Pick<ScheduleBlock, 'start_at' | 'end_at'>, dateYmd: string) {
+  const midnight = new Date(localRangeISO(dateYmd, 0, 1).start_at).getTime()
+  const hour = (iso: string) => Math.min(24, Math.max(0, (new Date(iso).getTime() - midnight) / 3600000))
+  return { from: hour(block.start_at), to: hour(block.end_at) }
+}
+
+/** Where one court's entries stand in the day grid, from `firstHour` on. */
+function placeBlocks(blocks: ScheduleBlock[], dateYmd: string, firstHour: number): PlacedBlock[] {
+  const placed = blocks
+    .map((block) => ({ block, ...hoursOfDay(block, dateYmd), lane: 0, lanes: 1 }))
+    .filter((item) => item.to > firstHour && item.from < 24)
+    .map((item) => {
+      const to = Math.min(24, Math.max(item.to, item.from + SHORTEST_HOURS))
+      return { ...item, to, from: Math.max(firstHour, Math.min(item.from, to - SHORTEST_HOURS)) }
+    })
+    .sort((a, b) => a.from - b.from || b.to - a.to)
+  let group: PlacedBlock[] = []
+  let laneEnds: number[] = []
+  for (const item of placed) {
+    if (laneEnds.every((end) => end <= item.from)) {
+      group = []
+      laneEnds = []
+    }
+    const free = laneEnds.findIndex((end) => end <= item.from)
+    item.lane = free < 0 ? laneEnds.length : free
+    laneEnds[item.lane] = item.to
+    group.push(item)
+    for (const member of group) member.lanes = laneEnds.length
+  }
+  return placed
+}
+
+/** One entry in the grid: a single box over every hour it covers, read once by screen readers. */
+function GridBlock({ placed, tv, courtName }: { placed: PlacedBlock; tv: boolean; courtName: string }) {
+  const { block, from, to, lane, lanes } = placed
+  // The public board only ever says the court is taken.
+  const held = !tv && isHeld(block)
+  const oneLine = to - from < 0.75
+  return (
+    <div
+      data-block={block.id}
+      data-hours={`${Math.floor(from)}-${Math.ceil(to)}`}
+      className={`absolute z-1 overflow-clip rounded-lg border px-1 py-1 ${tv && lanes === 1 ? 'text-base/5' : 'text-body/[18px]'} ${held ? 'schedule-held' : `${kindColor(block.kind)} text-white`}`}
+      style={{
+        top: `calc(${(from % 1) * HOUR_REM}rem + ${oneLine ? 1 : 4}px)`,
+        height: `calc(${(to - from) * HOUR_REM}rem - ${oneLine ? 3 : 9}px)`,
+        left: `calc(${(lane / lanes) * 100}% + 4px)`,
+        width: `calc(${100 / lanes}% - 8px)`,
+      }}
+    >
+      {/* On the desk board a long entry keeps its words in view below the court names. */}
+      <div className={`${tv ? '' : 'sticky top-(--schedule-head)'} ${oneLine ? 'flex gap-2 whitespace-nowrap' : ''}`}>
+        <p className="font-bold truncate">
+          <span className="sr-only">{courtName}, </span>
+          {held ? <><span>Held</span> · </> : null}
+          <span>{block.title}</span>
+        </p>
+        <p>{fmtTime(block.start_at)} – {fmtTime(block.end_at)}</p>
+      </div>
+    </div>
+  )
+}
+
+/** One entry in the desk's phone list. */
+function ListEntry({ block }: { block: ScheduleBlock }) {
+  const held = isHeld(block)
+  return (
+    <div className="rounded-2xl p-4 border bg-white border-slate-100 shadow-sm">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-extrabold">{block.title}</p>
+        <span className={`text-status font-semibold px-2 py-0.5 rounded-full ${held ? 'schedule-held' : `text-white ${kindColor(block.kind)}`}`}>
+          {held ? 'Held' : kindLabel[block.kind]}
+        </span>
+      </div>
+      {block.venue_name ? <p className="text-body mt-1 text-slate-600">{block.venue_name}</p> : null}
+      <p className="text-body mt-1 text-slate-600">
+        {block.court_name} · {fmtTime(block.start_at)} – {fmtTime(block.end_at)}
+      </p>
+      {block.subtitle ? <p className="text-body mt-0.5 first-letter:uppercase text-slate-600">{block.subtitle}</p> : null}
+    </div>
+  )
+}
 
 /**
  * The board's shape while the day loads: the time grid on wide screens, court or booking
@@ -50,7 +152,7 @@ function BoardLoading({ tv }: { tv: boolean }) {
     <LoadingShapes label={tv ? 'Loading the court board…' : 'Loading the schedule…'} tone={tv ? 'dark' : 'light'}>
       <div aria-hidden className="space-y-2">
         <div className={`${tv ? 'hidden md:block border-slate-800' : 'hidden lg:block border-slate-200 bg-white'} overflow-hidden rounded-2xl border`}>
-          <div className="grid" style={{ gridTemplateColumns: '72px repeat(3, minmax(140px, 1fr))' }}>
+          <div className="grid" style={{ gridTemplateColumns: '5.25rem repeat(3, minmax(140px, 1fr))' }}>
             <div className="p-2">{bar('h-4 w-10')}</div>
             {columns.map((key) => (
               <div key={key} className={`p-2 border-l ${tv ? 'border-slate-800' : 'border-slate-100'}`}>
@@ -106,13 +208,16 @@ export function ScheduleBoard({
   club?: PublicClub | null
 }) {
   const { activeClub } = useAuth()
-  const [dateYmd, setDateYmd] = useState(ymdLocal(new Date()))
+  const [clock, setClock] = useState(() => new Date())
+  const today = ymdLocal(clock)
+  // Until someone picks a date the board follows today, so it moves on at Philippine midnight.
+  const [pickedDate, setPickedDate] = useState<string | null>(null)
+  const dateYmd = pickedDate || today
+  const isToday = dateYmd === today
   const [blocks, setBlocks] = useState<ScheduleBlock[]>([])
   const [courts, setCourts] = useState<BoardCourt[]>([])
   const [venues, setVenues] = useState<(Pick<Venue, 'id' | 'name'> & Partial<Pick<Venue, 'open_hour' | 'close_hour'>>)[]>([])
   const [venueId, setVenueId] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [clock, setClock] = useState(new Date())
   // The TV board's location and mode choices live in its link (?venue=<id>&view=leaderboard|tournament).
   const [searchParams, setSearchParams] = useSearchParams()
   const tvVenueId = tv ? searchParams.get('venue') ?? '' : ''
@@ -142,8 +247,14 @@ export function ScheduleBoard({
   const [refreshing, setRefreshing] = useState(false)
   const [updateFailed, setUpdateFailed] = useState(false)
   // Each reload takes a number; only the newest one may change the board, so a slow,
-  // older request can't overwrite a newer date or location or end its loading early.
+  // older request can't overwrite a newer date or location.
   const latestRequest = useRef(0)
+  // The date and location the entries on hand belong to. Until they match the ones chosen, the
+  // board shows its loading shape, never one day's entries under another day's name.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
+  const boardKey = (venue: string) => `${dateYmd}|${club?.id ?? ''}|${venue}`
+  const ready = loadedFor === boardKey(tv ? tvVenueId : venueId)
+  const gridRef = useRef<HTMLDivElement>(null)
 
   function updateTvParams(
     nextVenue: string,
@@ -215,10 +326,9 @@ export function ScheduleBoard({
   // The 30-second poll and the Refresh button reload quietly: the board stays on screen and
   // updates in place, instead of flashing back to the placeholder and fading in again.
   // A failed reload keeps the last board and shows a short note until the next success.
-  async function reload(quiet = false) {
+  async function reload() {
     const request = ++latestRequest.current
     const isLatest = () => request === latestRequest.current
-    if (!quiet) setLoading(true)
     try {
       if (tv) {
         // Every court of the club comes from its public page, so free courts show too.
@@ -232,6 +342,7 @@ export function ScheduleBoard({
           : []
         if (!isLatest()) return
         setBlocks(b)
+        setLoadedFor(boardKey(tvVenueId))
         setUpdateFailed(false)
         setCourts(shownVenues.flatMap((venue) => venue.courts.map((court) => ({
           id: court.id,
@@ -261,11 +372,10 @@ export function ScheduleBoard({
       if (!isLatest()) return
       setBlocks(b)
       setCourts(c)
+      setLoadedFor(boardKey(selectedVenueId))
       setUpdateFailed(false)
     } catch {
       if (isLatest()) setUpdateFailed(true)
-    } finally {
-      if (isLatest()) setLoading(false)
     }
   }
 
@@ -273,7 +383,7 @@ export function ScheduleBoard({
     if (refreshing) return
     setRefreshing(true)
     try {
-      await reload(true)
+      await reload()
     } finally {
       setRefreshing(false)
     }
@@ -281,7 +391,7 @@ export function ScheduleBoard({
 
   useEffect(() => {
     void reload()
-    const t = setInterval(() => void reload(true), 30000)
+    const t = setInterval(() => void reload(), 30000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateYmd, venueId, tvVenueId, role, tv, club?.id, club?.slug])
@@ -318,12 +428,11 @@ export function ScheduleBoard({
   const courtHours = (court: BoardCourt) => hoursByVenue.get(court.venue_id ?? '') ?? venueHours(null)
   const shownHours = courts.map(courtHours)
   // A booking made before a venue changed its hours still shows: the grid stretches to cover it.
-  const blockStarts = blocks.map((b) => appHour(b.start_at))
-  const dayOpen = Math.min(shownHours.length ? Math.min(...shownHours.map((h) => h.open)) : CLUB_OPEN_HOUR, ...blockStarts)
-  const dayClose = Math.max(shownHours.length ? Math.max(...shownHours.map((h) => h.close)) : CLUB_CLOSE_HOUR, ...blockStarts.map((h) => h + 1))
+  const blockHours = blocks.map((b) => hoursOfDay(b, dateYmd)).filter((b) => b.to > b.from)
+  const dayOpen = Math.min(shownHours.length ? Math.min(...shownHours.map((h) => h.open)) : CLUB_OPEN_HOUR, ...blockHours.map((b) => Math.floor(b.from)))
+  const dayClose = Math.max(shownHours.length ? Math.max(...shownHours.map((h) => h.close)) : CLUB_CLOSE_HOUR, ...blockHours.map((b) => Math.ceil(b.to)))
   // On today's TV board, start an hour back so the screen shows what is ahead. After closing
   // time there is nothing ahead, so the whole day shows rather than an empty grid.
-  const isToday = dateYmd === ymdLocal(clock)
   const fromNow = Math.max(dayOpen, appHour(clock.toISOString()) - 1)
   const firstHour = tv && isToday && fromNow < dayClose ? fromNow : dayOpen
   const hours = useMemo(() => {
@@ -331,6 +440,22 @@ export function ScheduleBoard({
     for (let i = firstHour; i < dayClose; i++) h.push(i)
     return h
   }, [firstHour, dayClose])
+  // The desk board keeps the whole day and opens an hour back too: earlier hours are a scroll away.
+  // Only opening a day moves it, so the poll never takes the screen from someone reading it.
+  useEffect(() => {
+    if (tv || !ready || !gridRef.current) return
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+    gridRef.current.scrollTop = isToday ? Math.max(0, appHour(new Date().toISOString()) - 1 - dayOpen) * HOUR_REM * rem : 0
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tv, ready, loadedFor])
+
+  const placedByCourt = new Map(courts.map((court) => [
+    court.id,
+    placeBlocks(blocks.filter((b) => b.court_id === court.id), dateYmd, firstHour),
+  ]))
+  const isOver = (b: ScheduleBlock) => isToday && new Date(b.end_at).getTime() <= clock.getTime()
+  const over = tv ? [] : blocks.filter(isOver)
+  const ahead = tv ? [] : blocks.filter((b) => !isOver(b))
   const showVenueNames = tv && new Set(courts.map((court) => court.venue_id)).size > 1
 
   const body = (
@@ -354,12 +479,12 @@ export function ScheduleBoard({
               </h1>
             </div>
           </div>
-          <div className="text-right">
+          <div className="sm:text-right">
             <p className="text-4xl md:text-5xl font-black tabular-nums">
               {clock.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: APP_TIME_ZONE })}
             </p>
             <p className="text-slate-400 text-sm mt-1">
-              {courts.length} {courts.length === 1 ? 'court' : 'courts'} · {blocks.length} {blocks.length === 1 ? 'booking' : 'bookings'} today
+              {ready ? `${courts.length} ${courts.length === 1 ? 'court' : 'courts'} · ${blocks.length} ${blocks.length === 1 ? 'booking' : 'bookings'} today` : '\u00a0'}
             </p>
           </div>
           <div className="w-full flex flex-wrap items-center gap-2">
@@ -377,7 +502,7 @@ export function ScheduleBoard({
                 </select>
               </div>
             ) : null}
-            <div className="segmented segmented-dark segmented-fit" role="group" aria-label="TV board mode">
+            <div className="segmented segmented-dark segmented-fit schedule-tv-modes" role="group" aria-label="TV board mode">
               <button
                 type="button"
                 aria-pressed={tvView === 'schedule'}
@@ -418,20 +543,21 @@ export function ScheduleBoard({
           </div>
         </header>
       ) : (
-        <section className="card p-3 flex flex-wrap gap-2 items-center">
+        <section className="card p-3 schedule-toolbar">
           {venues.length > 1 ? (
             <label className="sr-only" htmlFor="schedule-venue">Venue</label>
           ) : null}
           {venues.length > 1 ? (
-            <select id="schedule-venue" className="input max-w-[12rem]" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
+            <select id="schedule-venue" className="input schedule-venue" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
               {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
             </select>
           ) : null}
           <input
             type="date"
-            className="input max-w-[11rem]"
-            value={dateYmd}
-            onChange={(e) => setDateYmd(e.target.value)}
+            aria-label="Date"
+            className="input schedule-date"
+            value={pickedDate ?? today}
+            onChange={(e) => setPickedDate(e.target.value)}
           />
           <button
             type="button"
@@ -440,10 +566,10 @@ export function ScheduleBoard({
             aria-busy={refreshing}
             onClick={() => void refresh()}
           >
-            <RefreshCw size={14} /> Refresh
+            <RefreshCw size={16} aria-hidden /> <span className="max-sm:sr-only">Refresh</span>
           </button>
           <Link to={activeClub ? `/board/tv/${activeClub.slug}` : '/board/tv'} target="_blank" className="btn-primary ml-auto">
-            <Maximize2 size={14} /> TV mode
+            <Maximize2 size={16} aria-hidden className="max-sm:hidden" /> TV mode
           </Link>
         </section>
       )}
@@ -483,43 +609,54 @@ export function ScheduleBoard({
         </p>
       ) : null}
 
-      {loading ? (
+      {!ready ? (
         <BoardLoading tv={tv} />
       ) : (
         <>
           {/* Desktop grid. Each part fades in once when the day first loads; the poll updates it in place. */}
-          <div className={`enter-fade ${tv ? 'hidden md:block' : 'hidden lg:block'} overflow-x-auto rounded-2xl border ${tv ? 'border-slate-800' : 'border-slate-200 bg-white'}`}>
+          <div
+            ref={gridRef}
+            role="region"
+            aria-label="Courts by hour"
+            tabIndex={0}
+            className={`enter-fade isolate overflow-auto rounded-2xl border ${tv ? 'hidden md:block border-slate-800' : 'schedule-day hidden lg:block border-slate-200 bg-white'}`}
+          >
             <div
               className="grid min-w-[720px]"
-              style={{ gridTemplateColumns: `72px repeat(${Math.max(courts.length, 1)}, minmax(140px, 1fr))` }}
+              style={{
+                gridTemplateColumns: `5.25rem repeat(${Math.max(courts.length, 1)}, minmax(168px, 1fr))`,
+                // The height of the court names row: a name, then a line each for type and status.
+                '--schedule-head': `${2.25 + (courts.some((c) => courtTypeLabel(c.court_type)) ? 1 : 0) + (courts.some((c) => c.status === 'maintenance') ? 1 : 0)}rem`,
+              } as CSSProperties}
             >
-              <div className={`p-2 text-xs font-bold ${tv ? 'text-slate-500' : 'text-slate-400'}`}>Time</div>
+              <div className={`sticky top-0 left-0 z-4 p-2 text-sm font-bold ${tv ? 'bg-slate-950 text-slate-400' : 'bg-white text-slate-600'}`}>Time</div>
               {courts.map((c) => (
                 <div
                   key={c.id}
-                  className={`p-2 text-sm font-extrabold border-l ${tv ? 'border-slate-800' : 'border-slate-100'}`}
+                  className={`sticky top-0 z-3 p-2 text-sm font-extrabold border-l ${tv ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-100'}`}
                 >
                   {showVenueNames ? (
-                    <span className="block text-[10px] font-semibold text-slate-500 truncate">{c.venue_name}</span>
+                    <span className="block text-xs font-semibold text-slate-400 truncate">{c.venue_name}</span>
                   ) : null}
                   {c.name}
                   {courtTypeLabel(c.court_type) ? (
                     <span className={`block text-xs font-semibold ${tv ? 'text-slate-400' : 'text-slate-500'}`}>{courtTypeLabel(c.court_type)}</span>
                   ) : null}
                   {c.status === 'maintenance' ? (
-                    <span className={`block text-[10px] font-semibold ${tv ? 'text-amber-300' : 'text-amber-700'}`}>Out of service</span>
+                    <span className={`block text-xs font-semibold ${tv ? 'text-amber-300' : 'text-amber-700'}`}>Out of service</span>
                   ) : null}
                 </div>
               ))}
               {hours.map((h) => (
                 <div key={h} className="contents">
                   <div
-                    className={`p-2 text-xs font-semibold border-t h-16 ${tv ? 'border-slate-800 text-slate-500' : 'border-slate-100 text-slate-400'}`}
+                    className={`sticky left-0 z-2 p-2 whitespace-nowrap text-xs font-semibold border-t h-16 ${tv ? 'bg-slate-950 border-slate-800 text-slate-400' : 'bg-white border-slate-100 text-slate-600'}`}
                   >
                     {hourLabel(h)}
                   </div>
                   {courts.map((c) => {
-                    const cellBlocks = blocks.filter((b) => b.court_id === c.id && appHour(b.start_at) === h)
+                    const placed = placedByCourt.get(c.id) ?? []
+                    const taken = placed.some((item) => item.from < h + 1 && item.to > h)
                     const { open, close } = courtHours(c)
                     const closed = h < open || h >= close
                     const closedTone = tv ? 'bg-slate-900' : 'bg-slate-100'
@@ -528,19 +665,11 @@ export function ScheduleBoard({
                         key={`${c.id}-${h}`}
                         className={`border-t border-l p-1 h-16 relative ${tv ? 'border-slate-800' : 'border-slate-100'} ${closed ? closedTone : ''}`}
                       >
-                        {closed && cellBlocks.length === 0 ? (
-                          <span className={`text-[11px] font-semibold ${tv ? 'text-slate-400' : 'text-slate-600'}`}>Closed</span>
+                        {closed && !taken ? (
+                          <span className={`text-xs font-semibold ${tv ? 'text-slate-400' : 'text-slate-600'}`}>Closed</span>
                         ) : null}
-                        {cellBlocks.map((b) => (
-                          <div
-                            key={b.id}
-                            className={`absolute inset-1 rounded-lg border px-1.5 py-1 text-[10px] leading-tight overflow-hidden ${kindColor(b.kind)} text-white`}
-                          >
-                            <p className="font-bold truncate">{b.title}</p>
-                            <p className="opacity-90 truncate">
-                              {fmtTime(b.start_at)}–{fmtTime(b.end_at)}
-                            </p>
-                          </div>
+                        {placed.filter((item) => Math.floor(item.from) === h).map((item) => (
+                          <GridBlock key={item.block.id} placed={item} tv={tv} courtName={c.name} />
                         ))}
                       </div>
                     )
@@ -574,48 +703,35 @@ export function ScheduleBoard({
                 </div>
               )
             }) : null}
-            {tv ? null : blocks.length === 0 ? (
-              <p className={`text-sm ${tv ? 'text-slate-400' : 'text-slate-500'} card p-4`}>Nothing scheduled.</p>
-            ) : (
-              blocks.map((b) => (
-                <div
-                  key={b.id}
-                  className={`rounded-2xl p-4 border ${tv ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100 shadow-sm'}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="font-extrabold">{b.title}</p>
-                    <span
-                      className={`text-status font-semibold px-2 py-0.5 rounded-full text-white ${kindColor(b.kind)}`}
-                    >
-                      {kindLabel[b.kind]}
-                    </span>
-                  </div>
-                  {b.venue_name ? (
-                    <p className={`text-xs mt-1 ${tv ? 'text-slate-400' : 'text-slate-500'}`}>{b.venue_name}</p>
-                  ) : null}
-                  <p className={`text-sm mt-1 ${tv ? 'text-slate-300' : 'text-slate-600'}`}>
-                    {b.court_name} · {fmtTime(b.start_at)} – {fmtTime(b.end_at)}
-                  </p>
-                  {b.subtitle ? (
-                    <p className={`text-xs mt-0.5 capitalize ${tv ? 'text-slate-500' : 'text-slate-400'}`}>
-                      {b.subtitle}
-                    </p>
-                  ) : null}
+            {over.length ? (
+              <details className="schedule-earlier">
+                <summary>Earlier today ({over.length})</summary>
+                <div className="space-y-2 pt-2">
+                  {over.map((b) => <ListEntry key={b.id} block={b} />)}
                 </div>
-              ))
-            )}
+              </details>
+            ) : null}
+            {ahead.map((b) => <ListEntry key={b.id} block={b} />)}
+            {!tv && ahead.length === 0 ? (
+              <p className="text-body text-slate-600 card p-4">{over.length ? 'Nothing else scheduled today.' : 'Nothing scheduled.'}</p>
+            ) : null}
           </div>
 
-          <div className={`enter-fade flex flex-wrap gap-3 text-xs ${tv ? 'text-slate-400 mt-4' : 'text-slate-500 pb-4'}`}>
+          <div className={`enter-fade flex flex-wrap gap-3 text-xs ${tv ? 'text-slate-400 mt-4' : 'text-slate-600 pb-4'}`}>
             <span className="inline-flex items-center gap-1">
-              <i className="w-2.5 h-2.5 rounded-sm bg-brand-600 inline-block" /> Rental / session
+              <i className="w-2.5 h-2.5 rounded-sm bg-brand-900 border border-brand-300 inline-block" /> Rental / session
             </span>
             <span className="inline-flex items-center gap-1">
-              <i className="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block" /> Online booking
+              <i className="w-2.5 h-2.5 rounded-sm bg-brand-700 inline-block" /> Online booking
             </span>
             <span className="inline-flex items-center gap-1">
-              <i className="w-2.5 h-2.5 rounded-sm bg-violet-500 inline-block" /> Open play
+              <i className="w-2.5 h-2.5 rounded-sm bg-violet-700 inline-block" /> Open play
             </span>
+            {tv ? null : (
+              <span className="inline-flex items-center gap-1">
+                <i className="schedule-held w-2.5 h-2.5 rounded-sm inline-block" /> Held, not booked yet
+              </span>
+            )}
           </div>
         </>
       )}

@@ -527,7 +527,8 @@ describe('Find a court', () => {
 
     expect(await screen.findByText('Staff accounts cannot book online. Log in with a player account to book.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Davao Main' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /^Book/ })).not.toBeInTheDocument()
+    // The staff menu's own "Bookings and payments" is not an offer to book.
+    expect(screen.queryByRole('link', { name: /^Book(?!ings and payments)/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Book/ })).not.toBeInTheDocument()
   })
 

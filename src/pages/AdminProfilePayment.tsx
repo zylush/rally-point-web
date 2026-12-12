@@ -5,7 +5,7 @@ import { focusById, useFocusFirstField, useInlineForm } from '../lib/formFocus'
 import { stagger } from '../lib/motion'
 import type { ClubPaymentMethod, ClubPaymentMethodInput } from '../types'
 import { PickPhotos } from './AdminPhotos'
-import { ActiveToggle, FormButtons, HiddenPill, SaveButton, SectionTitle, TextArea, TextField } from './AdminProfileFields'
+import { ActiveToggle, FormButtons, ManageRow, SaveButton, SectionTitle, TextArea, TextField } from './AdminProfileFields'
 import { fileNote, linkStyle, removeStyle, type Run } from './adminProfileShared'
 
 export function PaymentCard({
@@ -31,14 +31,14 @@ export function PaymentCard({
         <SaveButton busy={busy} name="payment-note">Save payment note</SaveButton>
       </form>
 
-      <h3 className="text-sm font-bold text-slate-700">Payment methods ({methods.length} of {MAX_CLUB_PAYMENT_METHODS})</h3>
+      <h3 className="text-body font-semibold text-ink">Payment methods ({methods.length} of {MAX_CLUB_PAYMENT_METHODS})</h3>
       <datalist id="payment-labels">
         {['GCash', 'Maya', 'BPI', 'BDO', 'Bank transfer', 'Cash at the desk'].map((label) => <option key={label} value={label} />)}
       </datalist>
-      {methods.length === 0 ? <p className="text-sm text-slate-600">No payment methods yet.</p> : null}
-      <ul className="space-y-2">
+      {methods.length === 0 ? <p className="text-body text-slate-600">No payment methods yet.</p> : null}
+      <ul className="divide-y divide-line border-y border-line empty:hidden">
         {methods.map((method) => (
-          <li key={method.id} className="rounded-xl border border-slate-200 p-3 space-y-2">
+          <li key={method.id}>
             {editing === method.id ? (
               <PaymentMethodForm
                 method={method}
@@ -49,60 +49,13 @@ export function PaymentCard({
                 }}
               />
             ) : (
-              <>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-semibold">{method.label}</p>
-                    {method.account_name ? <p className="text-sm text-slate-600">{method.account_name}</p> : null}
-                    {method.account_number ? <p className="text-sm font-semibold tabular-nums">{method.account_number}</p> : null}
-                  </div>
-                  <HiddenPill shown={method.is_active} />
-                </div>
-                {method.qr_url ? (
-                  <img src={method.qr_url} alt={`${method.label} QR code`} className="mx-auto aspect-square w-full max-w-[12rem] rounded-lg border border-slate-200 bg-white object-contain" loading="lazy" />
-                ) : (
-                  <p className="text-xs text-slate-500">No QR code. Add a screenshot of your QR code so players can scan it.</p>
-                )}
-                {busy === `qr:${method.id}` ? <p className="text-sm font-semibold text-brand-800" role="status">Saving the QR code…</p> : null}
-                <div className="action-row">
-                  <PickPhotos
-                    label={method.qr_url ? 'Change QR code' : 'Add QR code'}
-                    disabled={busy !== null}
-                    onPick={(files) => void run(`qr:${method.id}`, async () => fileNote(await api.setClubPaymentQr(method.id, files[0])), 'QR code saved')}
-                  />
-                  {method.qr_url ? (
-                    <button type="button" className="btn-secondary" disabled={busy !== null}
-                      onClick={() => {
-                        if (!window.confirm(`Remove the ${method.label} QR code?`)) return
-                        void run(`qr:${method.id}`, async () => fileNote(await api.setClubPaymentQr(method.id, null)), 'QR code removed')
-                          .then((ok) => ok && focusById(`pay-${method.id}-edit`))
-                      }}>
-                      Remove QR code
-                    </button>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap gap-x-4">
-                  <button type="button" id={`pay-${method.id}-edit`} className={linkStyle}
-                    onClick={() => open(method.id, `pay-${method.id}-edit`, 'profile-payment')} aria-label={`Edit ${method.label}`}>
-                    Edit
-                  </button>
-                  <button type="button" className={removeStyle} disabled={busy !== null}
-                    onClick={() => {
-                      if (!window.confirm(`Remove ${method.label}? Players will no longer see it.`)) return
-                      void run(`pay:${method.id}`, async () => fileNote(await api.removeClubPaymentMethod(method.id)), `${method.label} removed`)
-                        .then((ok) => ok && focusById('profile-payment'))
-                    }}
-                    aria-label={`Remove ${method.label}`}>
-                    Remove
-                  </button>
-                </div>
-              </>
+              <PaymentMethodRow method={method} busy={busy} run={run} onEdit={() => open(method.id, `pay-${method.id}-edit`, 'profile-payment')} />
             )}
           </li>
         ))}
       </ul>
       {editing === 'new' ? (
-        <div className="rounded-xl border border-slate-200 p-3">
+        <div className="border-b border-line">
           <PaymentMethodForm
             saving={busy === 'pay:new'}
             onCancel={close}
@@ -117,6 +70,58 @@ export function PaymentCard({
         </button>
       ) : null}
     </section>
+  )
+}
+
+function PaymentMethodRow({ method, busy, run, onEdit }: { method: ClubPaymentMethod; busy: string | null; run: Run; onEdit: () => void }) {
+  const [qrOpen, setQrOpen] = useState(false)
+  const picker = (
+    <PickPhotos
+      label={method.qr_url ? 'Change QR code' : 'Add QR code'}
+      asLink={!method.qr_url}
+      disabled={busy !== null}
+      onPick={(files) => void run(`qr:${method.id}`, async () => fileNote(await api.setClubPaymentQr(method.id, files[0])), 'QR code saved')}
+    />
+  )
+  return (
+    <>
+      <ManageRow title={method.label} shown={method.is_active} meta={[method.account_name, method.account_number, method.qr_url ? null : 'No QR code yet']}>
+        <button type="button" id={`pay-${method.id}-edit`} className={linkStyle} onClick={onEdit} aria-label={`Edit ${method.label}`}>
+          Edit
+        </button>
+        {method.qr_url ? (
+          <button type="button" className={linkStyle} aria-expanded={qrOpen} onClick={() => setQrOpen(!qrOpen)}>
+            {qrOpen ? 'Hide QR code' : 'See QR code'}
+          </button>
+        ) : picker}
+        <button type="button" className={removeStyle} disabled={busy !== null}
+          onClick={() => {
+            if (!window.confirm(`Remove ${method.label}? Players will no longer see it.`)) return
+            void run(`pay:${method.id}`, async () => fileNote(await api.removeClubPaymentMethod(method.id)), `${method.label} removed`)
+              .then((ok) => ok && focusById('profile-payment'))
+          }}
+          aria-label={`Remove ${method.label}`}>
+          Remove
+        </button>
+      </ManageRow>
+      {busy === `qr:${method.id}` ? <p className="text-body font-semibold text-brand-800" role="status">Saving the QR code…</p> : null}
+      {method.qr_url && qrOpen ? (
+        <div className="space-y-2 pb-3">
+          <img src={method.qr_url} alt={`${method.label} QR code`} className="aspect-square w-full max-w-[12rem] rounded-lg border border-slate-200 bg-white object-contain" loading="lazy" />
+          <div className="action-row">
+            {picker}
+            <button type="button" className="btn-secondary" disabled={busy !== null}
+              onClick={() => {
+                if (!window.confirm(`Remove the ${method.label} QR code?`)) return
+                void run(`qr:${method.id}`, async () => fileNote(await api.setClubPaymentQr(method.id, null)), 'QR code removed')
+                  .then((ok) => ok && focusById(`pay-${method.id}-edit`))
+              }}>
+              Remove QR code
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -152,12 +157,12 @@ function PaymentMethodForm({
   }
 
   return (
-    <form ref={formRef} className="form-panel max-w-[560px] space-y-3" onSubmit={submit} aria-label={method ? `Edit ${method.label}` : 'Add a payment method'}>
+    <form ref={formRef} className="form-panel max-w-[560px] space-y-3 py-3" onSubmit={submit} aria-label={method ? `Edit ${method.label}` : 'Add a payment method'}>
       <TextField id={`${prefix}-label`} label="Name" value={label} onChange={setLabel} placeholder="GCash" max={40} required list="payment-labels" />
       <TextField id={`${prefix}-account-name`} label="Account name (optional)" value={accountName} onChange={setAccountName} placeholder="Rally Point Gensan" max={80} />
       <TextField id={`${prefix}-account-number`} label="Number (optional)" value={accountNumber} onChange={setAccountNumber} placeholder="0917 123 4567" max={60} />
       <ActiveToggle id={`${prefix}-active`} checked={active} onChange={setActive} hint="Turn off to hide it for now without deleting it." />
-      {problem ? <p className="text-sm font-semibold text-red-700" role="alert">{problem}</p> : null}
+      {problem ? <p className="text-body font-semibold text-red-700" role="alert">{problem}</p> : null}
       <FormButtons saving={saving} onCancel={onCancel} label={method ? 'Save' : 'Add'} />
     </form>
   )

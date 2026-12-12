@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Pencil, Plus, Search, UserPlus } from 'lucide-react'
+import { Pencil, Plus, Search } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { BackButton } from '../components/BackButton'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
@@ -16,24 +16,25 @@ import type {
   Venue,
 } from '../types'
 import { fmtDate, peso } from '../types'
-import { CourtDesk, type DeskTabProps } from './staff'
+import { CourtDesk, MemberRowCells, WalkInForm, type DeskTabProps } from './staff'
 
 /*
  * Loading shapes for the admin screens, drawn to the size of what replaces them
- * (`text-sm` and `text-xs` lines, 54px buttons, `.list-row` rows) so nothing jumps.
+ * (name and detail lines, buttons, `.list-row` rows) so nothing jumps.
  */
 
 /** A `.list-row` with a name, a detail line and a short value or status pill on the right. */
-function RowShapes({ count, pill = false }: { count: number; pill?: boolean }) {
+function RowShapes({ count, pill, avatar }: { count: number; pill: boolean; avatar: boolean }) {
   return (
     <>
       {Array.from({ length: count }, (_, key) => (
-        <div key={key} className="list-row">
-          <div className="min-w-0 flex-1">
-            <SkeletonLine size="small" className="w-3/5" />
-            <SkeletonLine size="caption" className="w-2/5" />
+        <div key={key} className="list-row min-h-16">
+          {avatar ? <SkeletonBlock className="size-9 shrink-0 rounded-xl!" /> : null}
+          <div className={`min-w-0 flex-1 ${avatar ? 'sm:grid sm:grid-cols-2 sm:gap-4' : ''}`}>
+            <SkeletonLine size="subtitle" className="w-3/5" />
+            <SkeletonLine className="w-2/5" />
           </div>
-          {pill ? <SkeletonBlock className="h-[23px] w-16 rounded-full!" /> : <SkeletonLine size="small" className="w-16" />}
+          {pill ? <SkeletonBlock className="h-6 w-16 rounded-full!" /> : <SkeletonLine size="subtitle" className="w-20" />}
         </div>
       ))}
     </>
@@ -41,12 +42,11 @@ function RowShapes({ count, pill = false }: { count: number; pill?: boolean }) {
 }
 
 /** A card of list rows: transactions, members or users. */
-function AdminListLoading({ label, count, pill = false, compact = false }: { label: string; count: number; pill?: boolean; compact?: boolean }) {
+function AdminListLoading({ label, count, pill = false, avatar = false }: { label: string; count: number; pill?: boolean; avatar?: boolean }) {
   return (
     <LoadingShapes label={label}>
-      {/* The member list is a `p-2` card whose rows add their own `px-2`. */}
-      <div className={`card ${compact ? 'p-2 *:px-2' : 'p-4'}`} aria-hidden>
-        <RowShapes count={count} pill={pill} />
+      <div className="card max-w-[860px] px-4 py-1" aria-hidden>
+        <RowShapes count={count} pill={pill} avatar={avatar} />
       </div>
     </LoadingShapes>
   )
@@ -112,7 +112,7 @@ export function AdminMembers() {
         right={
           <button
             type="button"
-            className="w-10 h-10 rounded-full bg-brand-700 text-white flex items-center justify-center shadow-xs"
+            className="flex size-12 items-center justify-center rounded-full bg-brand-700 text-white"
             onClick={() => nav('/admin/members/new')}
             aria-label="New member"
           >
@@ -121,39 +121,30 @@ export function AdminMembers() {
         }
       />
       <main className="safe-bottom px-4 pt-4 space-y-3">
-        <div className="relative">
-                  <Search
-                    size={16}
-                    className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-slate-400"
-                    aria-hidden
-                  />
-                  <input
-                    className="input input-with-icon"
-                    type="search"
-                    placeholder="Search members…"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    aria-label="Search members"
-                  />
-                </div>
+        <div className="relative sm:max-w-[420px]">
+          <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-muted" aria-hidden />
+          <input
+            className="input input-with-icon"
+            type="search"
+            placeholder="Search members…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label="Search members"
+          />
+        </div>
         {loading ? (
-          <AdminListLoading label="Loading members…" count={6} pill compact />
+          <AdminListLoading label="Loading members…" count={6} pill avatar />
         ) : (
-          <section className="enter-rise card p-2">
+          <section className="enter-rise card max-w-[860px] px-4 py-1">
+            {filtered.length === 0 ? <p className="py-3 text-body text-muted">No members found.</p> : null}
             {filtered.map((m) => (
               <button
                 key={m.id}
                 type="button"
-                className="list-row px-2 w-full text-left"
+                className="list-row min-h-16 w-full text-left"
                 onClick={() => nav(`/admin/members/${m.id}`)}
               >
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm truncate">{m.full_name}</p>
-                  <p className="text-xs text-slate-400">
-                    {m.member_code} · <span className="capitalize">{m.membership_type ?? 'Player, no membership'}</span>
-                  </p>
-                </div>
-                <span className={`pill ${m.status === 'active' ? 'pill-ok' : 'pill-warn'}`}>{m.status}</span>
+                <MemberRowCells member={m} />
               </button>
             ))}
           </section>
@@ -236,33 +227,33 @@ export function AdminMemberForm() {
         ) : (
           <form className="enter-rise form-panel form-grid card p-4" onSubmit={submit}>
             <div className="col-span-full">
-              <label className="label">Full name</label>
-              <input className="input" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
+              <label className="label" htmlFor="member-name">Full name</label>
+              <input id="member-name" className="input" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </div>
             <div>
-              <label className="label">Email</label>
-              <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <label className="label" htmlFor="member-email">Email</label>
+              <input id="member-email" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div>
-              <label className="label">Phone</label>
-              <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              <label className="label" htmlFor="member-phone">Phone</label>
+              <input id="member-phone" className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
             </div>
             <div>
-              <label className="label">Membership type</label>
+              <label className="label" htmlFor="member-plan">Membership type</label>
               {isPlayer ? (
                 <p className="text-sm text-amber-800 mb-2" role="note">
                   This player has no membership yet. Saving gives them the plan you choose here.
                 </p>
               ) : null}
-              <select className="input" value={type} onChange={(e) => setType(e.target.value as MembershipType)}>
+              <select id="member-plan" className="input" value={type} onChange={(e) => setType(e.target.value as MembershipType)}>
                 <option value="basic">Basic</option>
                 <option value="standard">Standard</option>
                 <option value="premium">Premium</option>
               </select>
             </div>
             <div>
-              <label className="label">Status</label>
-              <select className="input" value={status} onChange={(e) => setStatus(e.target.value as MemberStatus)}>
+              <label className="label" htmlFor="member-status">Status</label>
+              <select id="member-status" className="input" value={status} onChange={(e) => setStatus(e.target.value as MemberStatus)}>
                 <option value="active">Active</option>
                 <option value="pending">Pending</option>
                 <option value="expired">Expired</option>
@@ -270,20 +261,20 @@ export function AdminMemberForm() {
               </select>
             </div>
             <div className="col-span-full">
-              <label className="label">Expiry date</label>
-              <input className="input" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+              <label className="label" htmlFor="member-expiry">Expiry date</label>
+              <input id="member-expiry" className="input" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
             </div>
             <div className="col-span-full">
-              <label className="label">Notes</label>
-              <textarea className="input min-h-24" value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <label className="label" htmlFor="member-notes">Notes</label>
+              <textarea id="member-notes" className="input min-h-24" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
             {error ? <p role="alert" className="col-span-full text-sm font-semibold text-red-600">{error}</p> : null}
             <button className="btn-primary max-sm:w-full" disabled={busy} aria-busy={busy}>
               {busy ? 'Saving…' : isNew ? 'Create member' : 'Save changes'}
             </button>
             {!isNew ? (
-              <p className="text-xs text-slate-400 flex items-center gap-1 justify-center">
-                <Pencil size={12} /> Editing existing record
+              <p className="flex items-center gap-1 text-body text-muted">
+                <Pencil size={14} aria-hidden /> Editing existing record
               </p>
             ) : null}
           </form>
@@ -316,7 +307,7 @@ export function AdminOps() {
       {venues.length > 1 ? (
         <section className="card p-3">
           <label className="label" htmlFor="admin-ops-venue">Venue</label>
-          <select id="admin-ops-venue" className="input" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
+          <select id="admin-ops-venue" className="input sm:max-w-[400px]" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
             {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
           </select>
         </section>
@@ -336,28 +327,6 @@ function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
   const [checking, setChecking] = useState(false)
   const checkingRef = useRef(false)
   const [checkNote, setCheckNote] = useState('')
-  const [wiName, setWiName] = useState('')
-  const [wiPhone, setWiPhone] = useState('')
-  const [wiPurpose, setWiPurpose] = useState('Day pass')
-  const [wiAmount, setWiAmount] = useState(350)
-
-  async function walkIn(e: FormEvent) {
-    e.preventDefault()
-    try {
-      await api.createWalkIn({
-        full_name: wiName,
-        phone: wiPhone,
-        purpose: wiPurpose,
-        amount: wiAmount,
-        ...(venueId ? { venue_id: venueId } : {}),
-        created_by: user?.id,
-      })
-      setMsg({ text: 'Walk-in registered' })
-      setWiName('')
-    } catch (err) {
-      setMsg({ text: err instanceof Error ? err.message : 'Failed', error: 'walkin' })
-    }
-  }
 
   async function checkIn(e: FormEvent) {
     e.preventDefault()
@@ -382,18 +351,7 @@ function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
   return (
     <>
       {tab === 'walkin' ? (
-        <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={walkIn}>
-          <div className="flex items-center gap-2 font-bold text-brand-800">
-            <UserPlus size={18} /> Walk-in
-          </div>
-          <input className="input" required placeholder="Full name" value={wiName} onChange={(e) => setWiName(e.target.value)} />
-          <input className="input sm:max-w-[360px]" placeholder="Phone" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
-          <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
-          <input className="input" type="number" min={0} value={wiAmount} onChange={(e) => setWiAmount(Number(e.target.value))} />
-          <button className="btn-primary max-sm:w-full" type="submit">
-            Register
-          </button>
-        </form>
+        <WalkInForm venueId={venueId} setMsg={setMsg} />
       ) : null}
 
       {tab === 'checkin' ? (
@@ -441,16 +399,16 @@ export function AdminTransactions() {
         {loading ? (
           <AdminListLoading label="Loading transactions…" count={6} />
         ) : (
-          <section className="enter-rise card p-4">
+          <section className="enter-rise card max-w-[860px] px-4 py-1">
             {rows.map((t) => (
-              <div key={t.id} className="list-row">
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm truncate">{t.description}</p>
-                  <p className="text-xs text-slate-400">
-                    {t.member?.full_name ?? 'Walk-in / club'} · {fmtDate(t.created_at)}
-                  </p>
-                </div>
-                <p className="font-bold text-sm">{peso(t.amount)}{!isDemoMode || t.verification_status === 'unverified' ? ' recorded' : ''}</p>
+              // The detail line runs under the amount, so a phone row stays two lines.
+              <div key={t.id} className="list-row min-h-16 flex-wrap content-center items-baseline! gap-y-0!">
+                <p className="min-w-0 flex-1 text-subtitle font-semibold text-ink wrap-anywhere">{t.description}</p>
+                <p className="shrink-0 text-subtitle font-bold tabular-nums whitespace-nowrap">{peso(t.amount)}</p>
+                <p className="basis-full text-body text-muted wrap-anywhere">
+                  {t.member?.full_name ?? 'Walk-in / club'} · {fmtDate(t.created_at)}
+                  {t.verification_status === 'verified' ? ' · Verified' : !isDemoMode || t.verification_status === 'unverified' ? ' · Recorded' : ''}
+                </p>
               </div>
             ))}
           </section>
@@ -482,14 +440,14 @@ export function AdminUsers() {
         {loading ? (
           <AdminListLoading label="Loading users…" count={5} pill />
         ) : (
-          <section className="enter-rise card p-4">
+          <section className="enter-rise card max-w-[860px] px-4 py-1">
             {users.map((u) => (
-              <div key={u.id} className="list-row">
+              <div key={u.id} className="list-row min-h-16">
                 <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm">{u.full_name}</p>
-                  <p className="text-xs text-slate-400 truncate">{u.email}</p>
+                  <p className="text-subtitle font-semibold text-ink wrap-anywhere">{u.full_name}</p>
+                  <p className="text-body text-muted wrap-anywhere">{u.email}</p>
                 </div>
-                <span className="pill pill-brand capitalize">{u.role}</span>
+                <span className="pill pill-brand">{u.role.charAt(0).toUpperCase() + u.role.slice(1)}</span>
               </div>
             ))}
           </section>

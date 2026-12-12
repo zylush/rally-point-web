@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   BarChart3,
@@ -16,13 +16,16 @@ import {
 } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { BackButton } from '../components/BackButton'
-import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
+import { LoadingShapes, SkeletonBlock } from '../components/Skeleton'
 import {
   BarChart,
   DownloadCsvButton,
   FactList,
+  FigureGrid,
+  FigureGridLoading,
   HeatGrid,
   Meter,
+  PeriodNotice,
   PeriodSwitch,
   Section,
   StackedBar,
@@ -38,11 +41,11 @@ import {
   parsePeriod,
   rangeLabel,
   txTypeLabel,
-  type AnalyticsPeriod,
   type ClubAnalytics,
 } from '../lib/analytics'
 import { clubAnalyticsCsv, clubAnalyticsFilename } from '../lib/analyticsCsv'
 import { downloadCsv } from '../lib/csv'
+import { useFeeLoad } from '../lib/useFeeLoad'
 import { isDemoMode } from '../lib/supabase'
 import type { BookingStatus, TxType } from '../types'
 import { hourLabel, peso } from '../types'
@@ -78,18 +81,7 @@ function AnalyticsLoading() {
   return (
     <LoadingShapes label="Loading analytics…">
       <div className="space-y-4" aria-hidden>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 8 }, (_, key) => (
-            <div key={key} className="card p-4">
-              <SkeletonLine className="w-3/5" />
-              <div className="mt-2 flex h-9 items-center">
-                <div className="skeleton h-7 w-2/5" />
-              </div>
-              <SkeletonLine size="caption" className="mt-1 w-4/5" />
-              <SkeletonBlock className="mt-3 h-10 w-full" />
-            </div>
-          ))}
-        </div>
+        <FigureGridLoading cards={[true, false, false, true, false, false, true]} chart />
         <SkeletonBlock className="h-64 w-full rounded-[12px]!" />
       </div>
     </LoadingShapes>
@@ -101,25 +93,10 @@ export function AdminAnalytics() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const period = parsePeriod(params.get('period'))
-  const [data, setData] = useState<ClubAnalytics | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const load = useCallback(async (days: AnalyticsPeriod) => {
-    setLoading(true)
-    setError(null)
-    try {
-      setData(await api.clubAnalytics(days))
-    } catch (loadError) {
-      setError(loadError instanceof Error && loadError.message ? loadError.message : 'Could not load analytics.')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void load(period)
-  }, [load, period])
+  // Each period is its own read, so a late answer or the old period's figures never show under a new one.
+  const read = useCallback(() => api.clubAnalytics(period), [period])
+  const load = useFeeLoad(read)
+  const { data, loading } = load
 
   const chargesWord = isDemoMode ? 'Revenue' : 'Recorded charges'
 
@@ -148,21 +125,14 @@ export function AdminAnalytics() {
             rangeText={data ? rangeLabel(data.period) : undefined}
           />
           <DownloadCsvButton
-            disabled={!data}
+            disabled={!data || loading}
             onDownload={() => {
               if (data) downloadCsv(clubAnalyticsFilename(data), clubAnalyticsCsv(data, activeClub?.name))
             }}
           />
         </div>
 
-        {error ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-800">
-            {error}
-            <button type="button" className="btn-secondary" onClick={() => void load(period)}>
-              Try again
-            </button>
-          </div>
-        ) : null}
+        <PeriodNotice load={load} days={period} />
 
         {!data ? (
           loading ? <AnalyticsLoading /> : null
@@ -194,9 +164,10 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
         </p>
       ) : null}
 
-      <section aria-label="Period figures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <FigureGrid label="Period figures">
         <StatCard
           label={chargesWord}
+          wide
           value={peso(cur.charges)}
           icon={Coins}
           tone="ok"
@@ -223,6 +194,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
         />
         <StatCard
           label="Average booking"
+          wide
           value={peso(cur.avg_booking)}
           icon={Receipt}
           tone="ink"
@@ -250,17 +222,19 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
           series={days.map((day) => day.cancellations)}
         />
         <StatCard
-          label="Platform fees"
+          label="Platform fees recorded"
+          wide
           value={peso(cur.commission)}
           icon={Landmark}
           tone="muted"
           current={cur.commission}
           previous={prev.commission}
-          sub="A flat fee recorded on each court booking"
+          sub="The fee per online booking, recorded with each charge"
         />
         {data.coaching ? (
           <StatCard
             label="Coach requests"
+            wide
             value={data.coaching.requests.toLocaleString('en-PH')}
             icon={GraduationCap}
             tone="brand"
@@ -269,7 +243,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
             sub={`${data.coaching.accepted.toLocaleString('en-PH')} accepted`}
           />
         ) : null}
-      </section>
+      </FigureGrid>
 
       <Section title={`${chargesWord} per day`} icon={Coins} id="charges-per-day">
         <BarChart label={`${chargesWord} per day`} points={dayPoints((day) => day.charges)} format={peso} tone="ok" />
@@ -306,7 +280,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
           <div className="mt-5">
             <FactList
               facts={[
-                { label: 'Paid by GCash online', value: data.payment_split.online, strong: true },
+                { label: 'Paid online', value: data.payment_split.online, strong: true },
                 { label: 'Booked at the desk', value: data.payment_split.desk, strong: true },
                 {
                   label: 'Share paid online',

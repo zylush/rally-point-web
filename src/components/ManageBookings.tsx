@@ -5,7 +5,7 @@ import type { ManageCourtOption, ManagedBooking, ManageMemberOption } from '../t
 import { MANAGED_STATE_LABEL, fmtDate, fmtDateTime, fmtTime, hourLabel, managedBookingState, peso, ymdLocal } from '../types'
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
-type Editing = { id: string; kind: 'move' | 'cancel' } | null
+type Editing = { id: string; kind: 'move' | 'cancel' | 'paid' } | null
 
 function errorText(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback
@@ -45,8 +45,12 @@ export function ManageBookings({ clubId, mode, reloadKey }: {
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Editing>(null)
-  // "Keep booking" closes the form, so focus goes back to the button that opened it.
-  const keptId = useRef<string | null>(null)
+  // Why the open question or form on a row could not be saved. It stays beside its buttons.
+  const [rowError, setRowError] = useState<string | null>(null)
+  // "Keep booking" or "Not yet" closes the question, so focus goes back to the button that opened it.
+  const returnTo = useRef<string | null>(null)
+  const busyRef = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
     try {
@@ -66,23 +70,41 @@ export function ManageBookings({ clubId, mode, reloadKey }: {
   }, [load, reloadKey])
 
   useEffect(() => {
-    if (editing || !keptId.current) return
-    document.getElementById(`cancel-open-${keptId.current}`)?.focus()
-    keptId.current = null
+    if (editing || !returnTo.current) return
+    document.getElementById(returnTo.current)?.focus()
+    returnTo.current = null
   }, [editing])
 
-  async function run(action: () => Promise<unknown>, success: string) {
+  function openRow(next: Editing) {
+    setRowError(null)
+    setEditing(next)
+  }
+
+  function keepRow(openerId: string) {
+    returnTo.current = openerId
+    setEditing(null)
+  }
+
+  async function run(action: () => Promise<unknown>, success: string, onRow = false) {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setNotice(null)
+    setRowError(null)
     try {
       await action()
       setNotice({ tone: 'ok', text: success })
       setEditing(null)
       setCreating(false)
+      // The row's buttons go with the saved change: the result is announced under this heading.
+      if (onRow) heading.current?.focus()
       await load()
     } catch (error) {
-      setNotice({ tone: 'error', text: errorText(error, 'Could not save that. Try again.') })
+      const text = errorText(error, 'Could not save that. Try again.')
+      if (onRow) setRowError(text)
+      else setNotice({ tone: 'error', text })
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -96,7 +118,7 @@ export function ManageBookings({ clubId, mode, reloadKey }: {
     <section className="enter-rise card space-y-3 p-4" aria-labelledby="manage-bookings-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 id="manage-bookings-title" className="text-lg font-extrabold">Manage bookings</h2>
+          <h2 ref={heading} id="manage-bookings-title" tabIndex={-1} className="text-title font-extrabold outline-none">Manage bookings</h2>
           <p className="text-sm text-slate-600">
             {mode === 'platform'
               ? 'As the Brinely superadmin. Every change is written to the platform audit log.'
@@ -151,39 +173,40 @@ export function ManageBookings({ clubId, mode, reloadKey }: {
             const open = b.status === 'pending_payment' || b.status === 'confirmed'
             const cancelling = editing?.id === b.id && editing.kind === 'cancel'
             const canPay = b.status === 'pending_payment' && state !== 'lapsed'
+            const marking = canPay && editing?.id === b.id && editing.kind === 'paid'
             const canMove = open && !b.checked_in && state !== 'player_paying' && state !== 'lapsed'
             return (
               <li key={b.id} className={`rounded-2xl border-2 p-3 ${state === 'overdue' ? 'border-red-300 bg-red-50' : 'border-slate-200 bg-white'}`}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold">{b.court_name} · {b.member_name ?? 'Member'}</p>
-                    <p className="text-body text-slate-500">
-                      {b.venue_name} · {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)} · {b.hours}h
+                    <p className="text-subtitle font-semibold wrap-anywhere">{b.member_name ?? 'Member'} · {b.court_name}</p>
+                    <p className="text-body text-muted">
+                      {b.venue_name} · {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)} · {hoursWord(b.hours)}
                     </p>
                     <p className={`text-body wrap-anywhere font-semibold ${state === 'overdue' ? 'text-red-700' : 'text-slate-700'}`}>
                       {MANAGED_STATE_LABEL[state] ?? state}
                       {b.payment_reference ? ` · Ref ${b.payment_reference}` : ''}
                     </p>
                   </div>
-                  <p className="text-sm font-bold whitespace-nowrap">{peso(b.amount)}</p>
+                  <p className="text-subtitle font-bold tabular-nums whitespace-nowrap">{peso(b.amount)}</p>
                 </div>
-                {open && !cancelling ? (
+                {open && !cancelling && !marking ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {canPay ? (
-                      <button type="button" className="btn-compact" disabled={busy}
-                        onClick={() => void run(() => bookingManageApi.markPaid(b.id), 'Marked paid. The booking is confirmed.')}>
+                      <button type="button" id={`paid-open-${b.id}`} className="btn-compact" disabled={busy}
+                        onClick={() => openRow({ id: b.id, kind: 'paid' })}>
                         Mark as paid
                       </button>
                     ) : null}
                     {canMove ? (
                       <button type="button" className="btn-compact" disabled={busy}
-                        onClick={() => setEditing(editing?.id === b.id && editing.kind === 'move' ? null : { id: b.id, kind: 'move' })}>
+                        onClick={() => openRow(editing?.id === b.id && editing.kind === 'move' ? null : { id: b.id, kind: 'move' })}>
                         Change
                       </button>
                     ) : null}
                     {!b.checked_in ? (
                       <button type="button" id={`cancel-open-${b.id}`} className="btn-compact btn-compact-danger" disabled={busy}
-                        onClick={() => setEditing({ id: b.id, kind: 'cancel' })}>
+                        onClick={() => openRow({ id: b.id, kind: 'cancel' })}>
                         Cancel booking
                       </button>
                     ) : null}
@@ -191,12 +214,16 @@ export function ManageBookings({ clubId, mode, reloadKey }: {
                 ) : null}
                 {editing?.id === b.id && editing.kind === 'move' ? (
                   <MoveForm booking={b} courts={courts} busy={busy}
-                    onSubmit={(courtId, date, hour) => run(() => bookingManageApi.move(b.id, courtId, date, hour), 'Booking changed. The player was told.')} />
+                    onSubmit={(courtId, date, hour) => run(() => bookingManageApi.move(b.id, courtId, date, hour), 'Booking changed. The player was told.', true)} error={rowError} />
                 ) : null}
                 {open && cancelling ? (
                   <CancelForm booking={b} busy={busy}
-                    onKeep={() => { keptId.current = b.id; setEditing(null) }}
-                    onSubmit={(reason) => run(() => bookingManageApi.cancel(b.id, reason), 'Booking cancelled. The player was told.')} />
+                    error={rowError} onKeep={() => keepRow(`cancel-open-${b.id}`)}
+                    onSubmit={(reason) => run(() => bookingManageApi.cancel(b.id, reason), 'Booking cancelled. The player was told.', true)} />
+                ) : null}
+                {marking ? (
+                  <MarkPaidQuestion booking={b} busy={busy} error={rowError} onNotYet={() => keepRow(`paid-open-${b.id}`)}
+                    onYes={() => run(() => bookingManageApi.markPaid(b.id), 'Marked paid. The booking is confirmed.', true)} />
                 ) : null}
               </li>
             )
@@ -338,10 +365,11 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
   )
 }
 
-function MoveForm({ booking, courts, busy, onSubmit }: {
+function MoveForm({ booking, courts, busy, error, onSubmit }: {
   booking: ManagedBooking
   courts: ManageCourtOption[]
   busy: boolean
+  error: string | null
   onSubmit: (courtId: string, date: string, startHour: number) => void
 }) {
   const parts = startParts(booking.start_at)
@@ -371,14 +399,72 @@ function MoveForm({ booking, courts, busy, onSubmit }: {
         </div>
       </div>
       <p className="text-body text-slate-600">Same length ({hoursWord(booking.hours)}) and price. The player is told.</p>
+      {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
       <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !court}>Save change</button>
     </form>
   )
 }
 
-function CancelForm({ booking, busy, onKeep, onSubmit }: {
+/** The player, court and time a question is about, so the desk can see it is the right booking. */
+function BookingFacts({ booking }: { booking: ManagedBooking }) {
+  return (
+    <>
+      <p className="mt-1 text-subtitle font-semibold text-slate-900 wrap-anywhere">{booking.member_name ?? 'Member'}</p>
+      <p className="text-body text-slate-700">{booking.venue_name} · {booking.court_name}</p>
+      <p className="text-body text-slate-700">{fmtDateTime(booking.start_at)} – {fmtTime(booking.end_at)} · {hoursWord(booking.hours)}</p>
+    </>
+  )
+}
+
+/** Marking paid books the hours and records the booking's whole amount as a charge (club_manage_mark_paid). */
+function MarkPaidQuestion({ booking, busy, error, onNotYet, onYes }: {
   booking: ManagedBooking
   busy: boolean
+  error: string | null
+  onNotYet: () => void
+  onYes: () => void
+}) {
+  const title = useRef<HTMLHeadingElement>(null)
+  const id = `paid-${booking.id}`
+
+  // Focus the question, not a button, so a held Enter key cannot answer it.
+  useEffect(() => {
+    title.current?.focus()
+  }, [])
+
+  return (
+    <div role="group" aria-labelledby={`${id}-title`} className="mt-3 max-w-[580px] space-y-3 rounded-xl border-2 border-brand-200 bg-white p-3">
+      <div>
+        <h3 ref={title} id={`${id}-title`} tabIndex={-1} className="text-subtitle font-extrabold text-slate-900 outline-none">Mark this booking as paid?</h3>
+        <BookingFacts booking={booking} />
+      </div>
+      <dl className="text-body text-slate-700">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <dt>Amount to record</dt>
+          <dd className="text-heading-3 font-bold tabular-nums text-slate-900">{peso(booking.amount)}</dd>
+          {booking.service_fee > 0 ? <dd>includes {peso(booking.service_fee)} service fee</dd> : null}
+        </div>
+        {booking.payment_reference ? (
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <dt>Reference number</dt>
+            <dd className="text-subtitle font-semibold tabular-nums text-slate-900 wrap-anywhere">{booking.payment_reference}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <p className="text-body text-slate-700">Only say yes once the club has the money. The booking is confirmed and the player is told.</p>
+      {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
+      <div className="action-row">
+        <button type="button" className="btn-primary max-sm:w-full" disabled={busy} aria-busy={busy} onClick={onYes}>{busy ? 'Saving…' : 'Yes, mark as paid'}</button>
+        <button type="button" className="btn-secondary max-sm:w-full" disabled={busy} onClick={onNotYet}>Not yet</button>
+      </div>
+    </div>
+  )
+}
+
+function CancelForm({ booking, busy, error, onKeep, onSubmit }: {
+  booking: ManagedBooking
+  busy: boolean
+  error: string | null
   onKeep: () => void
   onSubmit: (reason: string) => void
 }) {
@@ -399,9 +485,7 @@ function CancelForm({ booking, busy, onKeep, onSubmit }: {
     >
       <div>
         <h3 id={`${id}-title`} className="text-subtitle font-extrabold text-slate-900">Cancel this booking?</h3>
-        <p className="mt-1 text-body font-semibold text-slate-900">{booking.member_name ?? 'Member'}</p>
-        <p className="text-body text-slate-700">{booking.venue_name} · {booking.court_name}</p>
-        <p className="text-body text-slate-700">{fmtDateTime(booking.start_at)} – {fmtTime(booking.end_at)} · {hoursWord(booking.hours)}</p>
+        <BookingFacts booking={booking} />
       </div>
       <p id={`${id}-money`} className="text-body text-slate-700">
         The court time opens up again and the player is told. Cancelling does not send a refund: the app cannot return money.
@@ -411,6 +495,7 @@ function CancelForm({ booking, busy, onKeep, onSubmit }: {
         <input ref={reasonField} id={`${id}-reason`} className="input" value={reason} disabled={busy} required minLength={3} maxLength={200}
           aria-describedby={`${id}-money`} onChange={(e) => setReason(e.target.value)} />
       </div>
+      {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
       <div className="action-row">
         <button type="button" className="btn-secondary max-sm:w-full" disabled={busy} onClick={onKeep}>Keep booking</button>
         <button type="submit" className="btn-primary btn-primary-danger max-sm:w-full" disabled={busy || !ok} aria-busy={busy}>Cancel booking</button>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Plus } from 'lucide-react'
 import { BackButton } from '../components/BackButton'
 import { AppHeader, AppShell, ClosableToast, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
@@ -9,7 +10,7 @@ import { courtTypeLabel, hourLabel, isCourtType, openingHoursLabel, peso } from 
 import { directionsUrl, mapEmbedUrl, placeLine } from '../lib/maps'
 import { useFocusFirstField, useInlineForm } from '../lib/formFocus'
 import { CourtPhotosEditor, VenueCoverEditor } from './AdminPhotos'
-import { fileNote, sentence } from './adminProfileShared'
+import { fileNote, linkStyle, sentence } from './adminProfileShared'
 
 const DEFAULT_COURT_RATE = 500
 
@@ -40,6 +41,7 @@ export function AdminVenues() {
   const [message, setMessage] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
+  const venueForm = useInlineForm()
 
   // Only the first load shows placeholders. Later reloads (after each save) keep the
   // cards on screen, so open forms, focus and scroll position stay where they were.
@@ -82,6 +84,7 @@ export function AdminVenues() {
       setName('')
       setSlug('')
       setMessage('Venue added. Add its courts so players can book it.')
+      venueForm.close()
       await reload()
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not add venue')
@@ -221,30 +224,32 @@ export function AdminVenues() {
 
   return (
     <AppShell role="admin">
-      <AppHeader title="Venues & courts" subtitle="Venues, their courts, and staff access" left={<BackButton />} right={<SignOutButton />} />
-      <main className="safe-bottom px-4 pt-3 space-y-4">
-        <form className="card p-4 space-y-3" onSubmit={createVenue}>
-          <div>
-            <h2 className="font-extrabold">Add a venue</h2>
-            <p className="text-xs text-slate-500 mt-1">A new venue takes bookings 24 hours, in Philippine time. Set its opening hours below. Deactivate instead of deleting history.</p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label className="label" htmlFor="venue-name">Venue name</label>
-              <input id="venue-name" className="input" value={name} onChange={(event) => setName(event.target.value)} required />
-            </div>
-            <div>
-              <label className="label" htmlFor="venue-slug">Short slug</label>
-              <input id="venue-slug" className="input" value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="downtown" required />
-            </div>
-          </div>
-          <button className="btn-primary max-sm:w-full" type="submit" disabled={busy === 'new-venue'} aria-busy={busy === 'new-venue'}>
-            {busy === 'new-venue' ? 'Adding…' : 'Add venue'}
-          </button>
-        </form>
-
+      <AppHeader title="Venues & courts" subtitle="Venues, their courts, and staff access" left={<span className="shrink-0"><BackButton /></span>} right={<SignOutButton />} />
+      <main className="safe-bottom space-y-3 px-4 pt-3">
         {loading ? <VenuesLoading /> : (
           <>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <p className="text-body text-muted">
+                {venues.length === 0 ? 'No venues yet. Add your first one.' : venues.length === 1 ? '1 venue' : `${venues.length} venues`}
+              </p>
+              {venueForm.editing ? null : (
+                <button type="button" id="venue-add" className="btn-secondary" onClick={() => venueForm.open('new', 'venue-add')}>
+                  <Plus size={18} aria-hidden /> Add a venue
+                </button>
+              )}
+            </div>
+            {venueForm.editing ? (
+              <NewVenueForm
+                name={name}
+                slug={slug}
+                saving={busy === 'new-venue'}
+                onName={setName}
+                onSlug={setSlug}
+                onCancel={venueForm.close}
+                onSubmit={createVenue}
+              />
+            ) : null}
+
             {venues.map((venue, index) => (
               <VenueCard
                 key={venue.id}
@@ -262,27 +267,26 @@ export function AdminVenues() {
 
             <section className="enter-rise card p-4 space-y-3" style={stagger(venues.length)}>
               <div>
-                <h2 className="font-extrabold">Staff venue assignments</h2>
-                <p className="text-xs text-slate-500 mt-1">Only already-provisioned staff appear here. Admin access remains club-wide.</p>
+                <h2 className="text-title font-semibold text-ink">Where staff work</h2>
+                <p className="text-body text-muted">Tick the venues each staff member can work at. Admins can work at every venue.</p>
               </div>
-              {staff.length === 0 ? <p className="text-sm text-slate-500">No provisioned staff accounts.</p> : staff.map((account) => (
-                <div key={account.id} className="border-t border-slate-100 pt-3 first:border-0 first:pt-0">
-                  <p className="font-semibold text-sm">{account.full_name}</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+              {staff.length === 0 ? <p className="text-body text-muted">No staff accounts yet.</p> : staff.map((account) => (
+                <div key={account.id} role="group" aria-label={`Venues for ${account.full_name}`} className="border-t border-line pt-2">
+                  <p className="text-subtitle font-semibold text-ink">{account.full_name}</p>
+                  <div className="tick-grid">
                     {venues.map((venue) => {
                       const checked = account.venue_ids?.includes(venue.id) ?? false
                       const controlBusy = busy === `${account.id}:${venue.id}`
                       return (
-                        <label key={venue.id} className="min-h-12 rounded-xl border border-slate-200 px-3 py-2 flex items-center gap-3 text-sm">
+                        <label key={venue.id}>
                           <input
                             type="checkbox"
-                            className="h-5 w-5"
+                            className="h-5 w-5 shrink-0"
                             checked={checked}
                             disabled={controlBusy || !venue.is_active}
                             onChange={() => void toggleGrant(account, venue)}
                           />
-                          <span className="flex-1">{venue.name}</span>
-                          {controlBusy ? <span className="text-xs text-slate-400">Saving…</span> : null}
+                          <span className="min-w-0">{venue.name}{controlBusy ? <span className="block text-muted">Saving…</span> : null}</span>
                         </label>
                       )
                     })}
@@ -298,60 +302,72 @@ export function AdminVenues() {
   )
 }
 
-/** Shaped like the first venue card (name, active toggle, location, cover, courts) and the staff card. */
+/** Shaped like the top row, then two venue cards: name, hours and location rows, and courts. */
 function VenuesLoading() {
   return (
     <LoadingShapes label="Loading venues and courts…">
-      <div className="space-y-4" aria-hidden>
-        <div className="card p-4 space-y-3">
-          <div className="space-y-2">
-            <div>
-              <SkeletonLine size="subtitle" className="w-1/2" />
-              <SkeletonLine size="caption" className="w-3/4" />
-            </div>
-            <SkeletonBlock className="h-[48px] w-40 rounded-[16px]!" />
-          </div>
-          <div>
-            <SkeletonLine size="small" className="w-20" />
-            <div className="mt-1 space-y-2">
-              <SkeletonLine size="small" className="w-4/5" />
-              <div className="flex h-12 items-center">
-                <SkeletonLine size="small" className="w-40" />
-              </div>
-            </div>
-          </div>
-          <div className="space-y-2">
-            <SkeletonLine size="small" className="w-28" />
-            <SkeletonBlock className="aspect-[16/9] w-full rounded-xl!" />
-          </div>
-          <div>
-            <SkeletonLine size="small" className="w-16" />
-            <div className="mt-2 space-y-2">
-              {[0, 1].map((key) => (
-                <div key={key} className="rounded-xl border border-slate-200 p-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <SkeletonLine size="subtitle" className="w-24" />
-                      <SkeletonLine size="small" className="w-28" />
-                    </div>
-                    <SkeletonBlock className="h-[48px] w-[112px] shrink-0 rounded-[16px]!" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <SkeletonBlock className="h-[48px] w-56 max-w-full rounded-[16px]!" />
+      <div className="space-y-3" aria-hidden>
+        <div className="flex items-center justify-between">
+          <SkeletonLine size="small" className="w-20" />
+          <SkeletonBlock className="h-[48px] w-36 rounded-[10px]!" />
         </div>
-        <div className="card p-4 space-y-3">
-          <div>
+        {[0, 1].map((card) => (
+          <div key={card} className="card p-4 space-y-3">
             <SkeletonLine size="subtitle" className="w-1/2" />
-            <SkeletonLine size="caption" className="mt-1 w-4/5" />
+            {[0, 1, 2, 3].map((key) => (
+              <div key={key} className="flex items-center justify-between gap-3 border-t border-line pt-3">
+                <div className="min-w-0 flex-1">
+                  <SkeletonLine size="subtitle" className="w-24" />
+                  <SkeletonLine size="small" className="w-40 max-w-full" />
+                </div>
+                <SkeletonBlock className="h-[48px] w-16 shrink-0 rounded-[10px]!" />
+              </div>
+            ))}
           </div>
-          <SkeletonLine size="small" className="w-32" />
-          <SkeletonBlock className="h-12 w-full rounded-xl!" />
-        </div>
+        ))}
       </div>
     </LoadingShapes>
+  )
+}
+
+/** A new venue, opened on demand. What was typed stays if the form is closed or the save fails. */
+function NewVenueForm({
+  name, slug, saving, onName, onSlug, onCancel, onSubmit,
+}: {
+  name: string
+  slug: string
+  saving: boolean
+  onName: (value: string) => void
+  onSlug: (value: string) => void
+  onCancel: () => void
+  onSubmit: (event: FormEvent) => void
+}) {
+  const formRef = useRef<HTMLFormElement>(null)
+  useFocusFirstField(formRef)
+  return (
+    <form ref={formRef} className="form-panel card p-4 space-y-3" onSubmit={onSubmit} aria-labelledby="new-venue-title">
+      <div>
+        <h2 id="new-venue-title" className="text-title font-semibold text-ink">Add a venue</h2>
+        <p className="text-body text-muted">It starts open 24 hours, Philippine time. Set its hours and courts after adding it.</p>
+      </div>
+      <div className="form-grid">
+        <div>
+          <label className="label" htmlFor="venue-name">Venue name</label>
+          <input id="venue-name" className="input" value={name} onChange={(event) => onName(event.target.value)} required />
+        </div>
+        <div>
+          <label className="label" htmlFor="venue-slug">Link name</label>
+          <input id="venue-slug" className="input" value={slug} onChange={(event) => onSlug(event.target.value)} aria-describedby="venue-slug-hint" autoCapitalize="none" required />
+          <p id="venue-slug-hint" className="mt-1 text-body text-muted">A short name with no spaces, different for each venue. Example: downtown</p>
+        </div>
+      </div>
+      <div className="action-row">
+        <button className="btn-primary max-sm:flex-1" type="submit" disabled={saving} aria-busy={saving}>
+          {saving ? 'Adding…' : 'Add venue'}
+        </button>
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
+      </div>
+    </form>
   )
 }
 
@@ -377,84 +393,92 @@ function VenueCard({
   onSaveHours: SaveHours
   photoActions: PhotoActions
 }) {
-  const [adding, setAdding] = useState(false)
+  const courtForm = useInlineForm()
+  const locationForm = useInlineForm()
   const hoursForm = useInlineForm()
   const hoursButtonId = `venue-${venue.id}-hours-change`
   const [photosOpenId, setPhotosOpenId] = useState<string | null>(null)
   const { photos } = photoActions
   const cover = photos?.find((photo) => photo.venue_id === venue.id && !photo.court_id) ?? null
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editingLocation, setEditingLocation] = useState(false)
   const place = placeLine(venue)
   const directions = directionsUrl(venue)
   const mapUrl = mapEmbedUrl(venue)
   const inService = courts.filter((court) => court.status !== 'maintenance').length
   const headingId = `venue-${venue.id}-title`
+  const locationButtonId = `venue-${venue.id}-location-edit`
+  const addCourtId = `venue-${venue.id}-court-add`
 
   return (
     <section className="enter-rise card p-4 space-y-3" style={stagger(index)} aria-labelledby={headingId}>
-      <div className="space-y-2">
-        <div>
-          <h2 id={headingId} className="font-extrabold">{venue.name}</h2>
-          <p className="text-xs text-slate-500">
-            {venue.slug} · Philippine time · {openingHoursLabel(venue.open_hour, venue.close_hour)}{venue.is_active ? '' : ' · Inactive'}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center gap-x-3">
+        <h2 id={headingId} tabIndex={-1} className="text-title font-semibold text-ink">{venue.name}</h2>
+        {venue.is_active ? null : <span className="pill pill-warn">Inactive</span>}
+        <p className="text-body text-muted">Link name: {venue.slug}</p>
       </div>
 
-      <div>
-        <h3 className="text-sm font-bold text-slate-700">Opening hours</h3>
+      <div className="border-t border-line pt-2">
         {hoursForm.editing === 'hours' ? (
-          <HoursForm
-            venue={venue}
-            saving={busy === `hours:${venue.id}`}
-            onCancel={hoursForm.close}
-            onSave={async (openHour, closeHour) => {
-              if (await onSaveHours(venue, openHour, closeHour)) hoursForm.close()
-            }}
-          />
+          <>
+            <h3 className="text-body font-semibold text-ink">Opening hours</h3>
+            <HoursForm
+              venue={venue}
+              saving={busy === `hours:${venue.id}`}
+              onCancel={hoursForm.close}
+              onSave={async (openHour, closeHour) => {
+                if (await onSaveHours(venue, openHour, closeHour)) hoursForm.close()
+              }}
+            />
+          </>
         ) : (
-          <div className="mt-1">
-            <p className="text-sm text-slate-700">{openingHoursLabel(venue.open_hour, venue.close_hour)}, Philippine time</p>
-            <button type="button" id={hoursButtonId} className="inline-flex min-h-12 items-center text-sm font-semibold text-brand-800 underline"
-              onClick={() => hoursForm.open('hours', hoursButtonId)}>
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <div>
+              <h3 className="text-body font-semibold text-ink">Opening hours</h3>
+              <p className="text-body text-slate-700">{openingHoursLabel(venue.open_hour, venue.close_hour)}, Philippine time</p>
+            </div>
+            <button type="button" id={hoursButtonId} className={linkStyle} onClick={() => hoursForm.open('hours', hoursButtonId)}>
               Change opening hours
             </button>
           </div>
         )}
       </div>
 
-      <div>
-        <h3 className="text-sm font-bold text-slate-700">Location</h3>
-        {editingLocation ? (
-          <LocationForm
-            venue={venue}
-            saving={busy === `location:${venue.id}`}
-            onCancel={() => setEditingLocation(false)}
-            onSave={async (input) => {
-              if (await onSaveLocation(input)) setEditingLocation(false)
-            }}
-          />
+      <div className="border-t border-line pt-2">
+        {locationForm.editing ? (
+          <>
+            <h3 className="text-body font-semibold text-ink">Location</h3>
+            <LocationForm
+              venue={venue}
+              saving={busy === `location:${venue.id}`}
+              onCancel={locationForm.close}
+              onSave={async (input) => {
+                if (await onSaveLocation(input)) locationForm.close()
+              }}
+            />
+          </>
         ) : (
-          <div className="mt-1 space-y-2">
-            <p className="text-sm text-slate-700">
-              {place || 'No address yet. Players see the club’s city until you add one.'}
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <div className="min-w-0 flex-1 basis-60">
+              <h3 className="text-body font-semibold text-ink">Location</h3>
+              <p className="text-body text-slate-700">
+                {place || 'No address yet. Players see the club’s city until you add one.'}
+              </p>
+              {mapUrl ? null : place ? <p className="text-body text-muted">Add a map pin so players see a map.</p> : null}
+            </div>
             <div className="flex flex-wrap gap-x-4">
               {directions ? (
-                <a className="inline-flex min-h-12 items-center text-sm font-semibold text-brand-800 underline" href={directions} target="_blank" rel="noopener noreferrer">
+                <a className={linkStyle} href={directions} target="_blank" rel="noopener noreferrer">
                   Check on Google Maps
                 </a>
               ) : null}
-              <button type="button" className="inline-flex min-h-12 items-center text-sm font-semibold text-brand-800 underline" onClick={() => setEditingLocation(true)}>
+              <button type="button" id={locationButtonId} className={linkStyle} onClick={() => locationForm.open('location', locationButtonId)}>
                 {place || mapUrl ? 'Edit location' : 'Add address and map pin'}
               </button>
             </div>
-            {mapUrl ? null : place ? <p className="text-xs text-slate-500">Add a map pin so players see a map.</p> : null}
           </div>
         )}
       </div>
 
+      <div className="border-t border-line pt-2">
       {photos ? (
         <VenueCoverEditor
           venueName={venue.name}
@@ -464,87 +488,111 @@ function VenueCard({
           onRemove={() => photoActions.setCover(venue, null)}
         />
       ) : (
-        <p className="text-xs text-slate-500">Photos are not available yet on this system.</p>
+        <p className="text-body text-muted">Photos are not available yet on this system.</p>
       )}
+      </div>
 
-      <div>
-        <h3 className="text-sm font-bold text-slate-700">Courts</h3>
+      <div className="border-t border-line pt-2">
+        <h3 className="text-body font-semibold text-ink">Courts</h3>
         {inService === 0 ? (
-          <p className="mt-1 text-sm font-semibold text-amber-800" role="note">
+          <p className="text-body font-semibold text-amber-800" role="note">
             {courts.length === 0
               ? 'No courts yet. Players cannot book this venue until you add one.'
               : 'Every court here is out of service. Players cannot book this venue.'}
           </p>
         ) : null}
-        <ul className="mt-2 space-y-2">
-          {courts.map((court) => (
-            <li key={court.id} className="rounded-xl border border-slate-200 p-3">
-              {editingId === court.id ? (
-                <CourtForm
-                  venue={venue}
-                  court={court}
-                  saving={busy === `court:${court.id}`}
-                  onCancel={() => setEditingId(null)}
-                  onSave={async (input) => {
-                    if (await onSaveCourt(input, `court:${court.id}`)) setEditingId(null)
-                  }}
-                />
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-semibold truncate">{court.name}</p>
-                    <p className="text-sm text-slate-600">
-                      {courtTypeLabel(court.court_type) ?? 'Indoor or outdoor not set'}
-                    </p>
-                    <p className="text-sm text-slate-600">{peso(court.hourly_rate)} per hour</p>
-                    {court.member_rate != null ? (
-                      <p className="text-sm text-brand-800">Members {peso(court.member_rate)} per hour</p>
+        <ul className="divide-y divide-line">
+          {courts.map((court) => {
+            const editId = `court-${court.id}-edit`
+            const courtPhotos = photos?.filter((photo) => photo.court_id === court.id)
+            const photosOpen = photosOpenId === court.id
+            return (
+              <li key={court.id}>
+                {courtForm.editing === court.id ? (
+                  <CourtForm
+                    venue={venue}
+                    court={court}
+                    saving={busy === `court:${court.id}`}
+                    onCancel={courtForm.close}
+                    onSave={async (input) => {
+                      if (await onSaveCourt(input, `court:${court.id}`)) courtForm.close()
+                    }}
+                  />
+                ) : (
+                  <>
+                    <div className="manage-row">
+                      <div className="manage-row-text">
+                        <div className="min-w-0">
+                          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-subtitle font-semibold text-ink wrap-anywhere">
+                            <span>{court.name}</span> <CourtStatusPill court={court} />
+                          </p>
+                          <p className="flex flex-wrap gap-x-4 text-body text-slate-700">
+                            <span>{peso(court.hourly_rate)} per hour</span>
+                            {court.member_rate != null ? <span>Members {peso(court.member_rate)} per hour</span> : null}
+                            <span className="text-muted">{courtTypeLabel(court.court_type) ?? 'Indoor or outdoor not set'}</span>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="action-row">
+                        {courtPhotos ? (
+                          <button
+                            type="button"
+                            className="btn-compact"
+                            aria-expanded={photosOpen}
+                            onClick={() => setPhotosOpenId(photosOpen ? null : court.id)}
+                          >
+                            <span>
+                              {photosOpen ? 'Hide photos' : 'Photos'}{' '}
+                              <span className="sr-only">of {court.name}</span>{' '}
+                              {photosOpen ? '' : `(${courtPhotos.length})`}
+                            </span>
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          id={editId}
+                          className="btn-compact"
+                          onClick={() => courtForm.open(court.id, editId, headingId)}
+                          aria-label={`Edit ${court.name}`}
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+                    {courtPhotos && photosOpen ? (
+                      <div className="pb-3">
+                        <CourtPhotosEditor
+                          courtName={court.name}
+                          photos={courtPhotos}
+                          busy={busy === `photo:${court.id}`}
+                          progress={photoActions.progress[`photo:${court.id}`]}
+                          onAdd={(files) => photoActions.addCourtPhotos(court, files)}
+                          onMakeMain={photoActions.makeMain}
+                          onRemove={(photo) => photoActions.removeCourtPhoto(photo, court.name)}
+                        />
+                      </div>
                     ) : null}
-                  </div>
-                  <div className="action-row">
-                    <CourtStatusPill court={court} />
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => { setAdding(false); setEditingId(court.id) }}
-                      aria-label={`Edit ${court.name}`}
-                    >
-                      Edit
-                    </button>
-                  </div>
-                </div>
-              )}
-              {photos && editingId !== court.id ? (
-                <CourtPhotosToggle
-                  court={court}
-                  photos={photos.filter((photo) => photo.court_id === court.id)}
-                  open={photosOpenId === court.id}
-                  onToggle={() => setPhotosOpenId(photosOpenId === court.id ? null : court.id)}
-                  busy={busy === `photo:${court.id}`}
-                  photoActions={photoActions}
-                />
-              ) : null}
-            </li>
-          ))}
+                  </>
+                )}
+              </li>
+            )
+          })}
         </ul>
-      </div>
-
-      {adding ? (
-        <div className="rounded-xl border border-slate-200 p-3">
+        {courtForm.editing === 'new' ? (
           <CourtForm
             venue={venue}
             saving={busy === `new-court:${venue.id}`}
-            onCancel={() => setAdding(false)}
+            onCancel={courtForm.close}
             onSave={async (input) => {
-              if (await onSaveCourt(input, `new-court:${venue.id}`)) setAdding(false)
+              if (await onSaveCourt(input, `new-court:${venue.id}`)) courtForm.close()
             }}
           />
-        </div>
-      ) : (
-        <button type="button" className="btn-secondary" onClick={() => { setEditingId(null); setAdding(true) }}>
-          Add a court to {venue.name}
-        </button>
-      )}
+        ) : (
+          <button type="button" id={addCourtId} className="btn-secondary mt-1" onClick={() => courtForm.open('new', addCourtId, headingId)}>
+            Add a court to {venue.name}
+          </button>
+        )}
+      </div>
 
       {/* Kept small and at the bottom so it is not hit by mistake; inactive venues get a plain Activate. */}
       <div className="border-t border-line pt-3">
@@ -573,6 +621,8 @@ function LocationForm({
   const [latitude, setLatitude] = useState(venue.latitude != null ? String(venue.latitude) : '')
   const [longitude, setLongitude] = useState(venue.longitude != null ? String(venue.longitude) : '')
   const id = `venue-${venue.id}-location`
+  const formRef = useRef<HTMLFormElement>(null)
+  useFocusFirstField(formRef)
   const asNumber = (value: string) => (value.trim() === '' ? null : Number(value))
 
   function submit(event: FormEvent) {
@@ -587,7 +637,7 @@ function LocationForm({
   }
 
   return (
-    <form className="mt-2 space-y-3" onSubmit={submit} aria-label={`Location of ${venue.name}`}>
+    <form ref={formRef} className="form-panel mt-2 space-y-3 pb-2" onSubmit={submit} aria-label={`Location of ${venue.name}`}>
       <div>
         <label className="label" htmlFor={`${id}-address`}>Street address</label>
         <input id={`${id}-address`} className="input" value={address} onChange={(e) => setAddress(e.target.value)} maxLength={200} placeholder="Building, street, barangay" />
@@ -606,15 +656,15 @@ function LocationForm({
           <input id={`${id}-lng`} className="input" type="number" inputMode="decimal" step="any" min={-180} max={180} value={longitude} onChange={(e) => setLongitude(e.target.value)} placeholder="125.1716" />
         </div>
       </div>
-      <p className="text-xs text-slate-500">
+      <p className="text-body text-muted">
         For the map pin, open Google Maps, press and hold (or right-click) on the courts, and copy the two numbers shown.
         Leave both empty for no map.
       </p>
       <div className="action-row">
-        <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
-        <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
+        <button type="submit" className="btn-primary max-sm:flex-1" disabled={saving} aria-busy={saving}>
           {saving ? 'Saving…' : 'Save location'}
         </button>
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
       </div>
     </form>
   )
@@ -645,8 +695,8 @@ function HoursForm({
   }
 
   return (
-    <form ref={formRef} className="mt-2 space-y-3" onSubmit={submit} aria-label={`Opening hours of ${venue.name}`}>
-      <div className="grid grid-cols-2 gap-2">
+    <form ref={formRef} className="form-panel mt-2 space-y-3 pb-2" onSubmit={submit} aria-label={`Opening hours of ${venue.name}`}>
+      <div className="hours-grid">
         <div>
           <label className="label" htmlFor={`${id}-open`}>Opens</label>
           <select id={`${id}-open`} className="input" value={openHour} onChange={(event) => setOpenHour(Number(event.target.value))}>
@@ -662,61 +712,21 @@ function HoursForm({
           </select>
         </div>
       </div>
-      <button type="button" className="inline-flex min-h-12 items-center text-sm font-semibold text-brand-800 underline" onClick={() => { setOpenHour(0); setCloseHour(24) }}>
+      <button type="button" className={linkStyle} onClick={() => { setOpenHour(0); setCloseHour(24) }}>
         Open 24 hours
       </button>
-      <p className="text-xs text-slate-500">
+      <p className="text-body text-muted">
         Players can book only while you are open, and a booking must end by closing time. Closing after midnight is not
         possible yet. Bookings already made stay.
       </p>
-      {invalid ? <p className="text-sm font-semibold text-red-700" role="alert">Closing time must be after opening time.</p> : null}
+      {invalid ? <p className="text-body font-semibold text-red-700" role="alert">Closing time must be after opening time.</p> : null}
       <div className="action-row">
-        <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
-        <button type="submit" className="btn-primary max-sm:w-full" disabled={saving || invalid} aria-busy={saving}>
+        <button type="submit" className="btn-primary max-sm:flex-1" disabled={saving || invalid} aria-busy={saving}>
           {saving ? 'Saving…' : 'Save hours'}
         </button>
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
       </div>
     </form>
-  )
-}
-
-function CourtPhotosToggle({
-  court,
-  photos,
-  open,
-  onToggle,
-  busy,
-  photoActions,
-}: {
-  court: Court
-  photos: CourtPhoto[]
-  open: boolean
-  onToggle: () => void
-  busy: boolean
-  photoActions: PhotoActions
-}) {
-  return (
-    <div className="mt-1">
-      <button
-        type="button"
-        className="inline-flex min-h-12 items-center text-sm font-semibold text-brand-800 underline"
-        aria-expanded={open}
-        onClick={onToggle}
-      >
-        {open ? `Hide photos of ${court.name}` : `Photos of ${court.name} (${photos.length})`}
-      </button>
-      {open ? (
-        <CourtPhotosEditor
-          courtName={court.name}
-          photos={photos}
-          busy={busy}
-          progress={photoActions.progress[`photo:${court.id}`]}
-          onAdd={(files) => photoActions.addCourtPhotos(court, files)}
-          onMakeMain={photoActions.makeMain}
-          onRemove={(photo) => photoActions.removeCourtPhoto(photo, court.name)}
-        />
-      ) : null}
-    </div>
   )
 }
 
@@ -744,6 +754,8 @@ function CourtForm({
   const [memberRate, setMemberRate] = useState(court?.member_rate != null ? String(court.member_rate) : '')
   const [inService, setInService] = useState(court ? court.status !== 'maintenance' : true)
   const [courtType, setCourtType] = useState<'' | CourtType>(court?.court_type ?? '')
+  const formRef = useRef<HTMLFormElement>(null)
+  useFocusFirstField(formRef)
   const idPrefix = court ? `court-${court.id}` : `new-court-${venue.id}`
 
   function submit(event: FormEvent) {
@@ -760,8 +772,8 @@ function CourtForm({
   }
 
   return (
-    <form className="space-y-3" onSubmit={submit} aria-label={court ? `Edit ${court.name}` : `Add a court to ${venue.name}`}>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <form ref={formRef} className="form-panel space-y-3 py-3" onSubmit={submit} aria-label={court ? `Edit ${court.name}` : `Add a court to ${venue.name}`}>
+      <div className="form-grid">
         <div>
           <label className="label" htmlFor={`${idPrefix}-name`}>Court name</label>
           <input
@@ -817,23 +829,23 @@ function CourtForm({
           </select>
         </div>
       </div>
-      <label className="min-h-12 rounded-xl border border-slate-200 px-3 py-2 flex items-center gap-3 text-sm">
-        <input type="checkbox" className="h-5 w-5" checked={inService} onChange={(event) => setInService(event.target.checked)} />
+      <label className="flex min-h-12 items-center gap-3 py-1 text-body">
+        <input type="checkbox" className="h-5 w-5 shrink-0" checked={inService} onChange={(event) => setInService(event.target.checked)} />
         <span className="flex-1">
           <span className="font-semibold">In service</span>
-          <span className="block text-xs text-slate-500">Out-of-service courts cannot be booked. Bookings already made stay.</span>
+          <span className="block text-muted">Out-of-service courts cannot be booked. Bookings already made stay.</span>
         </span>
       </label>
-      <p className="text-xs text-slate-500">
+      <p className="text-body text-muted">
         Players with an active membership pay the member rate. Leave it empty to charge everyone the hourly rate.
         A new rate applies to bookings made from now on.
       </p>
       <div className="action-row">
+        <button type="submit" className="btn-primary max-sm:flex-1" disabled={saving} aria-busy={saving}>
+          {saving ? 'Saving…' : court ? 'Save court' : 'Add court'}
+        </button>
         <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>
           Cancel
-        </button>
-        <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
-          {saving ? 'Saving…' : court ? 'Save court' : 'Add court'}
         </button>
       </div>
     </form>

@@ -42,11 +42,11 @@ export function LogoCard({ index, busy, run }: { index: number; busy: string | n
       </SectionTitle>
       <div className="flex items-center gap-3">
         <ClubBadge name={name} size="large" logoUrl={logo} />
-        <p className="text-sm text-slate-600">
+        <p className="text-body text-slate-600">
           {!loaded ? 'Loading…' : logo ? 'This is how your logo looks in the app.' : 'No logo yet. Players see your initials.'}
         </p>
       </div>
-      {saving ? <p className="text-sm font-semibold text-brand-800" role="status">Saving the logo…</p> : null}
+      {saving ? <p className="text-body font-semibold text-brand-800" role="status">Saving the logo…</p> : null}
       <div className="action-row">
         <PickPhotos
           label={logo ? 'Change logo' : 'Upload logo'}

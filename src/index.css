@@ -1662,6 +1662,123 @@ input[type='checkbox'] {
 }
 
 /*
+ * Card BR-07d: the admin and superadmin dashboards, business profile, venues and fee pages.
+ * Figures measure their own container, not the window, because the sidebar leaves a tablet with a
+ * narrow content column. Short counts sit in pairs; a money amount keeps a whole row until a
+ * column is wide enough for seven digits. An amount never shrinks, wraps apart or clips.
+ */
+.figures {
+  container-type: inline-size;
+}
+.figure-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.figure-grid > .figure-wide {
+  grid-column: 1 / -1;
+}
+@container (min-width: 520px) {
+  .figure-grid > .figure-wide {
+    grid-column: auto;
+  }
+  /* Fills the gap an odd card would leave; the four-column rows below keep their own width. */
+  .figure-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 900px) {
+  .figure-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .figure-grid > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}
+.figure {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 12px 14px;
+  color: inherit;
+  text-decoration: none;
+}
+.figure-value {
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 700;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Two short facts share a line where there is room, label and value together. */
+.figure-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 4px 0 0;
+  font-size: var(--text-body);
+  line-height: 20px;
+}
+.figure-details > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+
+/* One item an admin manages (a coach, a payment method, a court): its words, then its actions.
+   One line on a desktop; on a phone the actions take the line below. */
+.manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding-block: 10px;
+}
+.manage-row-text {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 250px;
+  align-items: center;
+  gap: 12px;
+}
+.manage-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 14px;
+}
+
+/* Tick-box choices without a box around each: two or more to a row, 48px each. */
+.tick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr));
+  column-gap: 12px;
+}
+.tick-grid > label {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-body);
+  line-height: 18px;
+}
+@media (min-width: 640px) {
+  .tick-grid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  }
+}
+
+/* Opening and closing time: side by side only when "Midnight (12:00 AM)" fits beside the arrow. */
+.hours-grid {
+  display: grid;
+  max-width: 480px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  gap: 12px;
+}
+
+/*
  * Open play, leaderboard and tournaments (BR-07e). A session is one row: what it is on the left,
  * the fee and the action on the right (under it on phones). The same rows serve finished games
  * and bracket matches, so names get the room and scores line up in one column.

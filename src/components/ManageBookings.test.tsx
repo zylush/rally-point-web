@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ManageCourtOption, ManagedBooking } from '../types'
@@ -46,8 +46,58 @@ describe('ManageBookings', () => {
     expect(bookingManageApi.bookings).toHaveBeenCalledWith('club-1', null, ymdLocal(new Date()), 7)
     const [overdueRow] = screen.getAllByRole('listitem')
     await user.click(within(overdueRow).getByRole('button', { name: 'Mark as paid' }))
+    await user.click(within(overdueRow).getByRole('button', { name: 'Yes, mark as paid' }))
     expect(bookingManageApi.markPaid).toHaveBeenCalledWith('b1')
     expect(await screen.findByText('Marked paid. The booking is confirmed.')).toBeInTheDocument()
+  })
+
+  it('asks before marking paid, naming the booking and the amount it will record', async () => {
+    const user = userEvent.setup()
+    render(<ManageBookings clubId="club-1" mode="platform" />)
+    await screen.findByText('Booked')
+    const row = within(screen.getAllByRole('listitem')[0])
+    await user.click(row.getByRole('button', { name: 'Mark as paid' }))
+    expect(bookingManageApi.markPaid).not.toHaveBeenCalled()
+
+    const question = within(row.getByRole('group', { name: 'Mark this booking as paid?' }))
+    expect(question.getByRole('heading', { name: 'Mark this booking as paid?' })).toHaveFocus()
+    expect(question.getByText('Mia Member')).toBeInTheDocument()
+    expect(question.getByText('Main · Court A')).toBeInTheDocument()
+    expect(question.getByText(/ · 1 hour$/)).toBeInTheDocument()
+    // The database records the booking's whole amount, service fee included.
+    expect(question.getByText('Php 515.00')).toBeInTheDocument()
+    expect(question.getByText(/Php 15\.00 service fee/)).toBeInTheDocument()
+    expect(question.getByText('1234567890')).toBeInTheDocument()
+
+    await user.click(question.getByRole('button', { name: 'Not yet' }))
+    expect(row.queryByRole('group', { name: 'Mark this booking as paid?' })).not.toBeInTheDocument()
+    expect(row.getByRole('button', { name: 'Mark as paid' })).toHaveFocus()
+    expect(bookingManageApi.markPaid).not.toHaveBeenCalled()
+  })
+
+  it('sends one mark-as-paid request, and keeps the question with the reason when it fails', async () => {
+    const user = userEvent.setup()
+    let fail!: (reason: unknown) => void
+    vi.mocked(bookingManageApi.markPaid).mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    render(<ManageBookings clubId="club-1" mode="admin" />)
+    await screen.findByText('Booked')
+    const row = within(screen.getAllByRole('listitem')[0])
+    await user.click(row.getByRole('button', { name: 'Mark as paid' }))
+    const yes = row.getByRole('button', { name: 'Yes, mark as paid' })
+    act(() => { yes.click(); yes.click() })
+    expect(bookingManageApi.markPaid).toHaveBeenCalledTimes(1)
+    expect(row.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    expect(row.getByRole('button', { name: 'Not yet' })).toBeDisabled()
+
+    await act(async () => fail(new Error('Network is offline.')))
+    expect(row.getByRole('alert')).toHaveTextContent('Network is offline.')
+    expect(row.getByText(/Payment sent · overdue for the club/)).toBeInTheDocument()
+    expect(row.getByRole('button', { name: 'Yes, mark as paid' })).toBeEnabled()
+
+    await user.click(row.getByRole('button', { name: 'Yes, mark as paid' }))
+    expect(await screen.findByText('Marked paid. The booking is confirmed.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Manage bookings' })).toHaveFocus()
   })
 
   it('cancels a confirmed booking with a reason', async () => {

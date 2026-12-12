@@ -75,11 +75,11 @@ describe('staff venue read boundary', () => {
     } as Awaited<ReturnType<typeof api.checkInByQr>>)
     render(<MemoryRouter><StaffCheckIn /></MemoryRouter>)
     await user.type(screen.getByRole('textbox'), 'RP-1001')
-    expect(screen.getByRole('button', { name: 'Check in via QR' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Check in' })).toBeDisabled()
     expect(api.checkInByQr).not.toHaveBeenCalled()
 
     await act(async () => { resolveVenues([assignedVenue]) })
-    await user.click(screen.getByRole('button', { name: 'Check in via QR' }))
+    await user.click(screen.getByRole('button', { name: 'Check in' }))
     expect(api.checkInByQr).toHaveBeenCalledWith('RP-1001', 'u-staff', assignedVenue.id)
   })
 
@@ -165,7 +165,7 @@ describe('staff venue read boundary', () => {
     await act(async () => { resolveVenues([assignedVenue]) })
 
     expect(await screen.findByText('Court status unavailable')).toBeInTheDocument()
-    expect(screen.queryByText('No active sessions.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No one is playing right now.')).not.toBeInTheDocument()
   })
 
   it('reports a failed court read and keeps rental closed', async () => {

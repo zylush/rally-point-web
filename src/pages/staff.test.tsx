@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -259,6 +259,17 @@ describe('StaffCheckIn', () => {
 })
 
 describe('StaffCourts', () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((done) => { resolve = done })
+    return { promise, resolve }
+  }
+
+  const extended: CourtSession = {
+    id: 'session-1', court_id: 'court_a', start_at: '2026-08-12T18:00:00.000Z',
+    end_at: '2026-08-12T20:00:00.000Z', status: 'playing', amount: 1000,
+  }
+
   beforeEach(() => {
     vi.mocked(api.createRental).mockReset()
     vi.mocked(api.extendSession).mockReset()
@@ -304,6 +315,160 @@ describe('StaffCourts', () => {
       vi.mocked(api.playingSessions).mockResolvedValue([updatedSession])
       return updatedSession
     })
+  })
+
+  it('blocks same-frame taps and both extension controls until the new times load, then allows another hour', async () => {
+    const user = userEvent.setup()
+    const extension = deferred<CourtSession>()
+    const refresh = deferred<CourtSession[]>()
+    vi.mocked(api.extendSession).mockReturnValueOnce(extension.promise)
+    render(<MemoryRouter><StaffCourts /></MemoryRouter>)
+    const extend = await screen.findByRole('button', { name: '+1h' })
+    const end = screen.getByRole('button', { name: 'End' })
+    vi.mocked(api.playingSessions).mockReturnValueOnce(refresh.promise)
+
+    act(() => {
+      extend.click()
+      extend.click()
+      end.click()
+    })
+    expect(api.extendSession).toHaveBeenCalledOnce()
+    expect(api.extendSession).toHaveBeenCalledWith('session-1', 1, 'u-staff')
+    expect(api.endSession).not.toHaveBeenCalled()
+    expect(extend).toBeDisabled()
+    expect(extend).toHaveAccessibleName('Extending…')
+    expect(extend).toHaveAttribute('aria-busy', 'true')
+    expect(end).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add member' })).toBeDisabled()
+
+    await act(async () => { extension.resolve(extended) })
+    expect(extend).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Extend' }))
+    const row = screen.getByRole('button', { name: /Extending/ })
+    expect(row).toBeDisabled()
+    await user.click(row)
+    expect(api.extendSession).toHaveBeenCalledOnce()
+
+    await act(async () => { refresh.resolve([extended]) })
+    const next = screen.getByRole('button', { name: /\+1 hour/ })
+    next.focus()
+    await user.keyboard('{Enter}')
+    expect(api.extendSession).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets another session act while keeping both locked until the latest refresh finishes', async () => {
+    const second = { ...extended, id: 'session-2', court_id: 'court_b' }
+    const firstRefresh = deferred<CourtSession[]>()
+    const lastRefresh = deferred<CourtSession[]>()
+    vi.mocked(api.playingSessions).mockResolvedValue([extended, second])
+    render(<MemoryRouter><StaffCourts /></MemoryRouter>)
+    const [first, other] = await screen.findAllByRole('button', { name: '+1h' })
+    vi.mocked(api.playingSessions).mockReturnValueOnce(firstRefresh.promise).mockReturnValueOnce(lastRefresh.promise)
+
+    await act(async () => { first.click() })
+    expect(other).toBeEnabled()
+    await act(async () => { other.click() })
+    expect(api.extendSession).toHaveBeenCalledWith('session-2', 1, 'u-staff')
+    await act(async () => { firstRefresh.resolve([extended, second]) })
+    expect(first).toBeDisabled()
+    expect(other).toBeDisabled()
+    await act(async () => { lastRefresh.resolve([extended, second]) })
+    expect(first).toBeEnabled()
+    expect(other).toBeEnabled()
+  })
+
+  it('restores controls and keeps an extension error past the previous success timer until dismissed', async () => {
+    render(<MemoryRouter><StaffCourts /></MemoryRouter>)
+    const extend = await screen.findByRole('button', { name: '+1h' })
+    vi.useFakeTimers()
+    try {
+      await act(async () => { extend.click() })
+      expect(screen.getByText('Extended +1 hour')).toBeInTheDocument()
+      vi.mocked(api.extendSession).mockRejectedValueOnce(new Error('Cannot extend'))
+      await act(async () => { extend.click() })
+      expect(extend).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'End' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Add member' })).toBeEnabled()
+      act(() => { vi.advanceTimersByTime(5000) })
+      expect(screen.getByRole('alert')).toHaveTextContent('Cannot extend')
+      act(() => { screen.getByRole('button', { name: 'Dismiss' }).click() })
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still confirms the hour if another court supersedes the refresh and that refresh fails', async () => {
+    const second = { ...extended, id: 'session-2', court_id: 'court_b' }
+    const refresh = deferred<CourtSession[]>()
+    vi.mocked(api.playingSessions).mockResolvedValue([extended, second])
+    render(<MemoryRouter><StaffCourts /></MemoryRouter>)
+    const [extend] = await screen.findAllByRole('button', { name: '+1h' })
+    vi.mocked(api.playingSessions).mockReturnValueOnce(refresh.promise).mockRejectedValueOnce(new Error('Offline'))
+    await act(async () => { extend.click() })
+    await userEvent.setup().click(screen.getAllByRole('button', { name: 'End' })[1])
+    await act(async () => { refresh.resolve([extended, second]) })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/hour was added.*could not refresh/i)
+    expect(screen.getByRole('alert')).toHaveTextContent('Session ended')
+  })
+
+  it('confirms the hour was added when refreshing the list fails', async () => {
+    render(<MemoryRouter><StaffCourts /></MemoryRouter>)
+    const extend = await screen.findByRole('button', { name: '+1h' })
+    vi.mocked(api.playingSessions).mockRejectedValueOnce(new Error('Offline'))
+    await userEvent.setup().click(extend)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/hour was added.*could not refresh/i)
+    expect(api.extendSession).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: '+1h' })).not.toBeInTheDocument()
+    expect(screen.queryByText('No live sessions.')).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Extend' }))
+    expect(screen.queryByText(/Tap \+1h/)).not.toBeInTheDocument()
+  })
+
+  it('guards saving a member and ending against other actions on the same session', async () => {
+    const save = deferred<CourtSession>()
+    const end = deferred<CourtSession>()
+    vi.mocked(api.addMemberToSession).mockReturnValueOnce(save.promise)
+    vi.mocked(api.endSession).mockReturnValueOnce(end.promise)
+    render(<MemoryRouter><StaffCourts /></MemoryRouter>)
+    const extend = await screen.findByRole('button', { name: '+1h' })
+    const finish = screen.getByRole('button', { name: 'End' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add member' }))
+    const submit = screen.getByRole('button', { name: 'Save member' })
+    act(() => { submit.click(); submit.click(); extend.click() })
+    expect(api.addMemberToSession).toHaveBeenCalledOnce()
+    expect(submit).toHaveAccessibleName('Saving…')
+    expect(submit).toBeDisabled()
+    expect(finish).toBeDisabled()
+    await act(async () => { save.resolve(extended) })
+
+    act(() => { finish.click(); finish.click(); extend.click() })
+    expect(api.endSession).toHaveBeenCalledOnce()
+    expect(finish).toHaveAccessibleName('Ending…')
+    expect(extend).toBeDisabled()
+    expect(api.extendSession).not.toHaveBeenCalled()
+    await act(async () => { end.resolve(extended) })
+  })
+
+  it('starts a rental only once through submission and refresh', async () => {
+    const rental = deferred<CourtSession>()
+    const refresh = deferred<CourtSession[]>()
+    vi.mocked(api.createRental).mockReturnValueOnce(rental.promise)
+    render(<MemoryRouter><StaffCourts /></MemoryRouter>)
+    await screen.findByRole('button', { name: '+1h' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rent' }))
+    const start = screen.getByRole('button', { name: 'Start rental' })
+    vi.mocked(api.playingSessions).mockReturnValueOnce(refresh.promise)
+    act(() => { start.click(); start.click() })
+    expect(api.createRental).toHaveBeenCalledOnce()
+    expect(start).toBeDisabled()
+    expect(start).toHaveAccessibleName('Starting…')
+    await act(async () => { rental.resolve(extended) })
+    expect(start).toBeDisabled()
+    await act(async () => { refresh.resolve([extended]) })
+    expect(screen.getByText('Court rental started')).toBeInTheDocument()
   })
 
   it('lets a staff member add a player to a live rented court', async () => {

@@ -497,6 +497,14 @@ export function StaffCheckIn() {
   )
 }
 
+const deskSuccess = {
+  extend: 'Extended +1 hour',
+  end: 'Session ended',
+  add: 'Member added to court',
+  rent: 'Court rental started',
+}
+type DeskAction = keyof typeof deskSuccess
+
 export function StaffCourts() {
   const { user } = useAuth()
   const { venues, venueId, setVenueId, loading: venueLoading, error: venueError } = useStaffVenues(user?.id)
@@ -507,7 +515,11 @@ export function StaffCourts() {
   const [memberId, setMemberId] = useState('')
   const [guest, setGuest] = useState('')
   const [hours, setHours] = useState(1)
-  const [msg, setMsg] = useState<string | null>(null)
+  const [msg, setMsg] = useState<{ text: string; error?: 'desk' | 'walkin' } | null>(null)
+  const pendingRef = useRef(new Map<string, DeskAction>())
+  const [pending, setPending] = useState(new Map<string, DeskAction>())
+  const refreshRef = useRef<Promise<boolean | undefined> | null>(null)
+  const savedActions = useRef(new Set<DeskAction>())
   const [tab, setTab] = useState<'rent' | 'playing' | 'extend' | 'walkin'>('playing')
   const [addSessionId, setAddSessionId] = useState<string | null>(null)
   const [addMemberId, setAddMemberId] = useState('')
@@ -515,6 +527,12 @@ export function StaffCourts() {
   const currentVenueRef = useRef(venueId)
   currentVenueRef.current = venueId
   const requestRef = useRef(0)
+
+  useEffect(() => {
+    if (!msg || msg.error === 'desk') return
+    const timer = setTimeout(() => setMsg((current) => current === msg ? null : current), 2500)
+    return () => clearTimeout(timer)
+  }, [msg])
 
   const sessionPlayers = (session: CourtSession) => {
     const fallbackPlayers = [
@@ -524,9 +542,11 @@ export function StaffCourts() {
     return (session.players?.length ? session.players : fallbackPlayers).map((player) => player.full_name)
   }
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (action?: DeskAction) => {
     if (!venueId || currentVenueRef.current !== venueId) return
     const request = ++requestRef.current
+    if (action) savedActions.current.add(action)
+    else savedActions.current.clear()
     setLoadError(null)
     try {
       const [c, s, m] = await Promise.all([
@@ -540,13 +560,22 @@ export function StaffCourts() {
       setMembers(m)
       if (c[0]) setCourtId((current) => current || c.find((x) => x.status === 'available')?.id || c[0].id)
       if (m[0]) setMemberId((current) => current || m[0].id)
+      return true
     } catch (cause) {
       if (request !== requestRef.current || currentVenueRef.current !== venueId) return
       setCourts([])
       setSessions([])
       setMembers([])
       setCourtId('')
-      setLoadError(cause instanceof Error ? cause.message : 'Could not load court operations')
+      if (action) {
+        const saved = Array.from(savedActions.current, (item) => item === 'extend' ? 'The hour was added' : deskSuccess[item])
+        setLoadError(`${saved.join('. ')}. We could not refresh the list.`)
+      } else {
+        setLoadError(cause instanceof Error ? cause.message : 'Could not load court operations')
+      }
+      return false
+    } finally {
+      if (request === requestRef.current) savedActions.current.clear()
     }
   }, [venueId])
 
@@ -561,66 +590,60 @@ export function StaffCourts() {
     return () => { requestRef.current += 1 }
   }, [venueId, reload])
 
-  async function rent(e: FormEvent) {
+  async function runDeskAction(key: string, action: DeskAction, save: () => Promise<unknown>) {
+    if (pendingRef.current.has(key)) return
+    pendingRef.current.set(key, action)
+    setPending(new Map(pendingRef.current))
+    setMsg(null)
+    try {
+      await save()
+      if (currentVenueRef.current !== venueId) return
+
+      // Only the latest reload updates the list when two courts change at once.
+      let refresh = reload(action)
+      refreshRef.current = refresh
+      let loaded = await refresh
+      while (refreshRef.current !== refresh) {
+        refresh = refreshRef.current
+        loaded = await refresh
+      }
+      if (currentVenueRef.current !== venueId) return
+      if (action === 'rent') setTab('playing')
+      if (action === 'add') setAddSessionId((current) => current === key ? null : current)
+      if (loaded) setMsg((current) => current?.error ? current : { text: deskSuccess[action] })
+    } catch (err) {
+      setMsg({ text: err instanceof Error ? err.message : 'Could not complete this action.', error: 'desk' })
+    } finally {
+      pendingRef.current.delete(key)
+      setPending(new Map(pendingRef.current))
+    }
+  }
+
+  function rent(e: FormEvent) {
     e.preventDefault()
     if (!venueId || !courtId) return
-    try {
-      await api.createRental({
-        court_id: courtId,
-        venue_id: venueId,
-        member_id: memberId || undefined,
-        guest_name: guest || undefined,
-        hours,
-        created_by: user?.id,
-      })
-      setMsg('Court rental started')
-      setTab('playing')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
+    void runDeskAction('rent', 'rent', () => api.createRental({
+      court_id: courtId,
+      venue_id: venueId,
+      member_id: memberId || undefined,
+      guest_name: guest || undefined,
+      hours,
+      created_by: user?.id,
+    }))
   }
 
-  async function extend(sessionId: string) {
-    try {
-      await api.extendSession(sessionId, 1, user?.id)
-      setMsg('Extended +1 hour')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
+  function extend(sessionId: string) {
+    return runDeskAction(sessionId, 'extend', () => api.extendSession(sessionId, 1, user?.id))
   }
 
-  async function saveAddedMember(e: FormEvent) {
+  function saveAddedMember(e: FormEvent) {
     e.preventDefault()
     if (!addSessionId || !addMemberId) return
-    try {
-      await api.addMemberToSession(addSessionId, addMemberId, user?.id)
-      setMsg('Member added to court')
-      setAddSessionId(null)
-      setAddMemberId('')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
+    void runDeskAction(addSessionId, 'add', () => api.addMemberToSession(addSessionId, addMemberId, user?.id))
   }
 
-  async function end(sessionId: string) {
-    try {
-      await api.endSession(sessionId)
-      setMsg('Session ended')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
+  function end(sessionId: string) {
+    return runDeskAction(sessionId, 'end', () => api.endSession(sessionId))
   }
 
   const [wiName, setWiName] = useState('')
@@ -640,13 +663,11 @@ export function StaffCourts() {
         venue_id: venueId,
         created_by: user?.id,
       })
-      setMsg('Walk-in registered')
+      setMsg({ text: 'Walk-in registered' })
       setWiName('')
       setWiPhone('')
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
+      setMsg({ text: err instanceof Error ? err.message : 'Failed', error: 'walkin' })
     }
   }
 
@@ -683,7 +704,7 @@ export function StaffCourts() {
             <h2 className="font-extrabold mb-2 flex items-center gap-2">
               <Clock3 size={18} /> Live court sessions
             </h2>
-            {sessions.length === 0 ? (
+            {loadError ? null : sessions.length === 0 ? (
               <p className="text-sm text-slate-500">No live sessions.</p>
             ) : (
               sessions.map((s) => (
@@ -704,6 +725,7 @@ export function StaffCourts() {
                             id={`add-member-${s.id}`}
                             className="input"
                             value={addMemberId}
+                            disabled={pending.has(s.id)}
                             onChange={(e) => setAddMemberId(e.target.value)}
                             aria-label="Member"
                           >
@@ -716,10 +738,10 @@ export function StaffCourts() {
                           </select>
                         </div>
                         <div className="flex gap-2">
-                          <button type="submit" className="btn-primary flex-1">
-                            Save member
+                          <button type="submit" className="btn-primary flex-1" disabled={pending.has(s.id)} aria-busy={pending.get(s.id) === 'add'}>
+                            {pending.get(s.id) === 'add' ? 'Saving…' : 'Save member'}
                           </button>
-                          <button type="button" className="btn-secondary flex-1" onClick={() => {
+                          <button type="button" className="btn-secondary flex-1" disabled={pending.has(s.id)} onClick={() => {
                             setAddSessionId(null)
                             setAddMemberId('')
                           }}>
@@ -731,7 +753,9 @@ export function StaffCourts() {
                       <button
                         type="button"
                         className="btn-compact"
+                        disabled={pending.has(s.id)}
                         onClick={() => {
+                          if (pendingRef.current.has(s.id)) return
                           setAddSessionId(s.id)
                           setAddMemberId(members[0]?.id ?? '')
                         }}
@@ -739,11 +763,13 @@ export function StaffCourts() {
                         Add member
                       </button>
                     )}
-                    <button type="button" className="btn-compact" onClick={() => void extend(s.id)}>
-                      +1h
+                    <button type="button" className="btn-compact" disabled={pending.has(s.id)}
+                      aria-busy={pending.get(s.id) === 'extend'} onClick={() => void extend(s.id)}>
+                      {pending.get(s.id) === 'extend' ? 'Extending…' : '+1h'}
                     </button>
-                    <button type="button" className="btn-compact btn-compact-danger" onClick={() => void end(s.id)}>
-                      End
+                    <button type="button" className="btn-compact btn-compact-danger" disabled={pending.has(s.id)}
+                      aria-busy={pending.get(s.id) === 'end'} onClick={() => void end(s.id)}>
+                      {pending.get(s.id) === 'end' ? 'Ending…' : 'End'}
                     </button>
                   </div>
                 </div>
@@ -790,13 +816,13 @@ export function StaffCourts() {
                 onChange={(e) => setHours(Number(e.target.value))}
               />
             </div>
-            <button className="btn-primary" type="submit" disabled={!venueId || !courtId}>
-              Start rental
+            <button className="btn-primary" type="submit" disabled={!venueId || !courtId || pending.has('rent')} aria-busy={pending.has('rent')}>
+              {pending.has('rent') ? 'Starting…' : 'Start rental'}
             </button>
           </form>
         ) : null}
 
-        {tab === 'extend' ? (
+        {tab === 'extend' && !loadError ? (
           <section className="card p-4 space-y-2">
             <p className="text-sm text-slate-500">Tap +1h on a live session to extend and bill.</p>
             {sessions.map((s) => (
@@ -804,13 +830,15 @@ export function StaffCourts() {
                 key={s.id}
                 type="button"
                 className="list-row w-full text-left"
+                disabled={pending.has(s.id)}
+                aria-busy={pending.get(s.id) === 'extend'}
                 onClick={() => void extend(s.id)}
               >
                 <div className="flex-1">
                   <p className="font-semibold text-sm">{s.court?.name}</p>
                   <p className="text-xs text-slate-400">Ends {fmtTime(s.end_at)}</p>
                 </div>
-                <span className="pill pill-brand">+1 hour</span>
+                <span className="pill pill-brand">{pending.get(s.id) === 'extend' ? 'Extending…' : '+1 hour'}</span>
               </button>
             ))}
           </section>
@@ -863,7 +891,12 @@ export function StaffCourts() {
           </div>
         </section>
       </main>
-      {msg ? <div className="toast">{msg}</div> : null}
+      {msg ? (
+        <div className="toast" role={msg.error ? 'alert' : 'status'}>
+          <p>{msg.text}</p>
+          {msg.error === 'desk' ? <button type="button" className="btn-compact mt-2" onClick={() => setMsg(null)}>Dismiss</button> : null}
+        </div>
+      ) : null}
       </AppShell>
   )
 }

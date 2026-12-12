@@ -28,6 +28,7 @@ vi.mock('../lib/platformFeeApi', () => ({
   },
 }))
 
+import { api } from '../lib/api'
 import { platformFeeApi } from '../lib/platformFeeApi'
 
 const unpaid: PlatformFeeBill = {
@@ -81,5 +82,76 @@ describe('AdminPlatformFee', () => {
     renderPage()
     expect(await screen.findByText('Not approved: Reference not found')).toBeInTheDocument()
     expect(screen.getByText('Overdue')).toBeInTheDocument()
+  })
+
+  it('shows no balance or empty message until a failed first load succeeds on retry', async () => {
+    const user = userEvent.setup()
+    vi.mocked(platformFeeApi.bills).mockRejectedValue(new Error('Offline'))
+    renderPage()
+    expect(screen.getByText(/loading the platform fee/i)).toHaveAttribute('role', 'status')
+    expect(screen.queryByText('To pay now')).not.toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(screen.queryByText(/Php |nothing to pay|no bills yet/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('To pay now')).not.toBeInTheDocument()
+
+    vi.mocked(platformFeeApi.bills).mockResolvedValue([])
+    within(alert).getByRole('button', { name: 'Try again' }).focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText('Nothing to pay right now.')).toBeInTheDocument()
+    expect(screen.getByText('Php 0.00')).toBeInTheDocument()
+    expect(screen.getByText(/no bills yet/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps the last balance and bills when a refresh fails and retries them', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('Paid')
+    vi.mocked(platformFeeApi.bills).mockRejectedValueOnce(new Error('Offline')).mockResolvedValue([])
+    await user.click(screen.getByRole('button', { name: 'Save reminder' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/may be out of date/i)
+    expect(screen.getByText('To pay now').parentElement).toHaveTextContent('Php 30.00')
+    expect(screen.getByText('Paid')).toBeInTheDocument()
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(/no bills yet/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('distinguishes unavailable payment details from an unset account on the page and in the dialog', async () => {
+    const user = userEvent.setup()
+    vi.mocked(platformFeeApi.payTo).mockRejectedValueOnce(new Error('Offline'))
+    renderPage()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/could not load .*payment details/i)
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeEnabled()
+    expect(screen.queryByText(/being set up|QR code will appear/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Pay this week' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.queryByText(/not set up yet/i)).not.toBeInTheDocument()
+    expect(dialog.getByRole('alert')).toHaveTextContent(/could not load .*payment details/i)
+    await user.click(dialog.getByRole('button', { name: 'Try again' }))
+    expect(await dialog.findByText(/not set up yet/i)).toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText(/being set up/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows bills even if the week, reminder and notices fail', async () => {
+    vi.mocked(platformFeeApi.currentWeek).mockRejectedValueOnce(new Error('Offline'))
+    vi.mocked(platformFeeApi.reminder).mockRejectedValueOnce(new Error('Offline'))
+    vi.mocked(api.notifications).mockRejectedValueOnce(new Error('Offline'))
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Pay this week' })).toBeInTheDocument()
+    expect(screen.queryByText(/this week so far|recent notices/i)).not.toBeInTheDocument()
+  })
+
+  it('does not wait for payment details or optional information to show the bills', async () => {
+    vi.mocked(platformFeeApi.payTo).mockReturnValueOnce(new Promise(() => {}))
+    vi.mocked(platformFeeApi.currentWeek).mockReturnValueOnce(new Promise(() => {}))
+    renderPage()
+    expect(await screen.findByText('Paid')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/loading .*payment details/i)
+    expect(screen.queryByText(/being set up/i)).not.toBeInTheDocument()
   })
 })

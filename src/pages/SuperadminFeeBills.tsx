@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useState, type FormEvent } from 'react'
 import { Landmark, ReceiptText } from 'lucide-react'
-import { LoadingBlock } from '../components/Shell'
+import { BillLoadNotice, PayToLoadNotice } from '../components/FeeLoadNotice'
 import { Section } from '../components/dashboard'
 import { platformFeeApi } from '../lib/platformFeeApi'
-import type { PlatformFeeBillRow, PlatformFeeBillStatus, PlatformFeePayToInput } from '../types'
+import { errorText, useFeeLoad } from '../lib/useFeeLoad'
+import type { PlatformFeeBillStatus, PlatformFeePayToInput } from '../types'
 import { PLATFORM_FEE_STATUS_LABEL, feeDueLabel, feeWeekLabel, fmtDateTime, peso } from '../types'
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
@@ -17,48 +18,34 @@ const filters: { value: Filter; label: string }[] = [
   { value: 'waived', label: 'Closed, nothing owed' },
 ]
 
-function errorText(error: unknown, fallback: string) {
-  return error instanceof Error && error.message ? error.message : fallback
+async function readPaymentDetails(): Promise<PlatformFeePayToInput> {
+  const details = await platformFeeApi.payTo()
+  return {
+    pay_to_method: details?.pay_to_method ?? '', pay_to_name: details?.pay_to_name ?? '',
+    pay_to_account: details?.pay_to_account ?? '', qr_image_url: details?.qr_image_url ?? '', instructions: details?.instructions ?? '',
+  }
 }
 
 /**
  * The superadmin's weekly platform fee bills: Brinely's pay-to details and QR, payments to
  * approve or reject, and closing or reopening a week. Every action is audited in the database.
  */
-export function SuperadminFeeBills() {
-  const [rows, setRows] = useState<PlatformFeeBillRow[]>([])
-  const [payTo, setPayTo] = useState<PlatformFeePayToInput>({ pay_to_method: '', pay_to_name: '', pay_to_account: '', qr_image_url: '', instructions: '' })
+export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) {
+  const details = useFeeLoad(readPaymentDetails)
+  const [draft, setDraft] = useState<PlatformFeePayToInput | null>(null)
+  const payTo = draft ?? details.data
   const [filter, setFilter] = useState<Filter>('')
-  const [loading, setLoading] = useState(true)
+  const readBills = useCallback(() => platformFeeApi.allBills(filter || null), [filter])
+  const billLoad = useFeeLoad(readBills, refreshKey)
+  const rows = billLoad.data
   const [notice, setNotice] = useState<Notice>(null)
-
-  const load = useCallback(async () => {
-    try {
-      const [bills, details] = await Promise.all([platformFeeApi.allBills(filter || null), platformFeeApi.payTo().catch(() => null)])
-      setRows(bills)
-      if (details) {
-        setPayTo({
-          pay_to_method: details.pay_to_method ?? '', pay_to_name: details.pay_to_name ?? '',
-          pay_to_account: details.pay_to_account ?? '', qr_image_url: details.qr_image_url ?? '', instructions: details.instructions ?? '',
-        })
-      }
-    } catch (error) {
-      setNotice({ tone: 'error', text: errorText(error, 'Could not load the fee bills.') })
-    } finally {
-      setLoading(false)
-    }
-  }, [filter])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   async function run(action: () => Promise<void>, success: string) {
     setNotice(null)
     try {
       await action()
       setNotice({ tone: 'ok', text: success })
-      await load()
+      billLoad.retry()
     } catch (error) {
       setNotice({ tone: 'error', text: errorText(error, 'That did not work. Please try again.') })
     }
@@ -71,10 +58,11 @@ export function SuperadminFeeBills() {
 
   async function savePayTo(event: FormEvent) {
     event.preventDefault()
+    if (!details.data || !payTo) return
     await run(() => platformFeeApi.setPayTo(payTo), 'Brinely’s payment details saved.')
   }
 
-  const waiting = rows.filter((row) => row.status === 'payment_sent').length
+  const waiting = rows?.filter((row) => row.status === 'payment_sent').length
 
   return (
     <div className="space-y-4">
@@ -85,24 +73,25 @@ export function SuperadminFeeBills() {
       ) : null}
 
       <Section title="Brinely's payment details" icon={Landmark} description="Club admins see these on their Platform fee page. Leave the QR empty until the client sends it.">
+        <PayToLoadNotice load={details} />
         <form className="grid gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5" onSubmit={savePayTo}>
           {([
-            ['pay_to_method', 'Pay with (for example GCash)', 60],
+            ['pay_to_method', 'Online payment method', 60],
             ['pay_to_name', 'Account name', 120],
             ['pay_to_account', 'Account number', 80],
             ['qr_image_url', 'QR picture link (https://)', 2048],
           ] as const).map(([key, label, max]) => (
             <label key={key} className="label">
               {label}
-              <input className="input mt-1" value={payTo[key] ?? ''} maxLength={max} onChange={(event) => setPayTo({ ...payTo, [key]: event.target.value })} />
+              <input className="input mt-1" disabled={!details.data} value={payTo?.[key] ?? ''} maxLength={max} onChange={(event) => payTo && setDraft({ ...payTo, [key]: event.target.value })} />
             </label>
           ))}
           <label className="label sm:col-span-2">
             Instructions (optional)
-            <input className="input mt-1" value={payTo.instructions ?? ''} maxLength={500} onChange={(event) => setPayTo({ ...payTo, instructions: event.target.value })} />
+            <input className="input mt-1" disabled={!details.data} value={payTo?.instructions ?? ''} maxLength={500} onChange={(event) => payTo && setDraft({ ...payTo, instructions: event.target.value })} />
           </label>
           <div className="sm:col-span-2">
-            <button type="submit" className="btn-secondary min-h-12">Save payment details</button>
+            <button type="submit" className="btn-secondary min-h-12" disabled={!details.data}>Save payment details</button>
           </div>
         </form>
       </Section>
@@ -120,9 +109,8 @@ export function SuperadminFeeBills() {
           </label>
         }
       >
-        {loading ? (
-          <LoadingBlock label="Loading the fee bills…" />
-        ) : rows.length === 0 ? (
+        <BillLoadNotice load={billLoad} label="Loading the fee bills…" />
+        {!rows ? null : rows.length === 0 ? (
           <p className="px-4 py-4 text-body text-slate-600 sm:px-5">No bills here yet.</p>
         ) : (
           <ul className="divide-y divide-line">

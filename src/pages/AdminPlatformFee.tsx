@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { BellRing, CalendarClock, Landmark, QrCode, ReceiptText } from 'lucide-react'
-import { AppHeader, AppShell, LoadingBlock, SignOutButton } from '../components/Shell'
+import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { BackButton } from '../components/BackButton'
+import { BillLoadNotice, PayToLoadNotice } from '../components/FeeLoadNotice'
 import { Section } from '../components/dashboard'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { platformFeeApi } from '../lib/platformFeeApi'
+import { errorText, useFeeLoad, type FeeLoad } from '../lib/useFeeLoad'
 import { useModalDialog } from '../lib/useModalDialog'
-import type { Notification, PlatformFeeBill, PlatformFeePayTo, PlatformFeeReminder, PlatformFeeWeek } from '../types'
+import type { Notification, PlatformFeeBill, PlatformFeePayTo, PlatformFeeReminder } from '../types'
 import { PLATFORM_FEE_STATUS_LABEL, WEEKDAY_LABEL, feeDueLabel, feeWeekLabel, fmtDateTime, hourLabel, peso } from '../types'
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
@@ -19,10 +21,6 @@ const statusStyle: Record<PlatformFeeBill['status'], string> = {
   payment_sent: 'bg-sky-100 text-sky-900',
   paid: 'bg-emerald-100 text-emerald-900',
   waived: 'bg-slate-200 text-slate-800',
-}
-
-function errorText(error: unknown, fallback: string) {
-  return error instanceof Error && error.message ? error.message : fallback
 }
 
 /** Notices about the platform fee, from the admin's own in-app messages. */
@@ -38,41 +36,22 @@ function isFeeNotice(notification: Pick<Notification, 'title'>) {
 export function AdminPlatformFee() {
   const navigate = useNavigate()
   const { activeClub, user } = useAuth()
-  const [bills, setBills] = useState<PlatformFeeBill[]>([])
-  const [week, setWeek] = useState<PlatformFeeWeek | null>(null)
-  const [payTo, setPayTo] = useState<PlatformFeePayTo | null>(null)
-  const [reminder, setReminder] = useState<PlatformFeeReminder | null>(null)
-  const [notices, setNotices] = useState<Notification[]>([])
-  const [loading, setLoading] = useState(true)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const billLoad = useFeeLoad(platformFeeApi.bills, refreshKey)
+  const payTo = useFeeLoad(platformFeeApi.payTo, refreshKey)
+  const { data: week, error: weekError } = useFeeLoad(platformFeeApi.currentWeek, refreshKey)
+  const { data: reminder } = useFeeLoad(platformFeeApi.reminder, refreshKey)
+  const userId = user?.id
+  const readNotices = useCallback(async () => {
+    const messages = userId ? await api.notifications(userId) : []
+    return messages.filter(isFeeNotice).slice(0, 5)
+  }, [userId])
+  const { data: notices = [] } = useFeeLoad(readNotices, refreshKey)
   const [notice, setNotice] = useState<Notice>(null)
   const [paying, setPaying] = useState<PlatformFeeBill | null>(null)
 
-  const load = useCallback(async () => {
-    try {
-      const [billRows, weekRow, payToRow, reminderRow, messages] = await Promise.all([
-        platformFeeApi.bills(),
-        platformFeeApi.currentWeek().catch(() => null),
-        platformFeeApi.payTo().catch(() => null),
-        platformFeeApi.reminder().catch(() => null),
-        user ? api.notifications(user.id).catch(() => []) : Promise.resolve([]),
-      ])
-      setBills(billRows)
-      setWeek(weekRow)
-      setPayTo(payToRow)
-      setReminder(reminderRow)
-      setNotices(messages.filter(isFeeNotice).slice(0, 5))
-    } catch (error) {
-      setNotice({ tone: 'error', text: errorText(error, 'Could not load the platform fee.') })
-    } finally {
-      setLoading(false)
-    }
-  }, [user])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  const owed = bills.filter((bill) => bill.status === 'unpaid' && !bill.is_closed)
+  const bills = billLoad.data
+  const owed = bills?.filter((bill) => bill.status === 'unpaid' && !bill.is_closed) ?? []
   const owedTotal = owed.reduce((sum, bill) => sum + bill.amount, 0)
 
   return (
@@ -97,9 +76,8 @@ export function AdminPlatformFee() {
           </p>
         ) : null}
 
-        {loading ? (
-          <LoadingBlock label="Loading the platform fee…" />
-        ) : (
+        <BillLoadNotice load={billLoad} label="Loading the platform fee…" />
+        {bills ? (
           <>
             <section aria-labelledby="fee-owed" className="card p-4 sm:p-5">
               <h2 id="fee-owed" className="text-body font-semibold text-slate-600">To pay now</h2>
@@ -109,7 +87,7 @@ export function AdminPlatformFee() {
                   ? 'Nothing to pay right now.'
                   : `${owed.length} unpaid ${owed.length === 1 ? 'week' : 'weeks'}. Bills are due every Saturday.`}
               </p>
-              {week ? (
+              {week && !weekError ? (
                 <p className="mt-2 text-caption text-muted">
                   This week so far ({feeWeekLabel(week.week_start, week.week_end)}): {peso(week.amount)} from{' '}
                   {week.booking_count} online {week.booking_count === 1 ? 'booking' : 'bookings'}. Billed after Sunday, due{' '}
@@ -167,38 +145,40 @@ export function AdminPlatformFee() {
                 </ul>
               )}
             </Section>
-
-            <PayToCard payTo={payTo} />
-
-            <ReminderCard
-              reminder={reminder}
-              onSave={async (weekday, hour, note) => {
-                setNotice(null)
-                try {
-                  await platformFeeApi.setReminder(weekday, hour, note)
-                  setNotice({ tone: 'ok', text: weekday === null ? 'Reminder turned off.' : 'Reminder saved.' })
-                  await load()
-                } catch (error) {
-                  setNotice({ tone: 'error', text: errorText(error, 'The reminder was not saved.') })
-                }
-              }}
-            />
-
-            {notices.length ? (
-              <Section title="Recent notices" icon={BellRing} description="We also email these to the club's admins.">
-                <ul className="divide-y divide-line">
-                  {notices.map((item) => (
-                    <li key={item.id} className="px-4 py-3 sm:px-5">
-                      <p className="text-body font-semibold text-ink">{item.title}</p>
-                      <p className="text-caption text-slate-600">{item.body}</p>
-                      <p className="text-caption text-muted">{fmtDateTime(item.created_at)}</p>
-                    </li>
-                  ))}
-                </ul>
-              </Section>
-            ) : null}
           </>
-        )}
+        ) : null}
+
+        {payTo.loading || payTo.error ? <PayToLoadNotice load={payTo} /> : <PayToCard payTo={payTo.data ?? null} />}
+
+        {reminder !== undefined ? (
+          <ReminderCard
+            reminder={reminder}
+            onSave={async (weekday, hour, note) => {
+              setNotice(null)
+              try {
+                await platformFeeApi.setReminder(weekday, hour, note)
+                setNotice({ tone: 'ok', text: weekday === null ? 'Reminder turned off.' : 'Reminder saved.' })
+                setRefreshKey((key) => key + 1)
+              } catch (error) {
+                setNotice({ tone: 'error', text: errorText(error, 'The reminder was not saved.') })
+              }
+            }}
+          />
+        ) : null}
+
+        {notices.length ? (
+          <Section title="Recent notices" icon={BellRing} description="We also email these to the club's admins.">
+            <ul className="divide-y divide-line">
+              {notices.map((item) => (
+                <li key={item.id} className="px-4 py-3 sm:px-5">
+                  <p className="text-body font-semibold text-ink">{item.title}</p>
+                  <p className="text-caption text-slate-600">{item.body}</p>
+                  <p className="text-caption text-muted">{fmtDateTime(item.created_at)}</p>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        ) : null}
       </main>
 
       {paying ? (
@@ -211,7 +191,7 @@ export function AdminPlatformFee() {
               await platformFeeApi.submitPayment(paying.id, reference, note)
               setPaying(null)
               setNotice({ tone: 'ok', text: 'Payment reference sent. Brinely will check it and mark the week Paid.' })
-              await load()
+              setRefreshKey((key) => key + 1)
               return null
             } catch (error) {
               return errorText(error, 'The payment reference was not sent.')
@@ -302,7 +282,7 @@ function ReminderCard({
         </label>
         <label className="label sm:col-span-2">
           Note to yourself (optional)
-          <input className="input mt-1" value={note} maxLength={200} onChange={(event) => setNote(event.target.value)} disabled={!weekday} placeholder="For example: ask Ana for the GCash phone" />
+          <input className="input mt-1" value={note} maxLength={200} onChange={(event) => setNote(event.target.value)} disabled={!weekday} placeholder="Ask Ana about the online payment" />
         </label>
         <div className="sm:col-span-2">
           <button type="submit" className="btn-secondary min-h-12" disabled={saving} aria-busy={saving}>
@@ -321,7 +301,7 @@ function PayDialog({
   onSubmit,
 }: {
   bill: PlatformFeeBill
-  payTo: PlatformFeePayTo | null
+  payTo: FeeLoad<PlatformFeePayTo>
   onClose: () => void
   onSubmit: (reference: string, note: string) => Promise<string | null>
 }) {
@@ -355,7 +335,7 @@ function PayDialog({
           <h2 id="pay-fee-title" className="text-subtitle font-bold text-ink">Pay {peso(bill.amount)}</h2>
           <p className="text-body text-slate-600">For {feeWeekLabel(bill.week_start, bill.week_end)}, due {feeDueLabel(bill.due_on)}.</p>
         </div>
-        {payToReady(payTo) ? null : (
+        {payTo.loading || payTo.error ? <PayToLoadNotice load={payTo} /> : payToReady(payTo.data ?? null) ? null : (
           <p className="rounded-2xl bg-amber-50 p-3 text-body text-amber-900">
             Brinely's payment account is not set up yet. Only send a reference if Brinely told you where to pay.
           </p>

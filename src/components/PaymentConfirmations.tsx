@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, CheckCircle2, Clock, Loader2, RefreshCw, XCircle } from 'lucide-react'
-import { LoadingShapes, SkeletonLine } from './Skeleton'
+import { AlertTriangle, CheckCircle2, Clock, Loader2, XCircle } from 'lucide-react'
+import { QueueHeader } from './QueueHeader'
 import { api } from '../lib/api'
+import { byPaymentDeadline, paymentDeadline } from '../lib/paymentDeadline'
 import type { Booking } from '../types'
-import { bookingFeeBreakdown, clubConfirmDeadline, CONFIRM_PAYMENT_HOURS, fmtDate, fmtTime, peso, timeLeftLabel } from '../types'
+import { bookingFeeBreakdown, CONFIRM_PAYMENT_HOURS, fmtDate, fmtDateTime, fmtTime, peso, timeLeftLabel } from '../types'
 
 /** How often the list asks for new payments while it is open. */
 const REFRESH_MS = 20000
@@ -14,17 +15,6 @@ const REASON_MAX = 200
 const QUICK_REASONS = ['No payment with this reference', 'Wrong amount', 'Paid to the wrong account']
 
 const SAVE_FAILED = 'Could not save that. Check your connection and try again.'
-
-/** When the club should have checked this payment, or null when the request has no time. */
-function confirmDeadline(booking: Booking): number | null {
-  if (booking.confirm_by) return new Date(booking.confirm_by).getTime()
-  if (booking.payment_submitted_at) return clubConfirmDeadline(new Date(booking.payment_submitted_at).getTime(), booking.start_at)
-  return null
-}
-
-function byDeadline(a: Booking, b: Booking) {
-  return (confirmDeadline(a) ?? Number.MAX_SAFE_INTEGER) - (confirmDeadline(b) ?? Number.MAX_SAFE_INTEGER)
-}
 
 function timeLeftWords(ms: number) {
   const left = timeLeftLabel(ms)
@@ -40,22 +30,11 @@ function sentence(text: string) {
   return /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`
 }
 
-function PaymentsLoading() {
-  return (
-    <LoadingShapes label="Loading payments to confirm…">
-      <div className="space-y-2 rounded-2xl border-2 border-slate-200 p-3" aria-hidden>
-        <SkeletonLine className="w-1/2" />
-        <SkeletonLine className="w-4/5" />
-        <SkeletonLine className="w-2/3" />
-      </div>
-    </LoadingShapes>
-  )
-}
-
 /**
- * GCash payments players say they sent, for staff and admins to check against the
- * club's GCash. "Payment received" books the hours; "Not received" releases them and
- * tells the player why. A request past its time stays held and shows as overdue.
+ * Online payments players say they sent, for staff and admins to check against the club's
+ * own payment account. "Payment received" books the hours; "Not received" releases them and
+ * tells the player why. A request past its time stays held and shows as overdue. With nothing
+ * waiting the section is one row, and it opens by itself when a payment arrives.
  */
 export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string; onDecided?: (booking: Booking) => void }) {
   const [rows, setRows] = useState<Booking[] | null>(null)
@@ -205,64 +184,52 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
     )
   }
 
-  const list = rows ? [...rows].sort(byDeadline) : null
+  const list = rows ? [...rows].sort(byPaymentDeadline) : null
   const overdueCount = list?.filter((b) => {
-    const deadline = confirmDeadline(b)
+    const deadline = paymentDeadline(b)
     return deadline != null && now >= deadline
   }).length ?? 0
+  const compact = !list?.length
 
   return (
-    <section className="enter-rise card p-4 space-y-3" aria-labelledby="payments-to-confirm-title">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 ref={heading} id="payments-to-confirm-title" tabIndex={-1} className="text-title font-extrabold text-slate-900 outline-none">
-            Payments to confirm
-          </h2>
-          {list && list.length > 0 ? (
-            <p className="text-sm font-semibold text-slate-700">
-              {list.length} waiting{overdueCount > 0 ? ` · ${overdueCount} overdue` : ''}
-            </p>
-          ) : null}
-        </div>
-        <button
-          type="button"
-          onClick={() => void load(true)}
-          disabled={refreshing}
-          aria-busy={refreshing}
-          className="btn-compact shrink-0"
-        >
-          <RefreshCw size={16} aria-hidden className={refreshing ? 'animate-spin' : undefined} />
-          {refreshing ? 'Refreshing…' : 'Refresh'}
-        </button>
-      </div>
-      <p className="text-sm text-slate-600">
-        Check the club&apos;s GCash for each reference number and amount before you choose.
-        You have up to {CONFIRM_PAYMENT_HOURS} hours for each, and never past the booking&apos;s start.
-        A payment you have not answered is never cancelled; it shows as overdue.
-      </p>
+    <section className={`enter-rise card px-4 ${compact ? 'py-2' : 'py-4'}`} aria-labelledby="payments-to-confirm-title">
+      <QueueHeader
+        id="payments-to-confirm-title"
+        title="Payments to confirm"
+        headingRef={heading}
+        count={list ? list.length : null}
+        failed={loadError != null}
+        note={overdueCount > 0 ? ` · ${overdueCount} overdue` : ''}
+        loadingLabel="Loading payments to confirm…"
+        compact={compact}
+        refreshing={refreshing}
+        onRefresh={() => void load(true)}
+      />
+      {list?.length ? (
+        <p className="mt-2 max-w-[70ch] text-sm text-slate-600">
+          Find each payment in the club&apos;s payment app and check that both figures match before you choose.
+          You have up to {CONFIRM_PAYMENT_HOURS} hours, never past the booking&apos;s start. An unanswered payment stays here as overdue.
+        </p>
+      ) : null}
 
       <div role="status" aria-live="polite">
         {decision ? (
-          <p className="rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm font-semibold text-brand-900">{decision}</p>
+          <p className="my-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm font-semibold text-brand-900">{decision}</p>
         ) : null}
       </div>
 
       {goneNotice ? (
-        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{goneNotice}</p>
+        <p role="alert" className="my-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{goneNotice}</p>
       ) : null}
 
       {loadError ? (
-        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{loadError}</p>
+        <p role="alert" className="my-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{loadError}</p>
       ) : null}
 
-      {list == null ? (
-        loadError ? null : <PaymentsLoading />
-      ) : list.length === 0 ? (
-        <p className="rounded-xl bg-slate-50 p-3 text-body text-slate-700">No payments waiting.</p>
-      ) : (
-        <ul className="space-y-3">
+      {list?.length ? (
+        <ul className="mt-3 space-y-3">
           {list.map((b) => {
-            const deadline = confirmDeadline(b)
+            const deadline = paymentDeadline(b)
             const overdue = deadline != null && now >= deadline
             const titleId = `payment-${b.id}-title`
             const reasonId = `payment-${b.id}-reason`
@@ -276,41 +243,40 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
                 aria-labelledby={titleId}
                 className={`space-y-3 rounded-2xl border-2 p-3 ${overdue ? 'border-red-300 bg-red-50' : 'border-slate-200 bg-white'}`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 id={titleId} className="text-subtitle font-extrabold text-slate-900">{b.member?.full_name ?? 'Player'}</h3>
-                    <p className="text-body text-slate-700">{b.court?.name ?? 'Court'} · {fmtDate(b.start_at)}</p>
-                    <p className="text-body text-slate-700">
-                      {fmtTime(b.start_at)} – {fmtTime(b.end_at)} · {b.hours} {b.hours === 1 ? 'hour' : 'hours'}
-                    </p>
-                  </div>
-                  <p className="whitespace-nowrap text-title font-extrabold tabular-nums text-slate-900">{peso(b.amount)}</p>
+                <div>
+                  <h3 id={titleId} className="text-subtitle font-extrabold text-slate-900">{b.member?.full_name ?? 'Player'}</h3>
+                  <p className="text-body text-slate-700">{b.court?.name ?? 'Court'} · {fmtDate(b.start_at)}</p>
+                  <p className="text-body text-slate-700">
+                    {fmtTime(b.start_at)} – {fmtTime(b.end_at)} · {b.hours} {b.hours === 1 ? 'hour' : 'hours'}
+                  </p>
                 </div>
 
-                {fees.serviceFee > 0 ? (
-                  <dl className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-body">
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-slate-600">Customer pays</dt>
-                      <dd className="font-extrabold tabular-nums text-ok">{peso(fees.total)}</dd>
+                {/* The two things to find in the club's payment app. The player sends the court fee plus the service fee. */}
+                <div className="max-w-[580px] rounded-xl border border-slate-300 bg-white p-3">
+                  <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+                    <div>
+                      <dt className="text-body font-semibold text-slate-700">Amount to match</dt>
+                      <dd className="text-heading-2 font-bold tabular-nums text-slate-900">{peso(fees.total)}</dd>
                     </div>
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-slate-600">Club receives</dt>
-                      <dd className="font-semibold tabular-nums text-slate-900">{peso(fees.courtFee)}</dd>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-slate-600">Service fee</dt>
-                      <dd className="font-semibold tabular-nums text-slate-900">{peso(fees.serviceFee)}</dd>
+                    <div className="min-w-0">
+                      <dt className="text-body font-semibold text-slate-700">Reference number</dt>
+                      <dd className="break-all text-heading-2 font-bold tabular-nums text-slate-900">{b.payment_reference ?? 'None given'}</dd>
                     </div>
                   </dl>
-                ) : null}
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-sm font-bold text-slate-600">GCash reference</p>
-                  <p className="break-all font-mono text-heading-3 font-extrabold tracking-wider text-slate-900">
-                    {b.payment_reference ?? 'None given'}
-                  </p>
+                  {fees.serviceFee > 0 ? (
+                    <dl className="mt-3 max-w-[280px] border-t border-slate-200 pt-2 text-body text-slate-700">
+                      <div className="flex justify-between gap-3">
+                        <dt>Court fee</dt>
+                        <dd className="tabular-nums">{peso(fees.courtFee)}</dd>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <dt>Service fee</dt>
+                        <dd className="tabular-nums">{peso(fees.serviceFee)}</dd>
+                      </div>
+                    </dl>
+                  ) : null}
                   {b.payment_submitted_at ? (
-                    <p className="mt-1 text-sm text-slate-700">Player sent this at {fmtTime(b.payment_submitted_at)}</p>
+                    <p className="mt-2 text-body text-slate-700">Player sent this {fmtDateTime(b.payment_submitted_at)}</p>
                   ) : null}
                 </div>
 
@@ -330,7 +296,7 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
 
                 {rejecting ? (
                   <form
-                    className="space-y-3 rounded-xl border-2 border-red-200 bg-white p-3"
+                    className="max-w-[580px] space-y-3 rounded-xl border-2 border-red-200 bg-white p-3"
                     noValidate
                     onSubmit={(event) => submitReject(event, b)}
                     aria-label={`Not received: ${b.member?.full_name ?? 'Player'}`}
@@ -387,7 +353,7 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
                         type="submit"
                         disabled={isBusy}
                         aria-busy={isBusy}
-                        className="inline-flex min-h-[52px] max-sm:w-full sm:min-h-[48px] sm:min-w-[144px] items-center justify-center gap-2 rounded-2xl bg-red-700 px-4 text-base font-extrabold text-white disabled:opacity-60"
+                        className="btn-primary btn-primary-danger max-sm:w-full"
                       >
                         {isBusy ? (
                           <>
@@ -430,7 +396,7 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
             )
           })}
         </ul>
-      )}
+      ) : null}
     </section>
   )
 }

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, CalendarPlus } from 'lucide-react'
 import { bookingManageApi } from '../lib/bookingManageApi'
 import type { ManageCourtOption, ManagedBooking, ManageMemberOption } from '../types'
-import { MANAGED_STATE_LABEL, fmtDateTime, fmtTime, managedBookingState, peso, ymdLocal } from '../types'
+import { MANAGED_STATE_LABEL, fmtDate, fmtDateTime, fmtTime, hourLabel, managedBookingState, peso, ymdLocal } from '../types'
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
 type Editing = { id: string; kind: 'move' | 'cancel' } | null
@@ -11,9 +11,8 @@ function errorText(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
-function hourLabel(hour: number) {
-  const h = hour % 12 === 0 ? 12 : hour % 12
-  return `${h}:00 ${hour < 12 || hour === 24 ? 'AM' : 'PM'}`
+function hoursWord(hours: number) {
+  return `${hours}\u00a0${hours === 1 ? 'hour' : 'hours'}`
 }
 
 function hoursFor(court: ManageCourtOption | undefined) {
@@ -32,29 +31,45 @@ function startParts(iso: string) {
  * customer who called in (unpaid or marked paid), mark paid, change the court or time, and
  * cancel. Every check is in the database; the superadmin's actions are audited there.
  */
-export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin' | 'platform' }) {
+export function ManageBookings({ clubId, mode, reloadKey }: {
+  clubId: string
+  mode: 'admin' | 'platform'
+  /** Change it to load the list again, for example after a payment was confirmed above it. */
+  reloadKey?: number
+}) {
   const [courts, setCourts] = useState<ManageCourtOption[]>([])
   const [rows, setRows] = useState<ManagedBooking[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [from, setFrom] = useState(() => ymdLocal(new Date()))
   const [notice, setNotice] = useState<Notice>(null)
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Editing>(null)
+  // "Keep booking" closes the form, so focus goes back to the button that opened it.
+  const keptId = useRef<string | null>(null)
 
   const load = useCallback(async () => {
     try {
       const [options, list] = await Promise.all([bookingManageApi.options(clubId), bookingManageApi.bookings(clubId, null, from, 7)])
       setCourts(options)
       setRows(list)
+      setLoadFailed(false)
     } catch (error) {
       setRows([])
+      setLoadFailed(true)
       setNotice({ tone: 'error', text: errorText(error, 'Could not load bookings.') })
     }
   }, [clubId, from])
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, reloadKey])
+
+  useEffect(() => {
+    if (editing || !keptId.current) return
+    document.getElementById(`cancel-open-${keptId.current}`)?.focus()
+    keptId.current = null
+  }, [editing])
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true)
@@ -74,6 +89,7 @@ export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin'
 
   const now = Date.now()
   const active = (rows ?? []).filter((b) => b.status === 'pending_payment' || b.status === 'confirmed')
+  const manyVenues = new Set(courts.map((c) => c.venue_id)).size > 1
   const overdue = active.filter((b) => managedBookingState(b, now) === 'overdue').length
 
   return (
@@ -114,6 +130,7 @@ export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin'
           <label className="label" htmlFor="manage-from">Week from</label>
           <input id="manage-from" type="date" className="input" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
         </div>
+        {manyVenues ? <p className="flex items-center text-sm text-slate-600 sm:min-h-12">All club venues, 7 days</p> : null}
         {overdue > 0 ? (
           <p className="inline-flex items-center gap-1 text-sm font-bold text-red-700">
             <AlertTriangle size={16} aria-hidden /> {overdue} payment{overdue === 1 ? '' : 's'} overdue for the club
@@ -124,12 +141,15 @@ export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin'
       {rows == null ? (
         <p className="text-sm text-slate-500">Loading bookings…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-slate-500">No bookings this week.</p>
+        loadFailed ? (
+          <button type="button" className="btn-secondary" onClick={() => { setNotice(null); setRows(null); void load() }}>Try again</button>
+        ) : <p className="text-sm text-slate-500">No bookings this week.</p>
       ) : (
         <ul className="space-y-2">
           {rows.map((b) => {
             const state = managedBookingState(b, now)
             const open = b.status === 'pending_payment' || b.status === 'confirmed'
+            const cancelling = editing?.id === b.id && editing.kind === 'cancel'
             const canPay = b.status === 'pending_payment' && state !== 'lapsed'
             const canMove = open && !b.checked_in && state !== 'player_paying' && state !== 'lapsed'
             return (
@@ -147,7 +167,7 @@ export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin'
                   </div>
                   <p className="text-sm font-bold whitespace-nowrap">{peso(b.amount)}</p>
                 </div>
-                {open ? (
+                {open && !cancelling ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {canPay ? (
                       <button type="button" className="btn-compact" disabled={busy}
@@ -162,8 +182,8 @@ export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin'
                       </button>
                     ) : null}
                     {!b.checked_in ? (
-                      <button type="button" className="btn-compact" disabled={busy}
-                        onClick={() => setEditing(editing?.id === b.id && editing.kind === 'cancel' ? null : { id: b.id, kind: 'cancel' })}>
+                      <button type="button" id={`cancel-open-${b.id}`} className="btn-compact btn-compact-danger" disabled={busy}
+                        onClick={() => setEditing({ id: b.id, kind: 'cancel' })}>
                         Cancel booking
                       </button>
                     ) : null}
@@ -173,8 +193,9 @@ export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin'
                   <MoveForm booking={b} courts={courts} busy={busy}
                     onSubmit={(courtId, date, hour) => run(() => bookingManageApi.move(b.id, courtId, date, hour), 'Booking changed. The player was told.')} />
                 ) : null}
-                {editing?.id === b.id && editing.kind === 'cancel' ? (
-                  <CancelForm busy={busy}
+                {open && cancelling ? (
+                  <CancelForm booking={b} busy={busy}
+                    onKeep={() => { keptId.current = b.id; setEditing(null) }}
                     onSubmit={(reason) => run(() => bookingManageApi.cancel(b.id, reason), 'Booking cancelled. The player was told.')} />
                 ) : null}
               </li>
@@ -202,28 +223,34 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
   const [date, setDate] = useState(() => ymdLocal(new Date()))
   const [startHour, setStartHour] = useState<number | ''>('')
   const [hours, setHours] = useState(1)
-  const [paid, setPaid] = useState(true)
+  const [paid, setPaid] = useState(false)
   const [note, setNote] = useState('')
   const court = bookable.find((c) => c.court_id === courtId) ?? bookable[0]
   const startHours = hoursFor(court)
+  const member = members?.find((m) => m.member_id === memberId)
+  const endHour = startHour === '' ? null : startHour + hours
+  const tooLate = court != null && endHour != null && endHour > court.close_hour
+  const latestSearch = useRef(0)
 
   async function search(event: FormEvent) {
     event.preventDefault()
+    const id = ++latestSearch.current
     setSearchError(null)
+    // A new search is a new customer: the desk picks again, even from a single result.
+    setMembers(null)
+    setMemberId('')
     try {
       const found = await bookingManageApi.findMembers(clubId, query)
-      setMembers(found)
-      setMemberId(found[0]?.member_id ?? '')
+      if (id === latestSearch.current) setMembers(found)
     } catch (error) {
-      setMembers(null)
-      setSearchError(errorText(error, 'Could not search members.'))
+      if (id === latestSearch.current) setSearchError(errorText(error, 'Could not search members.'))
     }
   }
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!court || !memberId || startHour === '') return
-    onSubmit({ club_id: clubId, court_id: court.court_id, member_id: memberId, date, start_hour: startHour, hours, mark_paid: paid, note: note.trim() || null }, paid)
+    if (!court || !member || startHour === '' || tooLate) return
+    onSubmit({ club_id: clubId, court_id: court.court_id, member_id: member.member_id, date, start_hour: startHour, hours, mark_paid: paid, note: note.trim() || null }, paid)
   }
 
   return (
@@ -243,6 +270,7 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
           <div>
             <label className="label" htmlFor="manage-member">Book for</label>
             <select id="manage-member" className="input" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
+              <option value="">Choose a member</option>
               {members.map((m) => (
                 <option key={m.member_id} value={m.member_id}>{m.full_name} · {m.member_code}{m.status === 'suspended' ? ' (on hold)' : ''}</option>
               ))}
@@ -277,14 +305,30 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
           </div>
         </div>
         <label className="flex min-h-[48px] items-center gap-2 text-subtitle font-semibold">
-          <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} /> Mark as paid (the customer already paid)
+          <input type="checkbox" className="size-5 shrink-0" checked={paid} onChange={(e) => setPaid(e.target.checked)} /> The customer already paid the club
         </label>
         <div>
           <label className="label" htmlFor="manage-note">Note (optional)</label>
           <input id="manage-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="For example: paid cash at the desk" />
         </div>
+        {tooLate && court ? (
+          <p role="alert" className="text-sm font-semibold text-red-700">{court.venue_name} closes at {hourLabel(court.close_hour)}. Pick fewer hours or an earlier start.</p>
+        ) : court && member && startHour !== '' && endHour != null ? (
+          <div role="group" aria-label="Check before you book" aria-live="polite" className="rounded-xl border border-slate-300 bg-white p-3 text-body text-slate-700">
+            <p className="text-subtitle font-bold text-slate-900">{member.full_name} · {member.member_code}</p>
+            <p>{court.venue_name} · {court.court_name}</p>
+            <p>{fmtDate(`${date}T00:00:00+08:00`)} · {hourLabel(startHour)} – {hourLabel(endHour)} · {hoursWord(hours)}</p>
+            <p className="mt-1">Total <span className="text-subtitle font-bold tabular-nums text-slate-900">{peso(court.hourly_rate * hours)}</span></p>
+            {court.member_rate != null && court.member_rate !== court.hourly_rate ? (
+              <p>{peso(court.member_rate * hours)} with an active membership. The right rate is applied when you book.</p>
+            ) : null}
+            <p className="mt-1 font-semibold text-slate-900">{paid ? 'Will be recorded as paid' : 'Will show as not paid yet'}</p>
+          </div>
+        ) : (
+          <p className="text-body text-slate-600">Find and choose the member, then pick a start time.</p>
+        )}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !memberId || startHour === '' || !court}>
+          <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !member || startHour === '' || !court || tooLate}>
             {paid ? 'Book and mark paid' : 'Book (not paid yet)'}
           </button>
           <button type="button" className="btn-secondary" onClick={onCancel}>Close</button>
@@ -307,41 +351,70 @@ function MoveForm({ booking, courts, busy, onSubmit }: {
   const [hour, setHour] = useState(parts.hour)
   const court = bookable.find((c) => c.court_id === courtId)
   return (
-    <form className="mt-3 grid gap-2 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); onSubmit(courtId, date, hour) }}>
-      <div>
-        <label className="label" htmlFor={`move-court-${booking.id}`}>Court</label>
-        <select id={`move-court-${booking.id}`} className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
-          {bookable.map((c) => <option key={c.court_id} value={c.court_id}>{c.venue_name} · {c.court_name}</option>)}
-        </select>
+    <form className="form-panel mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); onSubmit(courtId, date, hour) }}>
+      <div className="form-grid">
+        <div>
+          <label className="label" htmlFor={`move-court-${booking.id}`}>Court</label>
+          <select id={`move-court-${booking.id}`} className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
+            {bookable.map((c) => <option key={c.court_id} value={c.court_id}>{c.venue_name} · {c.court_name}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor={`move-date-${booking.id}`}>Date</label>
+          <input id={`move-date-${booking.id}`} type="date" className="input" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor={`move-start-${booking.id}`}>Start</label>
+          <select id={`move-start-${booking.id}`} className="input" value={hour} onChange={(e) => setHour(Number(e.target.value))}>
+            {hoursFor(court).map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+          </select>
+        </div>
       </div>
-      <div>
-        <label className="label" htmlFor={`move-date-${booking.id}`}>Date</label>
-        <input id={`move-date-${booking.id}`} type="date" className="input" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
-      </div>
-      <div>
-        <label className="label" htmlFor={`move-start-${booking.id}`}>Start</label>
-        <select id={`move-start-${booking.id}`} className="input" value={hour} onChange={(e) => setHour(Number(e.target.value))}>
-          {hoursFor(court).map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
-        </select>
-      </div>
-      <div className="flex items-end">
-        <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !court}>Save change</button>
-      </div>
-      <p className="text-xs text-slate-500 sm:col-span-4">Same length ({booking.hours}h) and price. The player is told.</p>
+      <p className="text-body text-slate-600">Same length ({hoursWord(booking.hours)}) and price. The player is told.</p>
+      <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !court}>Save change</button>
     </form>
   )
 }
 
-function CancelForm({ busy, onSubmit }: { busy: boolean; onSubmit: (reason: string) => void }) {
+function CancelForm({ booking, busy, onKeep, onSubmit }: {
+  booking: ManagedBooking
+  busy: boolean
+  onKeep: () => void
+  onSubmit: (reason: string) => void
+}) {
   const [reason, setReason] = useState('')
+  const reasonField = useRef<HTMLInputElement>(null)
   const ok = reason.trim().length >= 3
+  const id = `cancel-${booking.id}`
+
+  useEffect(() => {
+    reasonField.current?.focus()
+  }, [])
+
   return (
-    <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (ok) onSubmit(reason.trim()) }}>
-      <div className="min-w-0 flex-1">
-        <label className="label" htmlFor="cancel-reason">Reason (the player sees it)</label>
-        <input id="cancel-reason" className="input" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
+    <form
+      aria-labelledby={`${id}-title`}
+      className="mt-3 max-w-[580px] space-y-3 rounded-xl border-2 border-red-200 bg-white p-3"
+      onSubmit={(e) => { e.preventDefault(); if (ok && !busy) onSubmit(reason.trim()) }}
+    >
+      <div>
+        <h3 id={`${id}-title`} className="text-subtitle font-extrabold text-slate-900">Cancel this booking?</h3>
+        <p className="mt-1 text-body font-semibold text-slate-900">{booking.member_name ?? 'Member'}</p>
+        <p className="text-body text-slate-700">{booking.venue_name} · {booking.court_name}</p>
+        <p className="text-body text-slate-700">{fmtDateTime(booking.start_at)} – {fmtTime(booking.end_at)} · {hoursWord(booking.hours)}</p>
       </div>
-      <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !ok}>Cancel this booking</button>
+      <p id={`${id}-money`} className="text-body text-slate-700">
+        The court time opens up again and the player is told. Cancelling does not send a refund: the app cannot return money.
+      </p>
+      <div>
+        <label className="label" htmlFor={`${id}-reason`}>Reason (the player sees it)</label>
+        <input ref={reasonField} id={`${id}-reason`} className="input" value={reason} disabled={busy} required minLength={3} maxLength={200}
+          aria-describedby={`${id}-money`} onChange={(e) => setReason(e.target.value)} />
+      </div>
+      <div className="action-row">
+        <button type="button" className="btn-secondary max-sm:w-full" disabled={busy} onClick={onKeep}>Keep booking</button>
+        <button type="submit" className="btn-primary btn-primary-danger max-sm:w-full" disabled={busy || !ok} aria-busy={busy}>Cancel booking</button>
+      </div>
     </form>
   )
 }

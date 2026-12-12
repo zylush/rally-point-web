@@ -47,7 +47,7 @@ describe('membership requests on the Bookings desk', () => {
 
     expect(await screen.findByRole('heading', { name: 'Jonah Cruz (JC)' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Membership requests' })).toBeInTheDocument()
-    expect(screen.getByText('Confirm GCash payments and memberships, and see player bookings')).toBeInTheDocument()
+    expect(screen.getByText('Confirm online payments and memberships, and see player bookings')).toBeInTheDocument()
     // Payments load once the venue list arrives, which can be after the membership list.
     await waitFor(() => expect(apiMock.paymentsToConfirm).toHaveBeenCalled())
     expect(apiMock.membershipRequests).toHaveBeenCalledWith('pending')
@@ -64,6 +64,6 @@ describe('membership requests on the Bookings desk', () => {
     await user.click(screen.getByRole('button', { name: 'Approve membership' }))
 
     expect(apiMock.approveMembershipRequest).toHaveBeenCalledWith('mreq-1', { membership_type: 'basic', amount: 300 }, 'u-admin')
-    expect(await screen.findByText('No membership requests waiting.')).toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'Membership requests' })).findByText('0 waiting')).toBeInTheDocument()
   })
 })

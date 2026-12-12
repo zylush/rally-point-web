@@ -89,7 +89,7 @@ describe('MembershipRequests', () => {
     ))
     expect(screen.queryByRole('heading', { name: 'Mia Member (Mimi)' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Membership requests' })).toHaveFocus()
-    expect(await screen.findByText('No membership requests waiting.')).toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'Membership requests' })).findByText('0 waiting')).toBeInTheDocument()
     expect(apiMock.declineMembershipRequest).not.toHaveBeenCalled()
   })
 
@@ -139,7 +139,7 @@ describe('MembershipRequests', () => {
     await user.click(screen.getByRole('button', { name: 'Decline request' }))
     expect(apiMock.declineMembershipRequest).toHaveBeenCalledWith('mreq-1', 'No payment received yet', 'u-staff')
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Request declined: Mia Member. The player can see your reason.'))
-    expect(await screen.findByText('No membership requests waiting.')).toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'Membership requests' })).findByText('0 waiting')).toBeInTheDocument()
     expect(apiMock.approveMembershipRequest).not.toHaveBeenCalled()
   })
 
@@ -178,7 +178,7 @@ describe('MembershipRequests', () => {
     await user.type(screen.getByRole('textbox', { name: 'Reason the player will see' }), 'Not paid')
     await user.click(screen.getByRole('button', { name: 'Decline request' }))
 
-    expect(await screen.findByText('No membership requests waiting.')).toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'Membership requests' })).findByText('0 waiting')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Mia Member: This request has already been decided. It is no longer waiting, so it has left the list.',
     )
@@ -209,7 +209,7 @@ describe('MembershipRequests', () => {
     const user = userEvent.setup()
     apiMock.membershipRequests.mockResolvedValue([])
     render(<MembershipRequests staffId="u-staff" />)
-    expect(await screen.findByText('No membership requests waiting.')).toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'Membership requests' })).findByText('0 waiting')).toBeInTheDocument()
 
     apiMock.membershipRequests.mockResolvedValueOnce([request()])
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
@@ -227,6 +227,17 @@ describe('MembershipRequests', () => {
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
   })
 
+  it('never shows 0 when loading failed', async () => {
+    const user = userEvent.setup()
+    apiMock.membershipRequests.mockResolvedValueOnce([]).mockRejectedValue(new Error('Network is offline.'))
+    render(<MembershipRequests staffId="u-staff" />)
+    expect(await screen.findByText('0 waiting')).toBeInTheDocument()
+    expect(screen.queryByText(/Approve once the player has paid/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load membership requests. Network is offline.')
+    expect(screen.queryByText(/0 waiting/)).not.toBeInTheDocument()
+  })
+
   it('shows recently decided requests on demand', async () => {
     const user = userEvent.setup()
     apiMock.membershipRequests.mockImplementation(async (which: string) => which === 'decided'
@@ -236,7 +247,7 @@ describe('MembershipRequests', () => {
         ]
       : [])
     render(<MembershipRequests staffId="u-staff" />)
-    await screen.findByText('No membership requests waiting.')
+    await within(screen.getByRole('region', { name: 'Membership requests' })).findByText('0 waiting')
 
     const toggle = screen.getByRole('button', { name: 'Show recently decided' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')

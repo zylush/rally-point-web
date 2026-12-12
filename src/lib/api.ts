@@ -1,6 +1,7 @@
 import { demoStore } from './demoStore'
 import { CLUB_LOGO_BUCKET, clubLogoUrl, prepareClubLogo, prepareClubLogoDataUrl } from './clubLogo'
 import { isDemoMode, supabase } from './supabase'
+import { byPaymentDeadline } from './paymentDeadline'
 import { paymentConfig } from './payments'
 import type {
   AdminClubProfile,
@@ -664,26 +665,41 @@ export const api = {
     return data == null ? DEFAULT_BOOKING_FEE : Number(data)
   },
 
-  /** Staff and admins: payments players have sent that nobody has checked yet, oldest first. */
+  /**
+   * Staff and admins: every payment players have sent that nobody has checked yet, the one the
+   * club must answer first at the top. Reads page by page, so a long queue is never cut off.
+   */
   async paymentsToConfirm(venueId?: string): Promise<Booking[]> {
     if (isDemoMode) return demoStore.paymentsToConfirm(venueId)
-    let query = supabase!
-      .from('bookings')
-      .select('*, court:courts!bookings_court_id_fkey(*)')
-      .eq('club_id', requireActiveClubId())
-      .eq('status', 'pending_payment')
-      .not('payment_submitted_at', 'is', null)
-      .order('payment_submitted_at', { ascending: true })
-      .limit(100)
-    if (venueId) query = query.eq('venue_id', venueId)
-    const { data, error } = await query
-    if (error) throw checkoutError(error, PAYMENT_CHECKS_UNAVAILABLE)
+    const clubId = requireActiveClubId()
+    const readPage = async (first: number) => {
+      let query = supabase!
+        .from('bookings')
+        .select('*, court:courts!bookings_court_id_fkey(*)')
+        .eq('club_id', clubId)
+        .eq('status', 'pending_payment')
+        .not('payment_submitted_at', 'is', null)
+        .order('confirm_by', { ascending: true })
+        .order('id', { ascending: true })
+        .range(first, first + PAYMENT_PAGE_ROWS - 1)
+      if (venueId) query = query.eq('venue_id', venueId)
+      const { data, error } = await query
+      if (error) throw checkoutError(error, PAYMENT_CHECKS_UNAVAILABLE)
+      return data ?? []
+    }
+    let page = await readPage(0)
+    // By id: a payment decided between two pages moves the rest up, and must not show twice.
+    const rows = new Map(page.map((b) => [b.id as string, b]))
+    for (let first = PAYMENT_PAGE_ROWS; page.length === PAYMENT_PAGE_ROWS; first += PAYMENT_PAGE_ROWS) {
+      page = await readPage(first)
+      for (const b of page) rows.set(b.id as string, b)
+    }
     const roster = await this.memberRoster().catch(() => [] as Member[])
-    return (data ?? []).map((b) => normalizeBooking({
+    return Array.from(rows.values(), (b) => normalizeBooking({
       ...b,
       court: b.court as Court,
       member: roster.find((member) => member.id === b.member_id),
-    } as Booking))
+    } as Booking)).sort(byPaymentDeadline)
   },
 
   /** Staff and admins: the club found the player's GCash payment, so the hours are booked. */
@@ -2940,6 +2956,8 @@ function isUnavailableFunction(error: unknown) {
   return isMissingFunction(error) || (code === '42501' && typeof message === 'string' && /permission denied for function/i.test(message))
 }
 
+/** Waiting payments asked for per request; below max_rows, so a short page is always the last one. */
+const PAYMENT_PAGE_ROWS = 500
 /** Most rows an analytics read takes; older rows past it are left out. */
 const ANALYTICS_ROW_CAP = 5000
 /** Rows asked for per request (supabase/config.toml answers at most max_rows = 1000 at a time). */

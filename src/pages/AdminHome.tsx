@@ -32,6 +32,7 @@ import { useAuth } from '../context/AuthContext'
 import { api, type ClubFeeSummary } from '../lib/api'
 import { addDays, bookingStatusLabel, phDay, rangeInstants, sum, type ClubAnalytics } from '../lib/analytics'
 import { stagger } from '../lib/motion'
+import { paymentDeadline } from '../lib/paymentDeadline'
 import { isDemoMode } from '../lib/supabase'
 import type { Booking, Court, DashboardStats, Transaction } from '../types'
 import { appHour, fmtDateTime, fmtTime, peso } from '../types'
@@ -189,17 +190,23 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
     .filter((booking) => booking.status !== 'cancelled' && new Date(booking.end_at) > now)
     .sort((a, b) => a.start_at.localeCompare(b.start_at))
     .slice(0, 5)
-  const overdue = (toConfirm ?? []).filter((booking) => booking.confirm_by && new Date(booking.confirm_by) < now)
+  const overdue = (toConfirm ?? []).filter((booking) => {
+    const deadline = paymentDeadline(booking)
+    return deadline != null && deadline <= now.getTime()
+  })
   const outOfService = (courts ?? []).filter((court) => court.status === 'maintenance')
   const chargesLabel = isDemoMode ? 'Revenue today' : 'Recorded charges today'
   const last7 = analytics ? analytics.by_day.slice(-7) : []
 
   const attention = [
+    toConfirm === null
+      ? { key: 'payments', tone: 'warn' as const, title: 'Payments to check could not load', detail: 'Press Refresh to try again' }
+      : null,
     toConfirm && toConfirm.length > 0
       ? {
           key: 'payments',
           tone: overdue.length > 0 ? ('danger' as const) : ('warn' as const),
-          title: toConfirm.length === 1 ? '1 GCash payment to check' : `${toConfirm.length} GCash payments to check`,
+          title: toConfirm.length === 1 ? '1 online payment to check' : `${toConfirm.length} online payments to check`,
           detail: overdue.length > 0 ? `${overdue.length} waiting longer than they should` : 'Players are waiting for your answer',
           count: toConfirm.length,
           to: '/admin/bookings',

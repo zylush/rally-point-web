@@ -81,4 +81,9 @@ export const releaseApprovals = Object.freeze({
   // copy of staging passed (all checks, isolation 55/55, local build matches
   // bc6f584b25e7ea2791d8628bb06a720f) and this manifest was shown: "yes".
   'desk-bills-logos-20261212': 'f8787f6cb2ed02a5a725f1a885cf9f2386f0c0ab7952accb1eca605f3d6d6b7b',
+  // Admin bookings release lapsed holds (one migration). Owner, 2026-12-12, after the capture
+  // (staging-backup-20261212-lapsed-holds-r1), the restore check and the dry run on a restored copy of
+  // staging passed (all checks, isolation 55/55, local build matches c5f7d40b695d791f5970949aafd06eb7)
+  // and this manifest was shown: "yes".
+  'lapsed-holds-20261212': '063289db7791dd33cf30c292cb846a5e7b9e1ef873c3258f28651e901cae00ad',
 })

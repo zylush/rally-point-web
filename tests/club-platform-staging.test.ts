@@ -892,6 +892,53 @@ describe('staging releases', () => {
     expect(contents.get('supabase/verification/desk_bills_logos_postflight.sql')?.toString('utf8')).toContain('= 61')
   })
 
+  it('builds the lapsed holds release on the 61-migration state: two functions, one new call each', async () => {
+    const { deskBillsLogosRelease, lapsedHoldsRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const { lapsedHoldsChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = lapsedHoldsRelease
+    expect(release.baseVersions).toEqual([...deskBillsLogosRelease.baseVersions,
+      ...deskBillsLogosRelease.migrations.map((name: string) => name.slice(0, 14))])
+    expect(release.baseVersions).toHaveLength(61)
+    expect(release.migrations).toEqual(['20261212090000_club_manage_release_lapsed_holds.sql'])
+    expect(release.stateCheck).toEqual({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos' })
+    expect(release.postChecks.slice(0, 2)).toEqual([
+      { file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds', ignore: [] },
+      { file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos', ignore: ['ledger_has_desk_bills_logos'] },
+    ])
+    expect(release.postChecks.slice(2)).toEqual(deskBillsLogosRelease.postChecks.slice(1))
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+
+    // Each function is the 20261211100000 one with a single added call (and its comment).
+    const fix = contents.get('supabase/migrations/20261212090000_club_manage_release_lapsed_holds.sql')?.toString('utf8') ?? ''
+    const original = releaseManifest(deskBillsLogosRelease).contents
+      .get('supabase/migrations/20261211100000_club_confirm_72h_admin_bookings.sql')?.toString('utf8') ?? ''
+    const body = (sql: string, name: string) => {
+      const start = sql.indexOf(`create or replace function public.${name}(`)
+      return start < 0 ? '' : sql.slice(start, sql.indexOf('$$;', start) + 3)
+    }
+    for (const [name, club] of [['club_manage_create_booking', 'p_club_id'], ['club_manage_move_booking', 'v_booking.club_id']]) {
+      const added = `  -- New: cancel the club's lapsed unpaid holds first, so their hours are free again.\n`
+        + `  perform private.release_lapsed_holds(${club});\n`
+      expect(body(fix, name).split(added)).toHaveLength(2)
+      const before = body(original, name)
+      expect(before.length).toBeGreaterThan(0)
+      expect(body(fix, name).replace(added, '').replace(/\n+/g, '\n')).toBe(before.replace(/\n+/g, '\n'))
+    }
+    expect([...fix.matchAll(/^create or replace function ([a-z_.]+)/gm)].map(match => match[1]))
+      .toEqual(['public.club_manage_create_booking', 'public.club_manage_move_booking'])
+    expect(fix).not.toMatch(/^\s*(grant|revoke|alter|drop|create table|create policy)\b/im)
+    const postflight = contents.get('supabase/verification/club_manage_lapsed_holds_postflight.sql')?.toString('utf8') ?? ''
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...lapsedHoldsChecks])
+    expect(postflight).toContain('= 62')
+  })
+
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {
     const { readOnlyJson, releaseCheckFiles, releaseManifest, releases } = await load()
     // The runner wraps each check in one read-only transaction. A file it refuses (here: an apostrophe

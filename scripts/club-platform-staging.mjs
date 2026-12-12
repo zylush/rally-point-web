@@ -869,6 +869,40 @@ export const deskBillsLogosRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261212_desk_r1_dryrun' }),
 })
 
+// Staging at 61 migrations (desk, bills and logos applied) plus one fix: club_manage_create_booking and
+// club_manage_move_booking release the club's lapsed unpaid holds before they write, as every other
+// function that writes a club's bookings does. Only that call is new in each. No table, grant or
+// paused function changes. Not approved: the apply refuses it until the owner's approval of its
+// manifest SHA-256 is recorded.
+export const lapsedHoldsRelease = Object.freeze({
+  id: 'lapsed-holds-20261212',
+  title: 'Admin bookings release lapsed holds',
+  baseVersions: Object.freeze([...deskBillsLogosRelease.baseVersions,
+    ...deskBillsLogosMigrations.map(name => name.slice(0, 14))].sort()),
+  migrations: Object.freeze(['20261212090000_club_manage_release_lapsed_holds.sql']),
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze(['supabase/migrations/20261212090000_club_manage_release_lapsed_holds.sql',
+    'supabase/verification/club_manage_lapsed_holds_postflight.sql',
+    ...deskBillsLogosRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 61 migrations; this release brings staging to 62.
+    Object.freeze({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos',
+      ignore: Object.freeze(['ledger_has_desk_bills_logos']) }),
+    ...deskBillsLogosRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261212-lapsed-holds-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261212-lapsed-holds-r1',
+    dryRun: 'docs/release-private/lapsed-holds-staging-dryrun-20261212-r1',
+    apply: 'docs/release-private/lapsed-holds-staging-apply-20261212-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261212_lapsed_holds_r1_restore',
+    dryRun: 'rally_staging_backup_20261212_lapsed_holds_r1_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -882,7 +916,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [flatBookingFeeRelease.id]: flatBookingFeeRelease,
   [securityFixesRelease.id]: securityFixesRelease,
   [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease,
-  [deskBillsLogosRelease.id]: deskBillsLogosRelease })
+  [deskBillsLogosRelease.id]: deskBillsLogosRelease,
+  [lapsedHoldsRelease.id]: lapsedHoldsRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)

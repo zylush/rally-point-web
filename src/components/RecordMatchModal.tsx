@@ -165,15 +165,15 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
         role="dialog"
         aria-modal="true"
         aria-labelledby="record-match-title"
-        className="card w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden bg-white"
+        className="card play-dialog"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-line p-4">
+        <div className="play-dialog-head">
           <div>
             <h2 id="record-match-title" className="text-title font-bold text-ink">
               Record match result
             </h2>
-            <p className="text-caption text-slate-600">
-              Pick the players, then tap the winning team to update rankings right away.
+            <p className="text-body text-muted">
+              Pick the players, then tap the winning team.
             </p>
           </div>
           <button
@@ -182,13 +182,13 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
             disabled={Boolean(submitting)}
             onClick={onClose}
             aria-label="Close record match dialog"
-            className="control-feedback inline-flex min-h-12 min-w-12 items-center justify-center rounded-xl border border-slate-200 text-slate-700"
+            className="control-feedback inline-flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-[10px] border border-line text-ink"
           >
             <X size={20} aria-hidden />
           </button>
         </div>
 
-        <div className="overflow-y-auto p-4 space-y-4">
+        <div className="play-dialog-body space-y-3">
           {/* One joined bar; the picked format is the navy part (aria-pressed). */}
           <div className="segmented" role="group" aria-label="Match format">
             <button
@@ -223,14 +223,14 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
           </div>
 
           {loadingLists ? (
-            <p role="status" className="text-body text-slate-600">Loading players and courts…</p>
+            <p role="status" className="text-body text-muted">Loading players and courts…</p>
           ) : (
             <div className="space-y-3">
-              <fieldset className="rounded-2xl border border-line p-3 space-y-2.5">
+              <fieldset className="grid gap-3 rounded-2xl border border-line p-3 pt-1 sm:grid-cols-2">
                 <legend className="px-1 text-subtitle font-semibold text-ink">Team A</legend>
                 <div>
                   <label className="label" htmlFor="match-team-a1">
-                    {format === 'doubles' ? 'Team A · Player 1' : 'Team A · Player'}
+                    <span className="sr-only">Team A · </span>{format === 'doubles' ? 'Player 1' : 'Player'}
                   </label>
                   <select
                     id="match-team-a1"
@@ -246,7 +246,7 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
                 </div>
                 {format === 'doubles' ? (
                   <div>
-                    <label className="label" htmlFor="match-team-a2">Team A · Player 2</label>
+                    <label className="label" htmlFor="match-team-a2"><span className="sr-only">Team A · </span>Player 2</label>
                     <select
                       id="match-team-a2"
                       className="input"
@@ -262,11 +262,11 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
                 ) : null}
               </fieldset>
 
-              <fieldset className="rounded-2xl border border-line p-3 space-y-2.5">
+              <fieldset className="grid gap-3 rounded-2xl border border-line p-3 pt-1 sm:grid-cols-2">
                 <legend className="px-1 text-subtitle font-semibold text-ink">Team B</legend>
                 <div>
                   <label className="label" htmlFor="match-team-b1">
-                    {format === 'doubles' ? 'Team B · Player 1' : 'Team B · Player'}
+                    <span className="sr-only">Team B · </span>{format === 'doubles' ? 'Player 1' : 'Player'}
                   </label>
                   <select
                     id="match-team-b1"
@@ -282,7 +282,7 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
                 </div>
                 {format === 'doubles' ? (
                   <div>
-                    <label className="label" htmlFor="match-team-b2">Team B · Player 2</label>
+                    <label className="label" htmlFor="match-team-b2"><span className="sr-only">Team B · </span>Player 2</label>
                     <select
                       id="match-team-b2"
                       className="input"
@@ -359,14 +359,16 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
             />
-            <p id="match-notes-hint" className="text-caption text-slate-600 mt-1">
+            <p id="match-notes-hint" className="mt-1 text-body text-muted">
               Everyone can see this on the public leaderboard, so leave out anything private.
             </p>
           </div>
 
-          {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
+        </div>
 
-          <div className="action-row pt-1">
+        <div className="play-dialog-foot space-y-2">
+          {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
+          <div className="action-grid">
             <button
               type="button"
               disabled={loadingLists || Boolean(submitting)}

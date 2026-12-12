@@ -1660,3 +1660,188 @@ input[type='checkbox'] {
     background: var(--color-brand-50);
   }
 }
+
+/*
+ * Open play, leaderboard and tournaments (BR-07e). A session is one row: what it is on the left,
+ * the fee and the action on the right (under it on phones). The same rows serve finished games
+ * and bracket matches, so names get the room and scores line up in one column.
+ */
+.play-session {
+  display: grid;
+  gap: 10px 20px;
+}
+.play-session-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+@media (min-width: 640px) {
+  .play-session {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .play-session-side {
+    justify-content: flex-end;
+  }
+}
+/* Closes or dismisses: words only, in the 48px target every button has. */
+.play-quiet {
+  min-width: 48px;
+  padding-inline: 12px;
+  border-radius: 10px;
+  color: var(--color-brand-700);
+  font-size: var(--text-subtitle);
+  font-weight: 600;
+}
+/* Short fields sit two across where both fit; the date keeps its own row until there is room for three. */
+.play-fields {
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(max(132px, 40%), 1fr));
+}
+.play-fields .input {
+  max-width: none;
+}
+.play-field-date {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1024px) {
+  .play-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .play-field-date {
+    grid-column: auto;
+  }
+}
+.play-quiet:is(a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* A club-page preview with nothing to show yet: one line and a way in. */
+.play-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px 10px 16px;
+}
+/* Filter bars: one under the other on phones, side by side at the width of their words when wider. */
+.play-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+@media (min-width: 640px) {
+  .play-filters > .segmented {
+    width: auto;
+  }
+  .play-filters > .segmented > button {
+    padding-inline: 14px;
+  }
+}
+/* A standings row: the rank and photo stay narrow, so a long name wraps instead of being cut. */
+.play-standing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 8px 14px;
+}
+.play-rank {
+  flex-shrink: 0;
+  min-width: 34px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  font-size: var(--text-body);
+  line-height: var(--text-status--line-height);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.play-avatar > * {
+  width: 36px;
+  height: 36px;
+}
+@media (max-width: 639.98px) {
+  .play-avatar > * {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+}
+/* A game: two team rows with one score column, kept near each other on wide screens. */
+.play-teams {
+  width: 100%;
+  max-width: 34rem;
+}
+.play-team {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding-block: 5px;
+}
+.play-team + .play-team {
+  border-top-width: 1px;
+}
+.play-score {
+  flex-shrink: 0;
+  min-width: 2ch;
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.play-game {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+}
+.play-game > .play-teams {
+  flex: 1 1 18rem;
+}
+/* The court picker shares a row with Score match. */
+.play-court-pick {
+  flex: 1 1 150px;
+  max-width: 240px;
+}
+/*
+ * Record match and New tournament: the title with Close and the action row stay put while the
+ * fields between them scroll, so saving is always one tap away.
+ */
+.play-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: 90dvh;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.play-dialog-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid var(--color-line);
+}
+.play-dialog-body {
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+.play-dialog-body .label {
+  margin-bottom: 4px;
+}
+.play-dialog-foot {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-line);
+}

@@ -117,7 +117,7 @@ const live = vi.hoisted(() => {
       if (['eq', 'in', 'lt', 'gt', 'gte'].includes(name)) query.filters.push(args)
       return query
     }
-    for (const name of ['select', 'insert', 'update', 'eq', 'in', 'lt', 'gt', 'gte', 'order', 'limit', 'range', 'setHeader']) {
+    for (const name of ['select', 'insert', 'update', 'eq', 'neq', 'in', 'lt', 'gt', 'gte', 'order', 'limit', 'range', 'setHeader']) {
       query[name as 'select'] = (...args: unknown[]) => chain(name, args)
     }
     // The fixtures hold one page of rows, so a later page is empty, unless the answer pages itself (it has a count).
@@ -453,6 +453,19 @@ describe('api live tenant adapter', () => {
     expect(await api.playingSessions(live.venueId)).toEqual([expect.objectContaining({ ...live.session, member: live.member })])
     expect((await api.myBookings(live.member.id, live.venueId))[0].court?.id).toBe(live.court.id)
     expect((await api.listBookings(live.venueId))[0].member?.id).toBe(live.member.id)
+  })
+
+  it('asks for past and cancelled open play only when told to', async () => {
+    await api.listOpenPlays(true)
+    const filters = () => live.calls.filter((call) => call.table === 'open_plays' && ['gte', 'neq'].includes(call.op))
+    expect(filters()).toEqual([])
+    await api.listOpenPlays(false)
+    expect(filters()).toEqual([
+      { table: 'open_plays', op: 'gte', args: ['end_at', expect.any(String)] },
+      { table: 'open_plays', op: 'neq', args: ['status', 'cancelled'] },
+    ])
+    // The same half hour of grace as the demo.
+    expect(Date.now() - new Date(String(filters()[0].args[1])).getTime()).toBeGreaterThanOrEqual(30 * 60000)
   })
 
   it('reads every page of a player’s bookings, however few rows the server sends at a time', async () => {

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +31,7 @@ const joinedSignup: OpenPlaySignup = {
   status: 'joined', created_at: '2026-09-19T00:00:00.000Z',
 }
 let currentUser = memberUser
+const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env
 
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ user: currentUser, signOut: vi.fn() }),
@@ -98,6 +99,19 @@ describe('MemberOpenPlay loading', () => {
     expect(screen.getAllByRole('button', { name: 'Join this game' })[1]).toBeDisabled()
   })
 
+  it('lists the sessions before the links to the leaderboard and tournaments', async () => {
+    vi.mocked(api.memberForUser).mockResolvedValue(member)
+    vi.mocked(api.listOpenPlays).mockResolvedValue([openPlay])
+    render(<MemoryRouter><MemberOpenPlay /></MemoryRouter>)
+
+    const session = await screen.findByRole('heading', { name: 'Evening Open Play' })
+    expect(screen.getByText('Court A · All levels · 2 of 8 joined')).toBeInTheDocument()
+    const related = screen.getByRole('navigation', { name: 'Related pages' })
+    expect(session.compareDocumentPosition(related) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(related).getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('href', '/member/leaderboard')
+    expect(within(related).getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/member/tournaments')
+  })
+
   it('joins an available game and refreshes to show the signup', async () => {
     const user = userEvent.setup()
     vi.mocked(api.memberForUser).mockResolvedValue(member)
@@ -122,7 +136,7 @@ describe('MemberOpenPlay loading', () => {
     await user.click(await screen.findByRole('button', { name: 'Join waitlist' }))
 
     expect(await screen.findByText('Added to waitlist')).toBeInTheDocument()
-    expect(screen.getByText('waitlist')).toBeInTheDocument()
+    expect(screen.getByText('On waitlist')).toBeInTheDocument()
   })
 
   it('shows a join failure and leaves the join action available', async () => {
@@ -186,7 +200,7 @@ describe('MemberOpenPlay loading', () => {
     vi.mocked(api.joinOpenPlay).mockReturnValue(pendingJoin)
     render(<MemoryRouter><MemberOpenPlay /></MemoryRouter>)
 
-    expect(await screen.findByText(/0\/8/)).toBeInTheDocument()
+    expect(await screen.findByText(/0 of 8 joined/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Join this game' }))
     expect(screen.getByRole('button', { name: /Please wait/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Please wait/ })).toHaveAttribute('aria-busy', 'true')
@@ -228,14 +242,33 @@ describe('OpenPlayManage loading', () => {
     )
     await waitFor(() => expect(api.listCourts).toHaveBeenCalledTimes(1))
 
-    await user.click(screen.getByRole('button', { name: 'New' }))
-    await user.selectOptions(screen.getAllByRole('combobox')[0], 'court-b')
+    await user.click(screen.getByRole('button', { name: 'New session' }))
+    await user.selectOptions(screen.getByLabelText('Court'), 'court-b')
     await user.click(screen.getByRole('button', { name: 'Publish session' }))
 
     await waitFor(() => expect(api.listCourts).toHaveBeenCalledTimes(2))
     expect(api.createOpenPlay).toHaveBeenCalledWith(expect.objectContaining({ court_id: 'court-b' }))
-    await user.click(screen.getByRole('button', { name: 'New' }))
-    expect(screen.getAllByRole('combobox')[0]).toHaveValue('court-b')
+    await user.click(screen.getByRole('button', { name: 'New session' }))
+    expect(screen.getByLabelText('Court')).toHaveValue('court-b')
+  })
+
+  it('moves to a court of the new venue when the venue changes', async () => {
+    const user = userEvent.setup()
+    const venue = (id: string, name: string) => ({ id, name }) as never
+    ;(api as unknown as Record<string, unknown>).listVenues = vi.fn().mockResolvedValue([venue('v1', 'North'), venue('v2', 'South')])
+    vi.mocked(api.listOpenPlays).mockResolvedValue([])
+    vi.mocked(api.listCourts).mockImplementation(async (id) => [{ id: `court-${id}`, name: `Court ${id}`, status: 'available', hourly_rate: 500 }])
+    vi.mocked(api.createOpenPlay).mockResolvedValue(openPlay as never)
+    try {
+      render(<MemoryRouter><OpenPlayManage role="staff" /></MemoryRouter>)
+      await user.selectOptions(await screen.findByLabelText('Venue'), 'v2')
+      await user.click(screen.getByRole('button', { name: /New session/ }))
+      await screen.findByRole('option', { name: 'Court v2' })
+      await user.click(screen.getByRole('button', { name: 'Publish session' }))
+      expect(api.createOpenPlay).toHaveBeenCalledWith(expect.objectContaining({ venue_id: 'v2', court_id: 'court-v2' }))
+    } finally {
+      delete (api as unknown as Record<string, unknown>).listVenues
+    }
   })
 
   it('shows active signups but hides cancelled ones for staff', async () => {
@@ -246,7 +279,7 @@ describe('OpenPlayManage loading', () => {
     render(<MemoryRouter><OpenPlayManage role="staff" /></MemoryRouter>)
 
     expect(await screen.findByText('Evening Open Play')).toBeInTheDocument()
-    expect(screen.getByText('Jamie Player', { selector: 'section p' })).toBeInTheDocument()
+    expect(screen.getByText('Jamie Player', { selector: 'section li' })).toBeInTheDocument()
     expect(screen.queryByText('Former Player')).not.toBeInTheDocument()
     expect(api.listOpenPlays).toHaveBeenCalledWith(true)
   })
@@ -260,17 +293,41 @@ describe('OpenPlayManage loading', () => {
 
     expect(await screen.findByText('Evening Open Play')).toBeInTheDocument()
     expect(screen.getByText('member-1')).toBeInTheDocument()
-    expect(screen.getByText(/0\/8/)).toBeInTheDocument()
+    expect(screen.getByText(/0 of 8 joined/)).toBeInTheDocument()
     expect(screen.getByText(/Free/)).toBeInTheDocument()
     expect(screen.getByText('Cancelled-only Game')).toBeInTheDocument()
-    expect(screen.queryByText('Jamie Player', { selector: 'section p' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Jamie Player', { selector: 'section li' })).not.toBeInTheDocument()
+  })
+
+  it('shows the start time on the clock, says whose fee it is, and closes without publishing', async () => {
+    const user = userEvent.setup()
+    render(<MemoryRouter><OpenPlayManage role="staff" /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'New session' }))
+
+    expect(screen.getByLabelText('Start time')).toHaveDisplayValue('6:00 PM')
+    expect(screen.getByLabelText('Duration')).toHaveDisplayValue('2 hours')
+    expect(screen.getByLabelText('Player limit')).toHaveValue(8)
+    expect(screen.getByLabelText('Fee per player (Php)')).toHaveValue(250)
+    await user.selectOptions(screen.getByLabelText('Start time'), '7:00 AM')
+    await user.selectOptions(screen.getByLabelText('Duration'), '3 hours')
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-12-20' } })
+    await user.click(screen.getByRole('button', { name: 'Publish session' }))
+    // 7:00 AM to 10:00 AM in the Philippines.
+    expect(api.createOpenPlay).toHaveBeenCalledWith(expect.objectContaining({
+      start_at: '2026-12-19T23:00:00.000Z', end_at: '2026-12-20T02:00:00.000Z', fee: 250, capacity: 8,
+    }))
+
+    await user.click(await screen.findByRole('button', { name: 'New session' }))
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('button', { name: 'Publish session' })).not.toBeInTheDocument()
+    expect(api.createOpenPlay).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the creation form open and shows the failure when publishing fails', async () => {
     const user = userEvent.setup()
     vi.mocked(api.createOpenPlay).mockRejectedValue(new Error('Court unavailable'))
     render(<MemoryRouter><OpenPlayManage role="admin" /></MemoryRouter>)
-    await user.click(screen.getByRole('button', { name: 'New' }))
+    await user.click(screen.getByRole('button', { name: 'New session' }))
     await user.click(screen.getByRole('button', { name: 'Publish session' }))
 
     expect(await screen.findByText('Court unavailable')).toBeInTheDocument()
@@ -278,18 +335,37 @@ describe('OpenPlayManage loading', () => {
     expect(api.listOpenPlays).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['America/New_York', 'Pacific/Auckland'])('publishes the chosen time as Philippine time on a device in %s', async (zone) => {
+    const original = env.TZ
+    env.TZ = zone
+    try {
+      expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(zone)
+      const user = userEvent.setup()
+      render(<MemoryRouter><OpenPlayManage role="staff" /></MemoryRouter>)
+      await user.click(screen.getByRole('button', { name: 'New session' }))
+      fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-12-20' } })
+      await user.click(screen.getByRole('button', { name: 'Publish session' }))
+
+      // 6:00 PM to 8:00 PM in the Philippines (UTC+8).
+      await waitFor(() => expect(api.createOpenPlay).toHaveBeenCalledWith(expect.objectContaining({
+        start_at: '2026-12-20T10:00:00.000Z', end_at: '2026-12-20T12:00:00.000Z',
+      })))
+    } finally {
+      if (original === undefined) delete env.TZ
+      else env.TZ = original
+    }
+  })
+
   it('publishes edited session details without a court when none exists', async () => {
     const user = userEvent.setup()
     vi.mocked(api.listCourts).mockResolvedValue([])
     render(<MemoryRouter><OpenPlayManage role="staff" /></MemoryRouter>)
-    await user.click(screen.getByRole('button', { name: 'New' }))
-    const inputs = screen.getAllByRole('textbox')
-    await user.clear(inputs[0])
-    await user.type(inputs[0], 'Beginner mixer')
-    const numbers = screen.getAllByRole('spinbutton')
-    await user.clear(numbers[2])
-    await user.type(numbers[2], '12')
-    await user.selectOptions(screen.getAllByRole('combobox')[1], 'beginner')
+    await user.click(screen.getByRole('button', { name: 'New session' }))
+    await user.clear(screen.getByLabelText('Title'))
+    await user.type(screen.getByLabelText('Title'), 'Beginner mixer')
+    await user.clear(screen.getByLabelText('Player limit'))
+    await user.type(screen.getByLabelText('Player limit'), '12')
+    await user.selectOptions(screen.getByLabelText('Level'), 'beginner')
     await user.click(screen.getByRole('button', { name: 'Publish session' }))
 
     expect(api.createOpenPlay).toHaveBeenCalledWith(expect.objectContaining({

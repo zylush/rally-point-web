@@ -94,6 +94,8 @@ select extensions.is(
 select set_config('request.headers', '', true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'c8000000-0000-4000-8000-000000000001', true);
+-- Supabase refuses raw SQL deletes in Storage; the Storage API sets this flag, so the deletes below act like it.
+select set_config('storage.allow_delete_query', 'true', true);
 
 select extensions.is((select public.admin_get_club_logo()), null::text, 'a club starts with no logo (the initials badge)');
 select extensions.lives_ok(

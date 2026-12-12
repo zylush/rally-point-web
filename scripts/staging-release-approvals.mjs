@@ -76,4 +76,9 @@ export const releaseApprovals = Object.freeze({
   // matches 124ab7191d928ae90f8fa663f9c43465) and this manifest was shown, also confirming the PHP 15
   // default fee for every club at 0: "yes apply, approve and right".
   'booking-fee-breakdown-20261204': '37bfaf882d1e4359ccd7fb6c78af6521de3b75b7d31672f00c70c8787f796e4d',
+  // PRs #69, #72, #73 and #74 (desk, weekly bills, booking management, club logos). Owner, 2026-12-12,
+  // after the capture (staging-backup-20261212-desk-r1), the restore check and the dry run on a restored
+  // copy of staging passed (all checks, isolation 55/55, local build matches
+  // bc6f584b25e7ea2791d8628bb06a720f) and this manifest was shown: "yes".
+  'desk-bills-logos-20261212': 'f8787f6cb2ed02a5a725f1a885cf9f2386f0c0ab7952accb1eca605f3d6d6b7b',
 })

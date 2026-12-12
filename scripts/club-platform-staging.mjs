@@ -819,6 +819,56 @@ export const bookingFeeBreakdownRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261204_fee_breakdown_r2_dryrun' }),
 })
 
+// Staging at 54 migrations (booking fee breakdown applied) plus PRs #69, #72, #73 and #74, whose
+// screens reached the staging site before their migrations: the desk works again (create_desk_rental,
+// add_member_to_session, extend_desk_session and end_desk_session, for signed-in club staff only),
+// weekly platform fee bills, 72 hours for a club to confirm a payment plus the club_manage_* booking
+// functions for club admins and the superadmin, and club logos with the public club-logos bucket.
+// This opens four of the nine paused booking functions on purpose: the pause audit, the earlier
+// postflights and the isolation test (edited in PR #69) accept EXECUTE for authenticated on those four
+// and nothing else. The other five, and every direct write on the paused tables, stay closed. The
+// club_manage_* functions write bookings only through themselves. No trigger is added to auth.users.
+// Not approved: the apply refuses it until the owner's approval of its manifest SHA-256 is recorded.
+const deskBillsLogosMigrations = Object.freeze(['20261208090000_desk_rental_resume.sql',
+  '20261208090100_desk_add_member_resume.sql', '20261208090200_desk_extend_resume.sql',
+  '20261208090300_desk_end_resume.sql', '20261211090000_platform_fee_weekly_bills.sql',
+  '20261211100000_club_confirm_72h_admin_bookings.sql', '20261211110000_club_logos.sql'])
+export const deskBillsLogosRelease = Object.freeze({
+  id: 'desk-bills-logos-20261212',
+  title: 'Desk, weekly bills, booking management and club logos',
+  baseVersions: Object.freeze([...bookingFeeBreakdownRelease.baseVersions, '20261129130000'].sort()),
+  migrations: deskBillsLogosMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...deskBillsLogosMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/desk_bills_logos_postflight.sql', 'supabase/verification/desk_resume_postflight.sql',
+    'supabase/verification/platform_fee_weekly_bills_postflight.sql',
+    'supabase/verification/club_confirm_72h_admin_bookings_postflight.sql',
+    'supabase/verification/club_logos_postflight.sql',
+    ...bookingFeeBreakdownRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'booking_fee_breakdown_postflight.sql', kind: 'bookingFeeBreakdown' }),
+  postChecks: Object.freeze([
+    // This release as a whole, then the postflight each pull request shipped.
+    Object.freeze({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'desk_resume_postflight.sql', kind: 'deskResume', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'platform_fee_weekly_bills_postflight.sql', kind: 'platformFeeWeeklyBills', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'club_confirm_72h_admin_bookings_postflight.sql', kind: 'clubConfirm72h', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'club_logos_postflight.sql', kind: 'clubLogos', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 54 migrations; this release brings staging to 61.
+    Object.freeze({ file: 'booking_fee_breakdown_postflight.sql', kind: 'bookingFeeBreakdown',
+      ignore: Object.freeze(['ledger_has_booking_fee_breakdown']) }),
+    ...bookingFeeBreakdownRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261212-desk-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261212-desk-r1',
+    dryRun: 'docs/release-private/desk-bills-logos-staging-dryrun-20261212-r1',
+    apply: 'docs/release-private/desk-bills-logos-staging-apply-20261212-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261212_desk_r1_restore',
+    dryRun: 'rally_staging_backup_20261212_desk_r1_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -831,7 +881,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [coachesCourtTypesRelease.id]: coachesCourtTypesRelease,
   [flatBookingFeeRelease.id]: flatBookingFeeRelease,
   [securityFixesRelease.id]: securityFixesRelease,
-  [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease })
+  [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease,
+  [deskBillsLogosRelease.id]: deskBillsLogosRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)
@@ -892,6 +943,8 @@ export const knownStorageBuckets = Object.freeze([
     file_size_limit: 5242880, allowed_mime_types: Object.freeze(['image/jpeg', 'image/png', 'image/webp']) }),
   Object.freeze({ id: 'member-photos', migration: '20261125090000', public: true,
     file_size_limit: 5242880, allowed_mime_types: Object.freeze(['image/jpeg', 'image/png', 'image/webp']) }),
+  Object.freeze({ id: 'club-logos', migration: '20261211110000', public: true,
+    file_size_limit: 1048576, allowed_mime_types: Object.freeze(['image/jpeg', 'image/png', 'image/webp']) }),
 ])
 export const storageBucketsSql = `select id, public, file_size_limit, allowed_mime_types
   from storage.buckets order by id;`

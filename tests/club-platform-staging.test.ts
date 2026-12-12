@@ -186,6 +186,12 @@ describe('backup and approval gates', () => {
     expect(knownBucketsOnly([memberPhotos], withPhotos)).toBe(false)
     expect(knownBucketsOnly([buckets[0], buckets[0]], ['20261023090000'])).toBe(false)
     expect(knownBucketsOnly([buckets[0], { ...memberPhotos, public: false }], withPhotos)).toBe(false)
+    // Club logos: required once their migration is in the history, and only with the 1 MB limit.
+    const clubLogos = { ...buckets[0], id: 'club-logos', file_size_limit: 1048576 }
+    const withLogos = [...withPhotos, '20261211110000']
+    expect(knownBucketsOnly([clubLogos, buckets[0], memberPhotos], withLogos)).toBe(true)
+    expect(knownBucketsOnly([buckets[0], memberPhotos], withLogos)).toBe(false)
+    expect(knownBucketsOnly([{ ...clubLogos, file_size_limit: 5242880 }, buckets[0], memberPhotos], withLogos)).toBe(false)
     expect(publicObjectUrl('member-photos', 'u/p.webp'))
       .toBe('https://iclrvvsiwypxlwrwgqia.supabase.co/storage/v1/object/public/member-photos/u/p.webp')
     expect(publicObjectUrl('court-photos', 'a/b c.webp'))
@@ -831,6 +837,59 @@ describe('staging releases', () => {
     expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...bookingFeeBreakdownChecks])
     expect(postflight).toContain("version = '20261129130000'")
     expect(postflight).toContain('= 54')
+  })
+
+  it('builds the desk, bills and logos release on the 54-migration state and re-runs every earlier check', async () => {
+    const { bookingFeeBreakdownRelease, deskBillsLogosRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const checks = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = deskBillsLogosRelease
+    expect(release.baseVersions).toEqual([...bookingFeeBreakdownRelease.baseVersions, '20261129130000'])
+    expect(release.baseVersions).toHaveLength(54)
+    expect(release.migrations).toEqual(['20261208090000_desk_rental_resume.sql',
+      '20261208090100_desk_add_member_resume.sql', '20261208090200_desk_extend_resume.sql',
+      '20261208090300_desk_end_resume.sql', '20261211090000_platform_fee_weekly_bills.sql',
+      '20261211100000_club_confirm_72h_admin_bookings.sql', '20261211110000_club_logos.sql'])
+    expect(release.stateCheck).toEqual({ file: 'booking_fee_breakdown_postflight.sql', kind: 'bookingFeeBreakdown' })
+    expect(release.postChecks.map((check: { kind: string, ignore: string[] }) => [check.kind, [...check.ignore]]).slice(0, 7)).toEqual([
+      ['deskBillsLogos', []], ['deskResume', []], ['platformFeeWeeklyBills', []], ['clubConfirm72h', []], ['clubLogos', []],
+      ['bookingFeeBreakdown', ['ledger_has_booking_fee_breakdown']],
+      ['securityFixes', ['ledger_has_security_fixes']],
+    ])
+    expect(release.postChecks.slice(6)).toEqual(bookingFeeBreakdownRelease.postChecks.slice(1))
+    expect(release.isolation).toEqual({ file: 'two_club_isolation_service_fee.sql', plan: 55 })
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { manifest, sha256, contents } = releaseManifest(release)
+    expect(manifest.files.map((file: { path: string }) => file.path)).toEqual([...release.files])
+    // Without the owner's approval of this exact manifest the gate stays shut.
+    const approvals: Record<string, string | null> = releaseApprovals
+    expect(Object.hasOwn(approvals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+
+    // Only the four desk functions reopen. No migration grants a write on a table, or touches the
+    // five functions that stay paused.
+    const sql = release.migrations.map((name: string) => contents.get(`supabase/migrations/${name}`)?.toString('utf8') ?? '').join('\n')
+    const grants = [...sql.matchAll(/^grant [^;]*;/gim)].map(match => match[0])
+    expect(grants.filter(grant => !/^grant execute on function/i.test(grant))).toEqual([
+      'grant select on table public.platform_fee_bills, public.platform_fee_payments, public.platform_fee_reminders to authenticated;',
+    ])
+    expect(grants.filter(grant => /\banon\b/.test(grant))).toEqual([
+      'grant execute on function public.list_club_logos() to anon, authenticated;'])
+    for (const name of ['create_unpaid_desk_booking', 'create_open_play_session', 'join_open_play_session',
+      'leave_open_play_session', 'cancel_booking_reservation']) expect(sql).not.toContain(`public.${name}(`)
+
+    // Each postflight lists exactly the checks registered for its kind, in order.
+    const names = (file: string) => [...(contents.get(`supabase/verification/${file}`)?.toString('utf8') ?? '')
+      .matchAll(/select \d+, '([a-z0-9_]+)'/g)].map(match => match[1])
+    expect(names('desk_bills_logos_postflight.sql')).toEqual([...checks.deskBillsLogosChecks])
+    expect(names('desk_resume_postflight.sql')).toEqual([...checks.deskResumeChecks])
+    expect(names('platform_fee_weekly_bills_postflight.sql')).toEqual([...checks.platformFeeWeeklyBillsChecks])
+    expect(names('club_confirm_72h_admin_bookings_postflight.sql')).toEqual([...checks.clubConfirm72hChecks])
+    expect(names('club_logos_postflight.sql')).toEqual([...checks.clubLogosChecks])
+    expect(contents.get('supabase/verification/desk_bills_logos_postflight.sql')?.toString('utf8')).toContain('= 61')
   })
 
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {

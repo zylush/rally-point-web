@@ -138,7 +138,7 @@ export function PublicTournamentsPage() {
         ) : error ? (
           <section role="alert" className="notice notice-error space-y-3">
             <p className="text-subtitle font-semibold">{error}</p>
-            <button type="button" onClick={() => void load(false)} className="btn-secondary sm:w-auto! sm:px-5">
+            <button type="button" onClick={() => void load(false)} className="btn-secondary">
               Try again
             </button>
           </section>
@@ -146,7 +146,7 @@ export function PublicTournamentsPage() {
           <section className="card p-6 text-center space-y-3">
             <p className="text-subtitle font-semibold text-ink">{emptyText}</p>
             <p className="text-body text-muted">Clubs add their tournaments here. You can also look up a club and its courts.</p>
-            <Link to="/clubs" className="btn-secondary sm:w-auto! sm:px-6">See all clubs</Link>
+            <Link to="/clubs" className="btn-secondary">See all clubs</Link>
           </section>
         ) : (
           sections.map((section) => (
@@ -226,7 +226,7 @@ export function PublicClubTournamentsPage() {
         back={<Link to="/clubs" className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle"><ChevronLeft size={18} aria-hidden /> All clubs</Link>}
       >
         <p className="text-subtitle text-muted">Check the link, or pick another club from the list.</p>
-        <Link to="/clubs" className="btn-secondary sm:w-auto! sm:px-6">See all clubs</Link>
+        <Link to="/clubs" className="btn-secondary">See all clubs</Link>
       </PublicFrame>
     )
   }
@@ -240,7 +240,7 @@ export function PublicClubTournamentsPage() {
       <div className="space-y-4">
         <Link
           to={`/clubs/${slug}/leaderboard`}
-          className="btn-secondary sm:w-auto! sm:px-6"
+          className="btn-secondary"
         >
           <Trophy size={18} aria-hidden />
           Club leaderboard
@@ -251,7 +251,7 @@ export function PublicClubTournamentsPage() {
         ) : error ? (
           <section role="alert" className="notice notice-error space-y-3">
             <p className="text-subtitle font-semibold">{error}</p>
-            <button type="button" onClick={() => void load(false)} className="btn-secondary sm:w-auto! sm:px-5">
+            <button type="button" onClick={() => void load(false)} className="btn-secondary">
               Try again
             </button>
           </section>
@@ -406,7 +406,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="btn-primary min-h-14 flex-1"
+              className="btn-primary"
             >
               <Plus size={18} aria-hidden />
               New tournament
@@ -414,7 +414,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
           ) : null}
           <Link
             to={`/${role}/leaderboard`}
-            className="btn-secondary min-h-12"
+            className="btn-secondary"
           >
             <Trophy size={18} aria-hidden />
             Leaderboard
@@ -426,7 +426,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
         ) : error ? (
           <section role="alert" className="notice notice-error space-y-3">
             <p className="text-subtitle font-semibold">{error}</p>
-            <button type="button" onClick={() => void load(false)} className="btn-secondary sm:w-auto! sm:px-5">
+            <button type="button" onClick={() => void load(false)} className="btn-secondary">
               Try again
             </button>
           </section>
@@ -724,7 +724,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                   disabled={Boolean(actionBusy)}
                   aria-busy={actionBusy === 'roster'}
                   onClick={() => void saveRoster()}
-                  className="btn-primary min-h-12"
+                  className="btn-primary max-sm:w-full"
                 >
                   <Check size={18} aria-hidden />
                   Save roster
@@ -738,7 +738,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                   type="button"
                   disabled={Boolean(actionBusy)}
                   onClick={startEditingRoster}
-                  className="btn-secondary min-h-12 flex-1"
+                  className="btn-secondary"
                 >
                   <UserPlus size={18} aria-hidden />
                   Edit players
@@ -756,7 +756,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                       'Randomized teams and bracket ready.',
                     )
                   }
-                  className="btn-secondary min-h-12 flex-1"
+                  className="btn-secondary"
                 >
                   <Shuffle size={18} aria-hidden />
                   Randomize teams & bracket
@@ -775,7 +775,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                   'Tournament is live!',
                 )
               }
-              className="btn-primary min-h-14"
+              className="btn-primary"
             >
               <Play size={18} aria-hidden />
               Start tournament
@@ -802,7 +802,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                     type="button"
                     disabled={Boolean(actionBusy)}
                     onClick={() => setConfirmCancel(false)}
-                    className="btn-secondary min-h-12 px-4"
+                    className="btn-secondary"
                   >
                     Keep
                   </button>
@@ -831,7 +831,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
               <Link
                 to={`/board/tv/${clubSlug}?view=tournament&tournament=${tournament.id}`}
                 target="_blank"
-                className="btn-secondary min-h-12 flex-1"
+                className="btn-secondary"
               >
                 <Maximize2 size={16} aria-hidden />
                 TV view
@@ -848,7 +848,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                       'Tournament finished!',
                     )
                   }
-                  className="btn-secondary min-h-12 flex-1"
+                  className="btn-secondary"
                 >
                   <Check size={16} aria-hidden />
                   Finish tournament
@@ -874,7 +874,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
                   type="button"
                   disabled={!latePlayerId || Boolean(actionBusy)}
                   onClick={() => void addLatePlayer()}
-                  className="btn-secondary min-h-12 px-4 shrink-0"
+                  className="btn-secondary shrink-0"
                 >
                   <UserPlus size={16} aria-hidden />
                   Add

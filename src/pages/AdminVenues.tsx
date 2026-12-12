@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { BackButton } from '../components/BackButton'
 import { AppHeader, AppShell, ClosableToast, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
-import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
 import type { Court, CourtInput, CourtPhoto, CourtType, PictureCleanup, Profile, Venue, VenueLocationInput } from '../types'
@@ -31,7 +30,6 @@ interface PhotoActions {
 }
 
 export function AdminVenues() {
-  const { activeClub } = useAuth()
   const [venues, setVenues] = useState<Venue[]>([])
   const [courts, setCourts] = useState<Court[]>([])
   const [staff, setStaff] = useState<Profile[]>([])
@@ -223,13 +221,8 @@ export function AdminVenues() {
 
   return (
     <AppShell role="admin">
-      <AppHeader title="Venues & courts" subtitle="Venues, their courts, and staff access" right={<SignOutButton />} />
+      <AppHeader title="Venues & courts" subtitle="Venues, their courts, and staff access" left={<BackButton />} right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-3 space-y-4">
-        <div className="flex items-center gap-2">
-          <BackButton />
-          <p className="text-sm text-slate-500">{activeClub?.name ?? 'Your club'}</p>
-        </div>
-
         <form className="card p-4 space-y-3" onSubmit={createVenue}>
           <div>
             <h2 className="font-extrabold">Add a venue</h2>
@@ -245,7 +238,7 @@ export function AdminVenues() {
               <input id="venue-slug" className="input" value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="downtown" required />
             </div>
           </div>
-          <button className="btn-primary" type="submit" disabled={busy === 'new-venue'} aria-busy={busy === 'new-venue'}>
+          <button className="btn-primary max-sm:w-full" type="submit" disabled={busy === 'new-venue'} aria-busy={busy === 'new-venue'}>
             {busy === 'new-venue' ? 'Adding…' : 'Add venue'}
           </button>
         </form>
@@ -316,7 +309,7 @@ function VenuesLoading() {
               <SkeletonLine size="subtitle" className="w-1/2" />
               <SkeletonLine size="caption" className="w-3/4" />
             </div>
-            <SkeletonBlock className="h-[54px] w-full rounded-[16px]!" />
+            <SkeletonBlock className="h-[48px] w-40 rounded-[16px]!" />
           </div>
           <div>
             <SkeletonLine size="small" className="w-20" />
@@ -341,13 +334,13 @@ function VenuesLoading() {
                       <SkeletonLine size="subtitle" className="w-24" />
                       <SkeletonLine size="small" className="w-28" />
                     </div>
-                    <SkeletonBlock className="h-[54px] w-[4.5rem] shrink-0 rounded-[16px]!" />
+                    <SkeletonBlock className="h-[48px] w-[112px] shrink-0 rounded-[16px]!" />
                   </div>
                 </div>
               ))}
             </div>
           </div>
-          <SkeletonBlock className="h-[54px] w-full rounded-[16px]!" />
+          <SkeletonBlock className="h-[48px] w-56 max-w-full rounded-[16px]!" />
         </div>
         <div className="card p-4 space-y-3">
           <div>
@@ -497,7 +490,7 @@ function VenueCard({
                   }}
                 />
               ) : (
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-semibold truncate">{court.name}</p>
                     <p className="text-sm text-slate-600">
@@ -508,11 +501,11 @@ function VenueCard({
                       <p className="text-sm text-brand-800">Members {peso(court.member_rate)} per hour</p>
                     ) : null}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="action-row">
                     <CourtStatusPill court={court} />
                     <button
                       type="button"
-                      className="btn-secondary min-w-[4.5rem] text-sm"
+                      className="btn-secondary"
                       onClick={() => { setAdding(false); setEditingId(court.id) }}
                       aria-label={`Edit ${court.name}`}
                     >
@@ -548,7 +541,7 @@ function VenueCard({
           />
         </div>
       ) : (
-        <button type="button" className="btn-secondary w-full" onClick={() => { setEditingId(null); setAdding(true) }}>
+        <button type="button" className="btn-secondary" onClick={() => { setEditingId(null); setAdding(true) }}>
           Add a court to {venue.name}
         </button>
       )}
@@ -617,9 +610,9 @@ function LocationForm({
         For the map pin, open Google Maps, press and hold (or right-click) on the courts, and copy the two numbers shown.
         Leave both empty for no map.
       </p>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="action-row">
         <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
-        <button type="submit" className="btn-primary" disabled={saving} aria-busy={saving}>
+        <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
           {saving ? 'Saving…' : 'Save location'}
         </button>
       </div>
@@ -677,9 +670,9 @@ function HoursForm({
         possible yet. Bookings already made stay.
       </p>
       {invalid ? <p className="text-sm font-semibold text-red-700" role="alert">Closing time must be after opening time.</p> : null}
-      <div className="grid grid-cols-2 gap-2">
+      <div className="action-row">
         <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
-        <button type="submit" className="btn-primary" disabled={saving || invalid} aria-busy={saving}>
+        <button type="submit" className="btn-primary max-sm:w-full" disabled={saving || invalid} aria-busy={saving}>
           {saving ? 'Saving…' : 'Save hours'}
         </button>
       </div>
@@ -835,11 +828,11 @@ function CourtForm({
         Players with an active membership pay the member rate. Leave it empty to charge everyone the hourly rate.
         A new rate applies to bookings made from now on.
       </p>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="action-row">
         <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>
           Cancel
         </button>
-        <button type="submit" className="btn-primary" disabled={saving} aria-busy={saving}>
+        <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
           {saving ? 'Saving…' : court ? 'Save court' : 'Add court'}
         </button>
       </div>

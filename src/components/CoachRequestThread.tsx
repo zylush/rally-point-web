@@ -74,7 +74,7 @@ export function CoachRequestThread({
         </label>
         <textarea id={`coach-message-${request.request_id}`} className="input min-h-24 w-full"
           maxLength={2000} value={body} onChange={(event) => setBody(event.target.value)} required />
-        <button type="submit" className="btn-primary w-full" disabled={busy || !body.trim()}>
+        <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !body.trim()}>
           {busy ? 'Sending…' : 'Send message'}
         </button>
       </form>

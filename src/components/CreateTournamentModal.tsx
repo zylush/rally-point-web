@@ -356,7 +356,7 @@ export function CreateTournamentModal({ open, onClose, onCreate }: CreateTournam
           disabled={saving}
           aria-busy={saving}
           onClick={() => void submit()}
-          className="btn-primary min-h-14"
+          className="btn-primary max-sm:w-full"
         >
           <Check size={18} aria-hidden />
           {saving ? 'Creating…' : 'Create tournament'}

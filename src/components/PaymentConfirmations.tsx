@@ -382,12 +382,12 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
                         <p id={`${reasonId}-error`} className="mt-1 text-sm font-semibold text-red-700">{reasonError}</p>
                       ) : null}
                     </div>
-                    <div className="grid grid-cols-1 gap-2">
+                    <div className="action-row">
                       <button
                         type="submit"
                         disabled={isBusy}
                         aria-busy={isBusy}
-                        className="inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-red-700 px-4 text-base font-extrabold text-white disabled:opacity-60"
+                        className="inline-flex min-h-[52px] max-sm:w-full sm:min-h-[48px] sm:min-w-[144px] items-center justify-center gap-2 rounded-2xl bg-red-700 px-4 text-base font-extrabold text-white disabled:opacity-60"
                       >
                         {isBusy ? (
                           <>
@@ -403,10 +403,10 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
                     </div>
                   </form>
                 ) : (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="action-row">
                     <button
                       type="button"
-                      className="btn-primary"
+                      className="btn-primary max-sm:w-full"
                       disabled={busyId != null}
                       aria-busy={isBusy}
                       onClick={() => confirmReceived(b)}
@@ -421,7 +421,7 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
                         </>
                       )}
                     </button>
-                    <button type="button" className="btn-secondary" disabled={busyId != null} onClick={() => openReject(b)}>
+                    <button type="button" className="btn-secondary max-sm:w-full" disabled={busyId != null} onClick={() => openReject(b)}>
                       <XCircle size={18} aria-hidden /> Not received
                     </button>
                   </div>

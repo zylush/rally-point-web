@@ -125,7 +125,7 @@ export function ResetPasswordPage() {
                 {error.message}
               </p>
             ) : null}
-            <button className="btn-primary" type="submit" disabled={busy} aria-busy={busy}>
+            <button className="btn-primary max-sm:w-full" type="submit" disabled={busy} aria-busy={busy}>
               {busy ? 'Saving…' : 'Save password'}
             </button>
             <button className="btn-secondary" type="button" disabled={busy} onClick={leave}>Cancel</button>

@@ -93,7 +93,7 @@ export function PrivacyAcknowledgement({
                 </p>
                 <button
                   type="button"
-                  className="btn-secondary min-h-12 w-full"
+                  className="btn-secondary"
                   onClick={() => gate.unlock({ focusCheckbox: true })}
                 >
                   Unlock checkbox

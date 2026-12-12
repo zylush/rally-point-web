@@ -55,11 +55,6 @@ export function callName(fullName: string) {
   return words[index] ?? fullName.trim()
 }
 
-/** A peso amount that never breaks between "Php" and the number. */
-export function pesoKeep(amount: number) {
-  return peso(amount).replace(/^Php /, 'Php ')
-}
-
 /** "4 indoor · 2 outdoor", or one of the two; null when the club has no courts with a type. */
 export function courtTypeCounts(indoor: number | null | undefined, outdoor: number | null | undefined) {
   const parts = [
@@ -73,8 +68,8 @@ export function courtTypeCounts(indoor: number | null | undefined, outdoor: numb
 export function rateLines(regular: number | null, member: number | null) {
   if (regular == null) return { regular: 'No courts open for booking yet', member: null }
   return {
-    regular: `From ${pesoKeep(regular)} per hour`,
-    member: member != null && member < regular ? `Members from ${pesoKeep(member)}` : null,
+    regular: `From ${peso(regular)} per hour`,
+    member: member != null && member < regular ? `Members from ${peso(member)}` : null,
   }
 }
 

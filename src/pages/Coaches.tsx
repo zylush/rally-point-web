@@ -8,12 +8,12 @@ import { PublicFrame } from '../components/PublicFrame'
 import { LoadingShapes, SkeletonCard, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
-import { callName, pesoKeep, plural } from '../lib/clubFormat'
+import { callName, plural } from '../lib/clubFormat'
 import { isSafeLink } from '../lib/clubProfile'
 import { useClubLiveRefresh } from '../lib/livePulse'
 import { stagger } from '../lib/motion'
 import type { PublicCoachListing, PublicCoachSlot } from '../types'
-import { fmtDateTime, peso } from '../types'
+import { fmtDateTimeRange, peso } from '../types'
 
 type LessonFilter = '' | 'open' | 'private' | 'group'
 
@@ -463,7 +463,7 @@ export function PublicCoachesPage() {
       {loadError ? (
         <section role="alert" className="notice notice-error space-y-3">
           <p className="text-body font-semibold">{loadError}</p>
-          <button type="button" onClick={() => void load(false)} className="btn-secondary sm:w-auto! sm:px-6">
+          <button type="button" onClick={() => void load(false)} className="btn-secondary">
             Try again
           </button>
         </section>
@@ -481,7 +481,7 @@ export function PublicCoachesPage() {
                 : 'No clubs have listed coaches yet.'}
           </p>
           {shown.length === 0 && filtering ? (
-            <button type="button" onClick={clearFilters} className="btn-secondary sm:w-auto! sm:px-6">
+            <button type="button" onClick={clearFilters} className="btn-secondary">
               Clear filters
             </button>
           ) : null}
@@ -522,7 +522,7 @@ export function PublicCoachesPage() {
                     {coach.club.city ? <p className="-mt-2 text-body text-muted">{coach.club.city}</p> : null}
                     {coach.hourly_rate != null ? (
                       <p className="text-body font-semibold text-brand-700">
-                        {coach.hourly_rate === 0 ? 'Free' : `${pesoKeep(coach.hourly_rate)} per hour`}
+                        {coach.hourly_rate === 0 ? 'Free' : `${peso(coach.hourly_rate)} per hour`}
                       </p>
                     ) : null}
                   </div>
@@ -564,7 +564,7 @@ export function PublicCoachesPage() {
                 {matchingSlots.length > 0 ? (
                   <button
                     type="button"
-                    className="btn-primary sm:w-auto! sm:px-6"
+                    className="btn-primary"
                     onClick={() => {
                       const heading = document.getElementById(`coach-times-${coach.id}`)
                       heading?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
@@ -597,7 +597,7 @@ export function PublicCoachesPage() {
                                 <p className="flex items-center gap-1.5 text-body font-semibold text-ink">
                                   <CalendarDays size={16} aria-hidden />
                                   <span>
-                                    {fmtDateTime(slot.starts_at)} – {fmtDateTime(slot.ends_at)}
+                                    {fmtDateTimeRange(slot.starts_at, slot.ends_at)}
                                   </span>
                                 </p>
                                 <p className="text-body text-muted">
@@ -613,7 +613,7 @@ export function PublicCoachesPage() {
                               <Link
                                 to="/login"
                                 state={{ from: loginFrom }}
-                                className="btn-secondary sm:w-auto! sm:px-5"
+                                className="btn-secondary"
                               >
                                 Sign in to book
                               </Link>
@@ -624,10 +624,10 @@ export function PublicCoachesPage() {
                                 </p>
                               ) : (
                                 <details className="rounded-[10px] border border-line bg-white p-3">
-                                  <summary className="control-feedback flex min-h-12 cursor-pointer items-center justify-between text-body font-semibold text-brand-800">
+                                  <summary className="disclosure-summary text-body font-semibold text-brand-800">
                                     Book this time
                                   </summary>
-                                  <form className="space-y-3 pt-3" onSubmit={(event) => void requestSlot(event, coach, slot)}>
+                                  <form className="form-panel max-w-[560px] space-y-3 pt-3" onSubmit={(event) => void requestSlot(event, coach, slot)}>
                                     {slot.lesson_type === 'group' ? (
                                       <label className="block space-y-1 text-body font-semibold text-ink">
                                         Number of players
@@ -672,7 +672,7 @@ export function PublicCoachesPage() {
                                         }
                                       />
                                     </label>
-                                    <button type="submit" className="btn-primary" disabled={busySlot !== null}>
+                                    <button type="submit" className="btn-primary max-sm:w-full" disabled={busySlot !== null}>
                                       {busySlot === slot.slot_id ? 'Sending booking…' : 'Send booking request'}
                                     </button>
                                   </form>

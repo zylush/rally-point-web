@@ -74,7 +74,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
 
       <Section title="Brinely's payment details" icon={Landmark} description="Club admins see these on their Platform fee page. Leave the QR empty until the client sends it.">
         <PayToLoadNotice load={details} />
-        <form className="grid gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5" onSubmit={savePayTo}>
+        <form className="form-panel form-grid p-4" onSubmit={savePayTo}>
           {([
             ['pay_to_method', 'Online payment method', 60],
             ['pay_to_name', 'Account name', 120],
@@ -86,12 +86,12 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
               <input className="input mt-1" disabled={!details.data} value={payTo?.[key] ?? ''} maxLength={max} onChange={(event) => payTo && setDraft({ ...payTo, [key]: event.target.value })} />
             </label>
           ))}
-          <label className="label sm:col-span-2">
+          <label className="label col-span-full">
             Instructions (optional)
             <input className="input mt-1" disabled={!details.data} value={payTo?.instructions ?? ''} maxLength={500} onChange={(event) => payTo && setDraft({ ...payTo, instructions: event.target.value })} />
           </label>
-          <div className="sm:col-span-2">
-            <button type="submit" className="btn-secondary min-h-12" disabled={!details.data}>Save payment details</button>
+          <div className="col-span-full">
+            <button type="submit" className="btn-secondary max-sm:w-full" disabled={!details.data}>Save payment details</button>
           </div>
         </form>
       </Section>
@@ -119,7 +119,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-body font-semibold text-ink">{row.club_name}</p>
-                    <p className="text-caption text-muted">
+                    <p className="text-body text-muted">
                       {feeWeekLabel(row.week_start, row.week_end)} · {row.booking_count} online {row.booking_count === 1 ? 'booking' : 'bookings'} · due {feeDueLabel(row.due_on)}
                     </p>
                   </div>
@@ -131,7 +131,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                   {row.is_overdue ? <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-red-800">Overdue</span> : null}
                 </p>
                 {row.payment_reference ? (
-                  <p className="text-caption text-slate-600">
+                  <p className="text-body wrap-anywhere text-slate-600">
                     Reference <b>{row.payment_reference}</b>
                     {row.payment_submitted_at ? ` · sent ${fmtDateTime(row.payment_submitted_at)}` : ''}
                     {row.payment_note ? ` · “${row.payment_note}”` : ''}
@@ -143,12 +143,12 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                 <div className="flex flex-wrap gap-2">
                   {row.status === 'payment_sent' && row.payment_id ? (
                     <>
-                      <button type="button" className="btn-primary min-h-12" onClick={() => void run(() => platformFeeApi.decidePayment(row.payment_id!, true), `${row.club_name}: marked Paid.`)}>
+                      <button type="button" className="btn-primary" onClick={() => void run(() => platformFeeApi.decidePayment(row.payment_id!, true), `${row.club_name}: marked Paid.`)}>
                         Approve, mark Paid
                       </button>
                       <button
                         type="button"
-                        className="btn-secondary min-h-12"
+                        className="btn-secondary"
                         onClick={() => {
                           const reason = askReason('Why is this payment not approved? The club admins will see this.')
                           if (reason !== null) void run(() => platformFeeApi.decidePayment(row.payment_id!, false, reason), `${row.club_name}: payment not approved.`)
@@ -161,7 +161,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                   {row.is_closed ? (
                     <button
                       type="button"
-                      className="btn-secondary min-h-12"
+                      className="btn-secondary"
                       onClick={() => {
                         const reason = askReason('Why reopen this week? This is recorded in the audit log.')
                         if (reason !== null) void run(() => platformFeeApi.reopenWeek(row.id, reason), 'Week reopened.')
@@ -172,7 +172,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                   ) : (
                     <button
                       type="button"
-                      className="btn-secondary min-h-12"
+                      className="btn-secondary"
                       onClick={() => {
                         const reason = askReason('Close this week with nothing more owed? Give the reason (recorded in the audit log).')
                         if (reason !== null) void run(() => platformFeeApi.closeWeek(row.id, reason), 'Week closed. Nothing more is owed on it.')

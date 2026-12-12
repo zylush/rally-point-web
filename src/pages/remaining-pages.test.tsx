@@ -564,7 +564,7 @@ describe('member booking and pass pages', () => {
       expect(screen.getByText('Php 515.00', { selector: 'dd' })).toHaveClass('text-ok')
       expect(screen.queryByText(/Super Admin earns/i)).not.toBeInTheDocument()
       expect(screen.getByText(/Open GCash and scan the QR code, or send the money to the number shown/)).toBeInTheDocument()
-      expect(screen.getByText((_, element) => element?.tagName === 'LI' && element.textContent === 'Pay exactly Php 515.00.')).toBeInTheDocument()
+      expect(screen.getByText((_, element) => element?.tagName === 'LI' && element.textContent === 'Pay exactly Php\u00a0515.00.')).toBeInTheDocument()
       expect(screen.getByText('Time left to pay')).toBeInTheDocument()
       expect(screen.queryByText(/Demo checkout/)).not.toBeInTheDocument()
 

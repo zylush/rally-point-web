@@ -110,7 +110,7 @@ export function PlatformAnalyticsView() {
       {error ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-800">
           {error}
-          <button type="button" className="btn-secondary min-h-12 w-auto! px-4" onClick={() => void load(period)}>
+          <button type="button" className="btn-secondary" onClick={() => void load(period)}>
             Try again
           </button>
         </div>

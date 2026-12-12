@@ -192,7 +192,7 @@ export function MemberAccount() {
 
         <section className="border-t border-slate-200 pt-4">
           <p className="text-body text-slate-600 mb-2">Finished for now?</p>
-          <SignOutAction className="control-feedback min-h-14 w-full rounded-2xl border-2 border-red-200 bg-white px-4 text-subtitle font-semibold text-red-800 inline-flex items-center justify-center gap-2">
+          <SignOutAction className="control-feedback min-h-14 max-w-full rounded-2xl border-2 border-red-200 bg-white px-4 text-subtitle font-semibold text-red-800 inline-flex items-center justify-center gap-2">
             Log out
           </SignOutAction>
         </section>
@@ -266,7 +266,7 @@ function ProfileCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToa
       </div>
 
       {editing ? (
-        <form className="space-y-3" onSubmit={(event) => void save(event)} noValidate>
+        <form className="form-panel max-w-[480px] space-y-3" onSubmit={(event) => void save(event)} noValidate>
           <div>
             <label className="label" htmlFor="account-full-name">Full name</label>
             <input
@@ -293,19 +293,19 @@ function ProfileCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToa
             />
             <p id="account-nickname-hint" className="text-caption text-slate-500 mt-1">What you like to be called in the app.</p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="action-row">
             <button type="button" className="btn-secondary" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
-            <button type="submit" className="btn-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
+            <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
           </div>
         </form>
       ) : (
-        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+        <div className="action-row">
           <button type="button" className="btn-secondary" onClick={startEditing}>
             <Pencil size={18} aria-hidden /> Edit name
           </button>
           <PickPhotos label={photoBusy ? 'Saving photo…' : user.photo_path ? 'Change photo' : 'Add photo'} disabled={photoBusy} onPick={(files) => void changePhoto(files[0])} />
           {user.photo_path ? (
-            <button type="button" className="btn-secondary min-[360px]:col-span-2" onClick={() => void changePhoto(null)} disabled={photoBusy}>
+            <button type="button" className="btn-secondary" onClick={() => void changePhoto(null)} disabled={photoBusy}>
               <Trash2 size={18} aria-hidden /> Remove photo
             </button>
           ) : null}
@@ -359,7 +359,7 @@ function ClubMembershipCard({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2">
+      <div className="action-row">
         <Link to={`/member/pass?club=${encodeURIComponent(pass.club_id)}`} className="btn-secondary">
           <QrCode size={18} aria-hidden /> Show my QR
         </Link>

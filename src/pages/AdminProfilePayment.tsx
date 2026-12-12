@@ -25,7 +25,7 @@ export function PaymentCard({
       <SectionTitle id="profile-payment" hint="Players pay you directly. bRineLy does not receive or check these payments.">
         How players pay you
       </SectionTitle>
-      <form className="space-y-3" onSubmit={onSaveNote}>
+      <form className="form-panel max-w-[560px] space-y-3" onSubmit={onSaveNote}>
         <TextArea id="profile-payment-note" label="Payment note" value={note} onChange={onNoteChange} max={600} rows={3}
           placeholder="Example: Pay at the desk, or send by GCash and show the receipt when you arrive." />
         <SaveButton busy={busy} name="payment-note">Save payment note</SaveButton>
@@ -64,14 +64,14 @@ export function PaymentCard({
                   <p className="text-xs text-slate-500">No QR code. Add a screenshot of your QR code so players can scan it.</p>
                 )}
                 {busy === `qr:${method.id}` ? <p className="text-sm font-semibold text-brand-800" role="status">Saving the QR code…</p> : null}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="action-row">
                   <PickPhotos
                     label={method.qr_url ? 'Change QR code' : 'Add QR code'}
                     disabled={busy !== null}
                     onPick={(files) => void run(`qr:${method.id}`, async () => fileNote(await api.setClubPaymentQr(method.id, files[0])), 'QR code saved')}
                   />
                   {method.qr_url ? (
-                    <button type="button" className="btn-secondary text-sm" disabled={busy !== null}
+                    <button type="button" className="btn-secondary" disabled={busy !== null}
                       onClick={() => {
                         if (!window.confirm(`Remove the ${method.label} QR code?`)) return
                         void run(`qr:${method.id}`, async () => fileNote(await api.setClubPaymentQr(method.id, null)), 'QR code removed')
@@ -112,7 +112,7 @@ export function PaymentCard({
           />
         </div>
       ) : methods.length < MAX_CLUB_PAYMENT_METHODS ? (
-        <button type="button" id="pay-add" className="btn-secondary w-full" onClick={() => open('new', 'pay-add', 'profile-payment')}>
+        <button type="button" id="pay-add" className="btn-secondary" onClick={() => open('new', 'pay-add', 'profile-payment')}>
           Add a payment method
         </button>
       ) : null}
@@ -152,7 +152,7 @@ function PaymentMethodForm({
   }
 
   return (
-    <form ref={formRef} className="space-y-3" onSubmit={submit} aria-label={method ? `Edit ${method.label}` : 'Add a payment method'}>
+    <form ref={formRef} className="form-panel max-w-[560px] space-y-3" onSubmit={submit} aria-label={method ? `Edit ${method.label}` : 'Add a payment method'}>
       <TextField id={`${prefix}-label`} label="Name" value={label} onChange={setLabel} placeholder="GCash" max={40} required list="payment-labels" />
       <TextField id={`${prefix}-account-name`} label="Account name (optional)" value={accountName} onChange={setAccountName} placeholder="Rally Point Gensan" max={80} />
       <TextField id={`${prefix}-account-number`} label="Number (optional)" value={accountNumber} onChange={setAccountNumber} placeholder="0917 123 4567" max={60} />

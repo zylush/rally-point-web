@@ -74,7 +74,7 @@ function Hero() {
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Club name or city"
             />
-            <button type="submit" className="btn-primary sm:w-auto! sm:shrink-0 sm:px-6">
+            <button type="submit" className="btn-primary max-sm:w-full sm:shrink-0">
               Find a court
             </button>
           </div>
@@ -164,7 +164,7 @@ function HomeClubs() {
         {failed ? (
           <div role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-3">
             <p className="text-body font-semibold">Could not load clubs</p>
-            <button type="button" onClick={retry} className="btn-secondary sm:w-auto! sm:px-6">
+            <button type="button" onClick={retry} className="btn-secondary">
               Try again
             </button>
           </div>

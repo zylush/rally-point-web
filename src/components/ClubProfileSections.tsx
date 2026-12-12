@@ -4,8 +4,8 @@ import { Link } from 'react-router-dom'
 import { Photo } from './Photo'
 import { stagger } from '../lib/motion'
 import { addonPriceLabel, amenityLabel, isSafeLink } from '../lib/clubProfile'
-import type { PublicClubProfile } from '../types'
-import { PLAIN_EMAIL, callName, clubContactLinks, pesoKeep } from '../lib/clubFormat'
+import { peso, type PublicClubProfile } from '../types'
+import { PLAIN_EMAIL, callName, clubContactLinks } from '../lib/clubFormat'
 
 /**
  * The parts of a club page that come from the club's business profile. Every
@@ -169,7 +169,7 @@ export function ClubCoachesCard({ clubSlug, profile, index }: { clubSlug?: strin
                 <p className="text-subtitle font-semibold text-ink">{coach.full_name}</p>
                 {coach.headline ? <p className="text-subtitle font-normal text-muted">{coach.headline}</p> : null}
                 {coach.hourly_rate != null ? (
-                  <p className="text-subtitle font-semibold text-ink">{coach.hourly_rate === 0 ? 'Free' : `${pesoKeep(coach.hourly_rate)} per hour`}</p>
+                  <p className="text-subtitle font-semibold text-ink">{coach.hourly_rate === 0 ? 'Free' : `${peso(coach.hourly_rate)} per hour`}</p>
                 ) : null}
               </div>
             </div>
@@ -190,7 +190,7 @@ export function ClubCoachesCard({ clubSlug, profile, index }: { clubSlug?: strin
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-subtitle font-normal text-muted">Arrange lessons with the coach or the club.</p>
         {clubSlug ? (
-          <Link to={`/coaches?club=${encodeURIComponent(clubSlug)}`} className="btn-secondary sm:w-auto! sm:px-6">
+          <Link to={`/coaches?club=${encodeURIComponent(clubSlug)}`} className="btn-secondary">
             See lesson times
           </Link>
         ) : null}

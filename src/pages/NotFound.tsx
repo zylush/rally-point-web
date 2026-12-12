@@ -12,15 +12,15 @@ export function NotFoundPage() {
       <div className="flex flex-wrap gap-3">
         {/* Staff and admins have a desk to go back to; players and members use the public site. */}
         {user && user.role !== 'member' ? (
-          <Link to={homeFor(user.role)} className="btn-primary w-auto! px-6">
+          <Link to={homeFor(user.role)} className="btn-primary">
             Go to my home
           </Link>
         ) : (
-          <Link to="/" className="btn-primary w-auto! px-6">
+          <Link to="/" className="btn-primary">
             Go to the home page
           </Link>
         )}
-        <Link to="/clubs" className="btn-secondary w-auto! px-6">
+        <Link to="/clubs" className="btn-secondary">
           Find a court
         </Link>
       </div>

@@ -229,9 +229,9 @@ export function HelpPage() {
               <span role="heading" aria-level={2}>Ask a question or submit an inquiry</span>
             </summary>
             <p className="text-body text-slate-600 mt-1">Send the details so the right admin team can follow up.</p>
-            <form className="mt-4 space-y-3" onSubmit={(event) => void submit(event)}>
+            <form className="form-panel mt-4 max-w-[600px] space-y-3" onSubmit={(event) => void submit(event)}>
               <label className="label" htmlFor="inquiry-category">Category</label>
-              <select id="inquiry-category" className="input" value={category} onChange={(event) => setCategory(event.target.value as InquiryCategory)}>
+              <select id="inquiry-category" className="input sm:max-w-[320px]" value={category} onChange={(event) => setCategory(event.target.value as InquiryCategory)}>
                 <option value="booking">Booking or schedule</option>
                 <option value="membership">Membership</option>
                 <option value="payment">Payment</option>
@@ -242,7 +242,7 @@ export function HelpPage() {
               <input id="inquiry-subject" className="input" value={subject} onChange={(event) => setSubject(event.target.value)} required maxLength={120} />
               <label className="label" htmlFor="inquiry-message">Your question or details</label>
               <textarea id="inquiry-message" className="input min-h-32" value={message} onChange={(event) => setMessage(event.target.value)} required maxLength={2000} />
-              <button type="submit" className="btn-primary w-full" disabled={saving}>
+              <button type="submit" className="btn-primary max-sm:w-full" disabled={saving}>
                 <Send size={18} aria-hidden /> {saving ? 'Sending…' : 'Send inquiry'}
               </button>
             </form>
@@ -497,7 +497,7 @@ function AdminInquiryCard({
         ) : null}
         <button
           type="button"
-          className="btn-primary"
+          className="btn-primary max-sm:w-full"
           disabled={saving || !changed}
           onClick={() => onSave({ status, response: hasNewResponse ? response.trim() : undefined })}
         >

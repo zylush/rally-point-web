@@ -75,7 +75,7 @@ export function GalleryCard({ index, gallery, busy, run }: { index: number; gall
       )}
       {progress ? <p className="text-sm font-semibold text-brand-800" role="status">{progress}</p> : null}
       {room > 0 ? (
-        <div className="space-y-2">
+        <div className="form-panel max-w-[560px] space-y-2">
           <TextField id="gallery-caption" label="Caption for the next photos (optional)" value={caption} onChange={setCaption} placeholder="Our six indoor courts" max={120} />
           {problem ? <p className="text-sm font-semibold text-red-700" role="alert">{problem}</p> : null}
           <PickPhotos label={gallery.length ? 'Add more photos' : 'Add photos'} multiple disabled={busy !== null} onPick={(files) => void add(files)} />

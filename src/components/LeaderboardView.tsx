@@ -402,7 +402,7 @@ function VoidMatchDialog({
           />
         </div>
         {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
-        <div className="grid grid-cols-2 gap-3 pt-1">
+        <div className="action-row pt-1">
           <button
             ref={cancelRef}
             type="button"
@@ -659,7 +659,7 @@ export function LeaderboardView({
         <section role="alert" className={`rounded-2xl border p-4 space-y-3 ${dark ? 'border-red-500/40 bg-red-950/50 text-red-100' : 'notice notice-error'}`}>
           <p className="text-body font-semibold">{error}</p>
           {onRetry ? (
-            <button type="button" onClick={onRetry} className="btn-secondary sm:w-auto! sm:px-6">
+            <button type="button" onClick={onRetry} className="btn-secondary">
               Try again
             </button>
           ) : null}
@@ -817,7 +817,7 @@ export function ClubLeaderboardPreviewCard({
 
       <Link
         to={`/clubs/${clubSlug}/leaderboard`}
-        className="btn-secondary sm:w-auto! sm:px-6"
+        className="btn-secondary"
       >
         <span>{topFive.length > 0 ? 'See full leaderboard' : 'Open leaderboard'}</span>
         <ChevronRight size={16} aria-hidden />

@@ -912,7 +912,7 @@ describe('checkout', () => {
 
       expect(await screen.findByText('Court Php 500.00 + Php 15.00 service fee')).toBeInTheDocument()
       await user.click(await screen.findByRole('button', { name: /^12:00 PM/ }))
-      await user.click(screen.getByRole('button', { name: /^Continue to payment · Php 515\.00$/ }))
+      await user.click(screen.getByRole('button', { name: /^Continue to payment · Php\u00a0515\.00$/ }))
       expect(await screen.findByText('Checkout')).toBeInTheDocument()
       expect(screen.getByText('Court booking fee (1 hour)')).toBeInTheDocument()
       expect(screen.getByText('Service fee')).toBeInTheDocument()

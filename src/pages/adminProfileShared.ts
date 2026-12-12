@@ -15,8 +15,8 @@ export const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}
 export const fileNote = (cleanup: PictureCleanup) =>
   cleanup.fileLeftBehind ? 'The old picture file could not be deleted, so it may still open from its old link.' : undefined
 
-export const linkStyle = 'inline-flex min-h-12 items-center text-sm font-semibold text-brand-800 underline'
-export const removeStyle = 'inline-flex min-h-12 items-center text-sm font-semibold text-red-700 underline'
+export const linkStyle = 'inline-flex min-h-12 min-w-12 items-center text-sm font-semibold text-brand-800 underline'
+export const removeStyle = 'inline-flex min-h-12 min-w-12 items-center text-sm font-semibold text-red-700 underline'
 
 /** A number field's text as a number, or null when empty. */
 export function asNumber(value: string | null) {

@@ -56,6 +56,7 @@ const apiMock = vi.hoisted(() => ({
   listCourts: vi.fn(),
   playingSessions: vi.fn(),
   createRental: vi.fn(),
+  addMemberToSession: vi.fn(),
   extendSession: vi.fn(),
   endSession: vi.fn(),
   createWalkIn: vi.fn(),
@@ -356,6 +357,112 @@ describe('admin pages', () => {
     await user.click(screen.getByRole('button', { name: 'Create member' }))
     expect(apiMock.saveMember).toHaveBeenLastCalledWith(expect.objectContaining({ full_name: 'New Admin Member' }))
     expect(await screen.findByText('Members list')).toBeInTheDocument()
+  })
+
+  it('keeps a failed guest rental and saves it once through refresh without a member', async () => {
+    const user = userEvent.setup()
+    const rental = deferred<CourtSession>()
+    const refresh = deferred<CourtSession[]>()
+    apiMock.createRental.mockRejectedValueOnce(new Error('Court is occupied')).mockReturnValueOnce(rental.promise)
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await screen.findByRole('button', { name: '+1h' })
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    expect(screen.getByLabelText('Court')).toHaveValue(court.id)
+    const customer = screen.getByLabelText(/Member/)
+    expect(customer).toHaveValue('')
+    await user.selectOptions(customer, member.id)
+    await user.type(screen.getByLabelText('Guest name'), 'Alex')
+    expect(customer).toHaveValue('')
+    const hours = screen.getByLabelText('Hours')
+    const start = screen.getByRole('button', { name: 'Start rental' })
+    await user.clear(hours)
+    await user.type(hours, '5')
+    await user.click(start)
+    expect(apiMock.createRental).not.toHaveBeenCalled()
+    await user.clear(hours)
+    await user.type(hours, '4')
+    expect(screen.getByText(/Alex · Court B/)).toHaveTextContent('4 hours')
+    expect(screen.getByText(/Regular rate/)).toHaveTextContent('Php 500.00')
+    expect(screen.getByText(/Total/)).toHaveTextContent('Php 2,000.00')
+    await user.click(start)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Court is occupied')
+    expect(screen.getByLabelText('Guest name')).toHaveValue('Alex')
+    expect(hours).toHaveValue(4)
+    apiMock.playingSessions.mockReturnValueOnce(refresh.promise)
+    act(() => { start.click(); start.click() })
+    expect(apiMock.createRental).toHaveBeenCalledTimes(2)
+    expect(apiMock.createRental).toHaveBeenLastCalledWith(expect.objectContaining({
+      court_id: court.id, venue_id: venue.id, member_id: undefined, guest_name: 'Alex', hours: 4,
+    }))
+    expect(start).toHaveAttribute('aria-busy', 'true')
+    await act(async () => { rental.resolve(session) })
+    expect(start).toBeDisabled()
+    await act(async () => { refresh.resolve([session]) })
+    expect(screen.getByRole('status')).toHaveTextContent('Court rental started')
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    expect(screen.getByLabelText('Guest name')).toHaveValue('')
+    expect(screen.getByLabelText(/Member/)).toHaveValue('')
+  })
+
+  it('switches from guest to member, previews the member charge and resets after saving', async () => {
+    const user = userEvent.setup()
+    apiMock.listMembers.mockResolvedValue([{ ...member, expiry_date: '2099-01-01' }])
+    apiMock.listCourts.mockResolvedValue([{ ...court, member_rate: 400 }])
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    await user.type(screen.getByLabelText('Guest name'), 'Alex')
+    await user.selectOptions(screen.getByLabelText(/Member/), member.id)
+    expect(screen.getByLabelText('Guest name')).toHaveValue('')
+    expect(screen.getByText(/Mia Member · Court B/)).toHaveTextContent('1 hour')
+    expect(screen.getByText(/Member rate/)).toHaveTextContent('Php 400.00')
+    expect(screen.getByText(/Total/)).toHaveTextContent('Php 400.00')
+    screen.getByRole('button', { name: 'Start rental' }).focus()
+    await user.keyboard('{Enter}')
+    expect(apiMock.createRental).toHaveBeenCalledWith(expect.objectContaining({
+      court_id: court.id, member_id: member.id, guest_name: undefined, hours: 1,
+    }))
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    expect(screen.getByLabelText(/Member/)).toHaveValue('')
+  })
+
+  it.each([
+    ['+1h', 'extendSession', 'Extending…', 'Extended +1 hour'],
+    ['End', 'endSession', 'Ending…', 'Session ended'],
+    ['Save member', 'addMemberToSession', 'Saving…', 'Member added to court'],
+  ] as const)('locks the session while %s saves and refreshes', async (label, method, busy, success) => {
+    const user = userEvent.setup()
+    const save = deferred<CourtSession>()
+    const refresh = deferred<CourtSession[]>()
+    apiMock[method].mockReturnValueOnce(save.promise)
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await screen.findByRole('button', { name: '+1h' })
+    if (method === 'addMemberToSession') {
+      await user.click(screen.getByRole('button', { name: 'Add member' }))
+      await user.selectOptions(screen.getByLabelText('Member'), members[1].id)
+    }
+    apiMock.playingSessions.mockReturnValueOnce(refresh.promise)
+    const button = screen.getByRole('button', { name: label })
+    act(() => { button.click(); button.click() })
+    expect(apiMock[method]).toHaveBeenCalledOnce()
+    expect(button).toHaveAccessibleName(busy)
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toBeDisabled()
+    await act(async () => { save.resolve(session) })
+    expect(button).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Extend' }))
+    expect(screen.getByRole('button', { name: /Court B/ })).toBeDisabled()
+    await act(async () => { refresh.resolve([session]) })
+    expect(screen.getByRole('status')).toHaveTextContent(success)
+    expect(screen.getByRole('button', { name: /Court B/ })).toBeEnabled()
+  })
+
+  it('confirms a saved hour even when the floor cannot refresh', async () => {
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    const extend = await screen.findByRole('button', { name: '+1h' })
+    apiMock.playingSessions.mockRejectedValueOnce(new Error('Offline'))
+    await userEvent.setup().click(extend)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/hour was added.*could not refresh/i)
+    expect(screen.queryByRole('button', { name: '+1h' })).not.toBeInTheDocument()
   })
 
   it('covers floor operations across rent, extend, walk-in, check-in, and playing tabs', async () => {

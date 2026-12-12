@@ -6,6 +6,7 @@ import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
+import { deskRentalRate } from '../lib/deskRental'
 import { stagger } from '../lib/motion'
 import { isDemoMode } from '../lib/supabase'
 import type { CheckIn, CheckInMember, Court, CourtSession, Member, Venue } from '../types'
@@ -508,21 +509,48 @@ type DeskAction = keyof typeof deskSuccess
 export function StaffCourts() {
   const { user } = useAuth()
   const { venues, venueId, setVenueId, loading: venueLoading, error: venueError } = useStaffVenues(user?.id)
+  return (
+    <CourtDesk role="staff" venueId={venueId} OtherTabs={StaffDeskTabs}>
+      <VenueControl venues={venues} venueId={venueId} onChange={setVenueId} />
+      {venueError ? <section className="card p-4 text-sm text-red-600" role="alert">{venueError}</section> : null}
+      {!venueLoading && !venueError && !venueId ? <section className="card p-4 text-sm text-slate-500">No assigned venue.</section> : null}
+    </CourtDesk>
+  )
+}
+
+type DeskTab = 'rent' | 'playing' | 'extend' | 'walkin' | 'checkin'
+type DeskMessage = { text: string; error?: 'desk' | 'walkin' }
+export type DeskTabProps = {
+  tab: DeskTab
+  venueId: string
+  courts: Court[]
+  members: Member[]
+  setMsg: (message: DeskMessage) => void
+}
+
+export function CourtDesk({ role, venueId, OtherTabs, children }: {
+  role: 'staff' | 'admin'
+  venueId: string
+  OtherTabs: React.ComponentType<DeskTabProps>
+  children: React.ReactNode
+}) {
+  const { user } = useAuth()
+  const admin = role === 'admin'
   const [courts, setCourts] = useState<Court[]>([])
   const [sessions, setSessions] = useState<CourtSession[]>([])
   const [members, setMembers] = useState<Member[]>([])
   const [courtId, setCourtId] = useState('')
   const [memberId, setMemberId] = useState('')
   const [guest, setGuest] = useState('')
-  const [hours, setHours] = useState(1)
-  const [msg, setMsg] = useState<{ text: string; error?: 'desk' | 'walkin' } | null>(null)
+  const [hours, setHours] = useState<number | ''>(1)
+  const [addSessionId, setAddSessionId] = useState<string | null>(null)
+  const [addMemberId, setAddMemberId] = useState('')
+  const [msg, setMsg] = useState<DeskMessage | null>(null)
   const pendingRef = useRef(new Map<string, DeskAction>())
   const [pending, setPending] = useState(new Map<string, DeskAction>())
   const refreshRef = useRef<Promise<boolean | undefined> | null>(null)
   const savedActions = useRef(new Set<DeskAction>())
-  const [tab, setTab] = useState<'rent' | 'playing' | 'extend' | 'walkin'>('playing')
-  const [addSessionId, setAddSessionId] = useState<string | null>(null)
-  const [addMemberId, setAddMemberId] = useState('')
+  const [tab, setTab] = useState<DeskTab>('playing')
   const [loadError, setLoadError] = useState<string | null>(null)
   const currentVenueRef = useRef(venueId)
   currentVenueRef.current = venueId
@@ -534,14 +562,6 @@ export function StaffCourts() {
     return () => clearTimeout(timer)
   }, [msg])
 
-  const sessionPlayers = (session: CourtSession) => {
-    const fallbackPlayers = [
-      session.member ? { full_name: session.member.full_name } : null,
-      session.guest_name ? { full_name: session.guest_name } : null,
-    ].filter(Boolean) as Array<{ full_name: string }>
-    return (session.players?.length ? session.players : fallbackPlayers).map((player) => player.full_name)
-  }
-
   const reload = useCallback(async (action?: DeskAction) => {
     if (!venueId || currentVenueRef.current !== venueId) return
     const request = ++requestRef.current
@@ -552,14 +572,13 @@ export function StaffCourts() {
       const [c, s, m] = await Promise.all([
         api.listCourts(venueId),
         api.playingSessions(venueId),
-        loadStaffRoster(),
+        role === 'admin' ? api.listMembers() : loadStaffRoster(),
       ])
       if (request !== requestRef.current || currentVenueRef.current !== venueId) return
       setCourts(c)
       setSessions(s)
       setMembers(m)
-      if (c[0]) setCourtId((current) => current || c.find((x) => x.status === 'available')?.id || c[0].id)
-      if (m[0]) setMemberId((current) => current || m[0].id)
+      setCourtId((current) => c.find((x) => x.id === current)?.id ?? c.find((x) => x.status === 'available')?.id ?? c[0]?.id ?? '')
       return true
     } catch (cause) {
       if (request !== requestRef.current || currentVenueRef.current !== venueId) return
@@ -577,7 +596,7 @@ export function StaffCourts() {
     } finally {
       if (request === requestRef.current) savedActions.current.clear()
     }
-  }, [venueId])
+  }, [venueId, role])
 
   useEffect(() => {
     requestRef.current += 1
@@ -585,6 +604,9 @@ export function StaffCourts() {
     setSessions([])
     setMembers([])
     setCourtId('')
+    setMemberId('')
+    setGuest('')
+    setAddSessionId(null)
     setLoadError(null)
     if (venueId) void reload()
     return () => { requestRef.current += 1 }
@@ -608,7 +630,11 @@ export function StaffCourts() {
         loaded = await refresh
       }
       if (currentVenueRef.current !== venueId) return
-      if (action === 'rent') setTab('playing')
+      if (action === 'rent') {
+        setMemberId('')
+        setGuest('')
+        setTab('playing')
+      }
       if (action === 'add') setAddSessionId((current) => current === key ? null : current)
       if (loaded) setMsg((current) => current?.error ? current : { text: deskSuccess[action] })
     } catch (err) {
@@ -619,14 +645,21 @@ export function StaffCourts() {
     }
   }
 
+  const starting = pending.has('rent')
+  const court = courts.find((c) => c.id === courtId)
+  const member = members.find((m) => m.id === memberId)
+  const validHours = hours !== '' && Number.isInteger(hours) && hours >= 1 && hours <= 4
+  const price = court && court.status !== 'maintenance' && (!memberId || member) ? deskRentalRate(court, member) : null
+  const canRent = !!venueId && !!price && validHours
+
   function rent(e: FormEvent) {
     e.preventDefault()
-    if (!venueId || !courtId) return
+    if (!canRent) return
     void runDeskAction('rent', 'rent', () => api.createRental({
       court_id: courtId,
       venue_id: venueId,
       member_id: memberId || undefined,
-      guest_name: guest || undefined,
+      guest_name: memberId ? undefined : guest.trim() || undefined,
       hours,
       created_by: user?.id,
     }))
@@ -646,46 +679,28 @@ export function StaffCourts() {
     return runDeskAction(sessionId, 'end', () => api.endSession(sessionId))
   }
 
-  const [wiName, setWiName] = useState('')
-  const [wiPhone, setWiPhone] = useState('')
-  const [wiPurpose, setWiPurpose] = useState('Day pass')
-  const [wiAmount, setWiAmount] = useState(350)
-
-  async function walkIn(e: FormEvent) {
-    e.preventDefault()
-    if (!venueId) return
-    try {
-      await api.createWalkIn({
-        full_name: wiName,
-        phone: wiPhone,
-        purpose: wiPurpose,
-        amount: wiAmount,
-        venue_id: venueId,
-        created_by: user?.id,
-      })
-      setMsg({ text: 'Walk-in registered' })
-      setWiName('')
-      setWiPhone('')
-    } catch (err) {
-      setMsg({ text: err instanceof Error ? err.message : 'Failed', error: 'walkin' })
-    }
+  const sessionPlayers = (session: CourtSession) => {
+    const fallbackPlayers = [
+      session.member ? { full_name: session.member.full_name } : null,
+      session.guest_name ? { full_name: session.guest_name } : null,
+    ].filter(Boolean) as Array<{ full_name: string }>
+    return (session.players?.length ? session.players : fallbackPlayers).map((player) => player.full_name)
   }
 
   return (
-    <AppShell role="staff">
-      <AppHeader title="Court ops" subtitle="Rent · play · extend" right={<SignOutButton />} />
+    <AppShell role={role}>
+      <AppHeader title={admin ? 'Floor ops' : 'Court ops'} subtitle={admin ? 'Check-in · courts · walk-in' : 'Rent · play · extend'} right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-3 space-y-3">
-        <VenueControl venues={venues} venueId={venueId} onChange={setVenueId} />
-        {venueError ? <section className="card p-4 text-sm text-red-600">{venueError}</section> : null}
+        {children}
         {loadError ? <section className="card p-4 text-sm text-red-600" role="alert">{loadError}</section> : null}
-        {!venueLoading && !venueError && !venueId ? <section className="card p-4 text-sm text-slate-500">No assigned venue.</section> : null}
-        <div className="text-tabs text-tabs-fill" role="group" aria-label="Court ops">
+        <div className="text-tabs text-tabs-fill" role="group" aria-label={admin ? 'Floor ops' : 'Court ops'}>
           {(
             [
               ['playing', 'Playing'],
               ['rent', 'Rent'],
               ['extend', 'Extend'],
               ['walkin', 'Walk-in'],
+              ...(admin ? [['checkin', 'Check-in'] as const] : []),
             ] as const
           ).map(([k, label]) => (
             <button
@@ -702,7 +717,7 @@ export function StaffCourts() {
         {tab === 'playing' ? (
           <section className="card p-4">
             <h2 className="font-extrabold mb-2 flex items-center gap-2">
-              <Clock3 size={18} /> Live court sessions
+              <Clock3 size={18} /> {admin ? 'Currently playing' : 'Live court sessions'}
             </h2>
             {loadError ? null : sessions.length === 0 ? (
               <p className="text-sm text-slate-500">No live sessions.</p>
@@ -724,6 +739,7 @@ export function StaffCourts() {
                           <select
                             id={`add-member-${s.id}`}
                             className="input"
+                            required
                             value={addMemberId}
                             disabled={pending.has(s.id)}
                             onChange={(e) => setAddMemberId(e.target.value)}
@@ -757,7 +773,7 @@ export function StaffCourts() {
                         onClick={() => {
                           if (pendingRef.current.has(s.id)) return
                           setAddSessionId(s.id)
-                          setAddMemberId(members[0]?.id ?? '')
+                          setAddMemberId('')
                         }}
                       >
                         Add member
@@ -781,18 +797,21 @@ export function StaffCourts() {
         {tab === 'rent' ? (
           <form className="card p-4 space-y-3" onSubmit={rent}>
             <div>
-              <label className="label">Court</label>
-              <select className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
+              <label className="label" htmlFor="rental-court">Court</label>
+              <select id="rental-court" className="input" disabled={starting} value={courtId} onChange={(e) => setCourtId(e.target.value)}>
                 {courts.map((c) => (
                   <option key={c.id} value={c.id} disabled={c.status === 'maintenance'}>
-                    {c.name}{courtTypeLabel(c.court_type) ? ` · ${courtTypeLabel(c.court_type)}` : ''} · {c.status} · {peso(c.hourly_rate)}/h
+                    {c.name}{courtTypeLabel(c.court_type) ? ` · ${courtTypeLabel(c.court_type)}` : ''} · {c.status} · {peso(deskRentalRate(c, member).rate)}/h
                   </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="label">Member (optional)</label>
-              <select className="input" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
+              <label className="label" htmlFor="rental-member">Member (optional)</label>
+              <select id="rental-member" className="input" disabled={starting} value={memberId} onChange={(e) => {
+                setMemberId(e.target.value)
+                setGuest('')
+              }}>
                 <option value="">Walk-in / guest only</option>
                 {members.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -802,22 +821,36 @@ export function StaffCourts() {
               </select>
             </div>
             <div>
-              <label className="label">Guest name</label>
-              <input className="input" value={guest} onChange={(e) => setGuest(e.target.value)} placeholder="If no member" />
+              <label className="label" htmlFor="rental-guest">Guest name</label>
+              <input id="rental-guest" className="input" disabled={starting} value={guest} placeholder="If no member" onChange={(e) => {
+                setGuest(e.target.value)
+                setMemberId('')
+              }} />
             </div>
             <div>
-              <label className="label">Hours</label>
+              <label className="label" htmlFor="rental-hours">Hours</label>
               <input
+                id="rental-hours"
                 className="input"
                 type="number"
                 min={1}
-                max={6}
+                max={4}
+                required
+                disabled={starting}
                 value={hours}
-                onChange={(e) => setHours(Number(e.target.value))}
+                onChange={(e) => setHours(e.target.value === '' ? '' : Number(e.target.value))}
               />
             </div>
-            <button className="btn-primary" type="submit" disabled={!venueId || !courtId || pending.has('rent')} aria-busy={pending.has('rent')}>
-              {pending.has('rent') ? 'Starting…' : 'Start rental'}
+            {!validHours ? <p className="text-sm text-red-600" role="alert">Choose 1 to 4 whole hours.</p> : null}
+            {canRent && court && price ? (
+              <div className="text-sm break-words" aria-live="polite">
+                <p>{member?.full_name || guest.trim() || 'Guest'} · {court.name} · {hours} {hours === 1 ? 'hour' : 'hours'}</p>
+                <p>{price.memberRate ? 'Member rate' : 'Regular rate'} {peso(price.rate)} per hour</p>
+                <p className="font-bold">Total {peso(price.rate * hours)}</p>
+              </div>
+            ) : null}
+            <button className="btn-primary" type="submit" disabled={!canRent || starting} aria-busy={starting}>
+              {starting ? 'Starting…' : 'Start rental'}
             </button>
           </form>
         ) : null}
@@ -844,52 +877,7 @@ export function StaffCourts() {
           </section>
         ) : null}
 
-        {tab === 'walkin' ? (
-          <form className="card p-4 space-y-3" onSubmit={walkIn}>
-            <div className="flex items-center gap-2 text-brand-800 font-bold">
-              <UserPlus size={18} /> Walk-in registration
-            </div>
-            <div>
-              <label className="label">Full name</label>
-              <input className="input" required value={wiName} onChange={(e) => setWiName(e.target.value)} />
-            </div>
-            <div>
-              <label className="label">Phone</label>
-              <input className="input" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
-            </div>
-            <div>
-              <label className="label">Purpose</label>
-              <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
-            </div>
-            <div>
-              <label className="label">Amount (PHP)</label>
-              <input
-                className="input"
-                type="number"
-                min={0}
-                value={wiAmount}
-                onChange={(e) => setWiAmount(Number(e.target.value))}
-              />
-            </div>
-            <button className="btn-primary" type="submit" disabled={!venueId}>
-              Register walk-in
-            </button>
-          </form>
-        ) : null}
-
-        <section className="card p-4">
-          <h2 className="font-extrabold mb-2">Courts</h2>
-          <div className="grid grid-cols-2 gap-2">
-            {courts.map((c) => (
-              <div key={c.id} className="rounded-xl border border-slate-100 p-3">
-                <p className="font-bold text-sm">{c.name}</p>
-                {courtTypeLabel(c.court_type) ? <p className="text-xs font-semibold text-slate-600 mt-1">{courtTypeLabel(c.court_type)}</p> : null}
-                <p className="text-xs text-slate-400 capitalize mt-1">{c.status}</p>
-                <p className="text-xs font-semibold text-brand-800 mt-1">{peso(c.hourly_rate)}/h</p>
-              </div>
-            ))}
-          </div>
-        </section>
+        <OtherTabs tab={tab} venueId={venueId} courts={courts} members={members} setMsg={setMsg} />
       </main>
       {msg ? (
         <div className="toast" role={msg.error ? 'alert' : 'status'}>
@@ -897,6 +885,85 @@ export function StaffCourts() {
           {msg.error === 'desk' ? <button type="button" className="btn-compact mt-2" onClick={() => setMsg(null)}>Dismiss</button> : null}
         </div>
       ) : null}
-      </AppShell>
+    </AppShell>
+  )
+}
+
+function StaffDeskTabs({ tab, venueId, courts, setMsg }: DeskTabProps) {
+  const { user } = useAuth()
+  const [wiName, setWiName] = useState('')
+  const [wiPhone, setWiPhone] = useState('')
+  const [wiPurpose, setWiPurpose] = useState('Day pass')
+  const [wiAmount, setWiAmount] = useState(350)
+
+  async function walkIn(e: FormEvent) {
+    e.preventDefault()
+    if (!venueId) return
+    try {
+      await api.createWalkIn({
+        full_name: wiName,
+        phone: wiPhone,
+        purpose: wiPurpose,
+        amount: wiAmount,
+        venue_id: venueId,
+        created_by: user?.id,
+      })
+      setMsg({ text: 'Walk-in registered' })
+      setWiName('')
+      setWiPhone('')
+    } catch (err) {
+      setMsg({ text: err instanceof Error ? err.message : 'Failed', error: 'walkin' })
+    }
+  }
+
+  return (
+    <>
+      {tab === 'walkin' ? (
+        <form className="card p-4 space-y-3" onSubmit={walkIn}>
+          <div className="flex items-center gap-2 text-brand-800 font-bold">
+            <UserPlus size={18} /> Walk-in registration
+          </div>
+          <div>
+            <label className="label">Full name</label>
+            <input className="input" required value={wiName} onChange={(e) => setWiName(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Phone</label>
+            <input className="input" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Purpose</label>
+            <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Amount (PHP)</label>
+            <input
+              className="input"
+              type="number"
+              min={0}
+              value={wiAmount}
+              onChange={(e) => setWiAmount(Number(e.target.value))}
+            />
+          </div>
+          <button className="btn-primary" type="submit" disabled={!venueId}>
+            Register walk-in
+          </button>
+        </form>
+      ) : null}
+
+      <section className="card p-4">
+        <h2 className="font-extrabold mb-2">Courts</h2>
+        <div className="grid grid-cols-2 gap-2">
+          {courts.map((c) => (
+            <div key={c.id} className="rounded-xl border border-slate-100 p-3">
+              <p className="font-bold text-sm">{c.name}</p>
+              {courtTypeLabel(c.court_type) ? <p className="text-xs font-semibold text-slate-600 mt-1">{courtTypeLabel(c.court_type)}</p> : null}
+              <p className="text-xs text-slate-400 capitalize mt-1">{c.status}</p>
+              <p className="text-xs font-semibold text-brand-800 mt-1">{peso(c.hourly_rate)}/h</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
   )
 }

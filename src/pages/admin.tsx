@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Clock3, Pencil, Plus, Search, UserPlus } from 'lucide-react'
+import { Pencil, Plus, Search, UserPlus } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { BackButton } from '../components/BackButton'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
@@ -8,8 +8,6 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { isDemoMode } from '../lib/supabase'
 import type {
-  Court,
-  CourtSession,
   Member,
   MembershipType,
   MemberStatus,
@@ -17,7 +15,8 @@ import type {
   Transaction,
   Venue,
 } from '../types'
-import { fmtDate, fmtTime, peso } from '../types'
+import { fmtDate, peso } from '../types'
+import { CourtDesk, type DeskTabProps } from './staff'
 
 /*
  * Loading shapes for the admin screens, drawn to the size of what replaces them
@@ -298,92 +297,44 @@ export function AdminOps() {
   const { user } = useAuth()
   const [venues, setVenues] = useState<Venue[]>([])
   const [venueId, setVenueId] = useState('')
-  const [courts, setCourts] = useState<Court[]>([])
-  const [sessions, setSessions] = useState<CourtSession[]>([])
-  const [members, setMembers] = useState<Member[]>([])
-  const [courtId, setCourtId] = useState('')
-  const [memberId, setMemberId] = useState('')
-  const [guest, setGuest] = useState('')
-  const [hours, setHours] = useState(1)
-  const [msg, setMsg] = useState<string | null>(null)
-  const [tab, setTab] = useState<'rent' | 'playing' | 'extend' | 'walkin' | 'checkin'>('playing')
-  const [checkMemberId, setCheckMemberId] = useState('')
+  const [venueError, setVenueError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void api.listVenues(user?.id, 'admin').then((next) => {
+      if (!active) return
+      setVenues(next)
+      setVenueId(next[0]?.id ?? '')
+    }).catch((cause: unknown) => {
+      if (active) setVenueError(cause instanceof Error ? cause.message : 'Could not load venues')
+    })
+    return () => { active = false }
+  }, [user?.id])
+
+  return (
+    <CourtDesk role="admin" venueId={venueId} OtherTabs={AdminDeskTabs}>
+      {venues.length > 1 ? (
+        <section className="card p-3">
+          <label className="label" htmlFor="admin-ops-venue">Venue</label>
+          <select id="admin-ops-venue" className="input" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
+            {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+          </select>
+        </section>
+      ) : null}
+      {venueError ? <section className="card p-4 text-sm text-red-600" role="alert">{venueError}</section> : null}
+    </CourtDesk>
+  )
+}
+
+function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
+  const { user } = useAuth()
+  const [selectedMemberId, setCheckMemberId] = useState('')
+  const checkMemberId = selectedMemberId || members.find((m) => m.status === 'active')?.id || ''
   const [checkNote, setCheckNote] = useState('')
   const [wiName, setWiName] = useState('')
   const [wiPhone, setWiPhone] = useState('')
   const [wiPurpose, setWiPurpose] = useState('Day pass')
   const [wiAmount, setWiAmount] = useState(350)
-
-  async function reload() {
-    let selectedVenueId = venueId
-    if (typeof api.listVenues === 'function') {
-      const accessibleVenues = await api.listVenues(user?.id, 'admin')
-      setVenues(accessibleVenues)
-      selectedVenueId = venueId && accessibleVenues.some((venue) => venue.id === venueId) ? venueId : accessibleVenues[0]?.id ?? ''
-      if (selectedVenueId !== venueId) setVenueId(selectedVenueId)
-    }
-    const [c, s, m] = await Promise.all([
-      selectedVenueId ? api.listCourts(selectedVenueId) : api.listCourts(),
-      selectedVenueId ? api.playingSessions(selectedVenueId) : api.playingSessions(),
-      api.listMembers(),
-    ])
-    setCourts(c)
-    setSessions(s)
-    setMembers(m)
-    if (!courtId && c[0]) setCourtId(c.find((x) => x.status === 'available')?.id ?? c[0].id)
-    if (!memberId && m[0]) setMemberId(m[0].id)
-    if (!checkMemberId && m[0]) setCheckMemberId(m.find((x) => x.status === 'active')?.id ?? m[0].id)
-  }
-
-  useEffect(() => {
-    void reload()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [venueId])
-
-  async function rent(e: FormEvent) {
-    e.preventDefault()
-    try {
-      await api.createRental({
-        court_id: courtId,
-        ...(venueId ? { venue_id: venueId } : {}),
-        member_id: memberId || undefined,
-        guest_name: guest || undefined,
-        hours,
-        created_by: user?.id,
-      })
-      setMsg('Court rental started')
-      setTab('playing')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
-  }
-
-  async function extend(sessionId: string) {
-    try {
-      await api.extendSession(sessionId, 1, user?.id)
-      setMsg('Extended +1 hour')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
-  }
-
-  async function end(sessionId: string) {
-    try {
-      await api.endSession(sessionId)
-      setMsg('Session ended')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
-  }
 
   async function walkIn(e: FormEvent) {
     e.preventDefault()
@@ -396,12 +347,10 @@ export function AdminOps() {
         ...(venueId ? { venue_id: venueId } : {}),
         created_by: user?.id,
       })
-      setMsg('Walk-in registered')
+      setMsg({ text: 'Walk-in registered' })
       setWiName('')
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
+      setMsg({ text: err instanceof Error ? err.message : 'Failed', error: 'walkin' })
     }
   }
 
@@ -409,167 +358,45 @@ export function AdminOps() {
     e.preventDefault()
     if (venueId) await api.checkIn(checkMemberId, user?.id, checkNote || undefined, venueId)
     else await api.checkIn(checkMemberId, user?.id, checkNote || undefined)
-    setMsg('Checked in')
+    setMsg({ text: 'Checked in' })
     setCheckNote('')
-    setTimeout(() => setMsg(null), 2000)
   }
 
   return (
-    <AppShell role="admin">
-      <AppHeader title="Floor ops" subtitle="Check-in · courts · walk-in" right={<SignOutButton />} />
-      <main className="safe-bottom px-4 pt-3 space-y-3">
-        {venues.length > 1 ? (
-          <section className="card p-3">
-            <label className="label" htmlFor="admin-ops-venue">Venue</label>
-            <select id="admin-ops-venue" className="input" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
-              {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
-            </select>
-          </section>
-        ) : null}
-        <div className="text-tabs text-tabs-fill" role="group" aria-label="Floor ops">
-          {(
-            [
-              ['playing', 'Playing'],
-              ['rent', 'Rent'],
-              ['extend', 'Extend'],
-              ['walkin', 'Walk-in'],
-              ['checkin', 'Check-in'],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={tab === k}
-              onClick={() => setTab(k)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+    <>
+      {tab === 'walkin' ? (
+        <form className="card p-4 space-y-3" onSubmit={walkIn}>
+          <div className="flex items-center gap-2 font-bold text-brand-800">
+            <UserPlus size={18} /> Walk-in
+          </div>
+          <input className="input" required placeholder="Full name" value={wiName} onChange={(e) => setWiName(e.target.value)} />
+          <input className="input" placeholder="Phone" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
+          <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
+          <input className="input" type="number" min={0} value={wiAmount} onChange={(e) => setWiAmount(Number(e.target.value))} />
+          <button className="btn-primary" type="submit">
+            Register
+          </button>
+        </form>
+      ) : null}
 
-        {tab === 'playing' ? (
-          <section className="card p-4">
-            <h2 className="font-extrabold mb-2 flex items-center gap-2">
-              <Clock3 size={18} /> Currently playing
-            </h2>
-            {sessions.length === 0 ? <p className="text-sm text-slate-500">No live sessions.</p> : null}
-            {sessions.map((s) => {
-              const fallbackPlayers = [
-                s.member ? { full_name: s.member.full_name } : null,
-                s.guest_name ? { full_name: s.guest_name } : null,
-              ].filter((player): player is { full_name: string } => Boolean(player))
-              const names = (s.players?.length ? s.players : fallbackPlayers).map((p) => p.full_name)
-              const playerLabel = names.length ? names.join(', ') : 'Guest'
-
-              return (
-                <div key={s.id} className="list-row flex-wrap items-start">
-                  <div className="flex-1 min-w-0 basis-full">
-                    <p className="font-bold text-sm">{s.court?.name}</p>
-                    <p className="text-xs text-slate-500">
-                      {playerLabel} · until {fmtTime(s.end_at)}
-                    </p>
-                    <p className="text-xs font-semibold text-brand-800 mt-1">{peso(s.amount)}</p>
-                  </div>
-                  <div className="flex w-full flex-wrap gap-2">
-                    <button type="button" className="btn-compact" onClick={() => void extend(s.id)}>
-                      +1h
-                    </button>
-                    <button type="button" className="btn-compact btn-compact-danger" onClick={() => void end(s.id)}>
-                      End
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </section>
-        ) : null}
-
-        {tab === 'rent' ? (
-          <form className="card p-4 space-y-3" onSubmit={rent}>
-            <div>
-              <label className="label">Court</label>
-              <select className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
-                {courts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} · {c.status} · {peso(c.hourly_rate)}/h
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label">Member</label>
-              <select className="input" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-                <option value="">Guest only</option>
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label">Guest name</label>
-              <input className="input" value={guest} onChange={(e) => setGuest(e.target.value)} />
-            </div>
-            <div>
-              <label className="label">Hours</label>
-              <input className="input" type="number" min={1} max={6} value={hours} onChange={(e) => setHours(Number(e.target.value))} />
-            </div>
-            <button className="btn-primary" type="submit">
-              Start rental
-            </button>
-          </form>
-        ) : null}
-
-        {tab === 'extend' ? (
-          <section className="card p-4">
-            {sessions.map((s) => (
-              <button key={s.id} type="button" className="list-row w-full text-left" onClick={() => void extend(s.id)}>
-                <div className="flex-1">
-                  <p className="font-semibold text-sm">{s.court?.name}</p>
-                  <p className="text-xs text-slate-400">Ends {fmtTime(s.end_at)}</p>
-                </div>
-                <span className="pill pill-brand">+1 hour</span>
-              </button>
-            ))}
-          </section>
-        ) : null}
-
-        {tab === 'walkin' ? (
-          <form className="card p-4 space-y-3" onSubmit={walkIn}>
-            <div className="flex items-center gap-2 font-bold text-brand-800">
-              <UserPlus size={18} /> Walk-in
-            </div>
-            <input className="input" required placeholder="Full name" value={wiName} onChange={(e) => setWiName(e.target.value)} />
-            <input className="input" placeholder="Phone" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
-            <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
-            <input className="input" type="number" min={0} value={wiAmount} onChange={(e) => setWiAmount(Number(e.target.value))} />
-            <button className="btn-primary" type="submit">
-              Register
-            </button>
-          </form>
-        ) : null}
-
-        {tab === 'checkin' ? (
-          <form className="card p-4 space-y-3" onSubmit={checkIn}>
-            <select className="input" value={checkMemberId} onChange={(e) => setCheckMemberId(e.target.value)}>
-              {members
-                .filter((m) => m.status === 'active')
-                .map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name} ({m.member_code})
-                  </option>
-                ))}
-            </select>
-            <input className="input" placeholder="Note" value={checkNote} onChange={(e) => setCheckNote(e.target.value)} />
-            <button className="btn-primary" type="submit">
-              Confirm check-in
-            </button>
-          </form>
-        ) : null}
-      </main>
-      {msg ? <div className="toast">{msg}</div> : null}
-      </AppShell>
+      {tab === 'checkin' ? (
+        <form className="card p-4 space-y-3" onSubmit={checkIn}>
+          <select className="input" value={checkMemberId} onChange={(e) => setCheckMemberId(e.target.value)}>
+            {members
+              .filter((m) => m.status === 'active')
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name} ({m.member_code})
+                </option>
+              ))}
+          </select>
+          <input className="input" placeholder="Note" value={checkNote} onChange={(e) => setCheckNote(e.target.value)} />
+          <button className="btn-primary" type="submit">
+            Confirm check-in
+          </button>
+        </form>
+      ) : null}
+    </>
   )
 }
 

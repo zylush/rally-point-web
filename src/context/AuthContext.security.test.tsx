@@ -589,7 +589,9 @@ describe('AuthProvider trusted role boundary', () => {
     render(<AuthProvider><AuthActionProbe /></AuthProvider>)
     await user.click(screen.getByRole('button', { name: 'Reset password' }))
 
-    expect(supabaseMock.auth.resetPasswordForEmail).toHaveBeenCalledWith('new@example.com')
+    expect(supabaseMock.auth.resetPasswordForEmail).toHaveBeenCalledWith('new@example.com', {
+      redirectTo: new URL(`${import.meta.env.BASE_URL}?recovery=1`, window.location.origin).href,
+    })
     expect(await screen.findByText('Reset unavailable')).toBeInTheDocument()
   })
 

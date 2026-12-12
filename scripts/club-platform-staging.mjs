@@ -903,6 +903,38 @@ export const lapsedHoldsRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261212_lapsed_holds_r1_dryrun' }),
 })
 
+// Staging at 62 migrations (lapsed holds fix applied) plus featured clubs: a closed featured_clubs
+// table (up to 6 clubs with a place, starting with Rally Point Gensan), a public list of the active
+// ones and three functions for the platform superadmin. No existing table, function or grant changes.
+// Not approved: the apply refuses it until the owner's approval of its manifest SHA-256 is recorded.
+export const featuredClubsRelease = Object.freeze({
+  id: 'featured-clubs-20261212',
+  title: 'Featured clubs',
+  baseVersions: Object.freeze([...lapsedHoldsRelease.baseVersions, '20261212090000'].sort()),
+  migrations: Object.freeze(['20261212100000_featured_clubs.sql']),
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze(['supabase/migrations/20261212100000_featured_clubs.sql',
+    'supabase/verification/featured_clubs_postflight.sql',
+    ...lapsedHoldsRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 62 migrations; this release brings staging to 63.
+    Object.freeze({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds',
+      ignore: Object.freeze(['ledger_has_lapsed_holds_fix']) }),
+    ...lapsedHoldsRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261212-featured-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261212-featured-r1',
+    dryRun: 'docs/release-private/featured-clubs-staging-dryrun-20261212-r1',
+    apply: 'docs/release-private/featured-clubs-staging-apply-20261212-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261212_featured_r1_restore',
+    dryRun: 'rally_staging_backup_20261212_featured_r1_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -917,7 +949,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [securityFixesRelease.id]: securityFixesRelease,
   [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease,
   [deskBillsLogosRelease.id]: deskBillsLogosRelease,
-  [lapsedHoldsRelease.id]: lapsedHoldsRelease })
+  [lapsedHoldsRelease.id]: lapsedHoldsRelease,
+  [featuredClubsRelease.id]: featuredClubsRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)

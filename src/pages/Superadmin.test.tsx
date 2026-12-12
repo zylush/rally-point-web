@@ -103,6 +103,47 @@ describe('SuperadminPage', () => {
     expect(within(glance).getByText('Rally Point Davao')).toBeInTheDocument()
   })
 
+  it('features a club from its row, puts featured clubs in order and takes one out', async () => {
+    const user = userEvent.setup()
+    renderSection('clubs')
+    const panel = within(await screen.findByRole('region', { name: 'Featured clubs' }))
+    const names = () => panel.queryAllByRole('listitem').map((row) => row.querySelector('span span')?.textContent)
+    expect(names()).toEqual(['Rally Point Gensan'])
+    expect(panel.getByText('1 of 6')).toBeInTheDocument()
+
+    const davao = await openClub(user, 'Rally Point Davao')
+    await user.click(within(davao).getByRole('button', { name: 'Feature this club' }))
+    expect(await screen.findByText('Rally Point Davao is now featured.')).toBeInTheDocument()
+    await waitFor(() => expect(names()).toEqual(['Rally Point Gensan', 'Rally Point Davao']))
+    expect(within(davao).getByText('Featured, number 2 of 2.')).toBeInTheDocument()
+
+    // The last club cannot go further down; the button says so and does nothing.
+    const down = panel.getByRole('button', { name: 'Move Rally Point Davao down' })
+    expect(down).toHaveAttribute('aria-disabled', 'true')
+    await user.click(down)
+    expect(names()).toEqual(['Rally Point Gensan', 'Rally Point Davao'])
+
+    const up = panel.getByRole('button', { name: 'Move Rally Point Davao up' })
+    await user.click(up)
+    await waitFor(() => expect(names()).toEqual(['Rally Point Davao', 'Rally Point Gensan']))
+    expect(panel.getByRole('button', { name: 'Move Rally Point Davao up' })).toHaveFocus()
+
+    await user.click(panel.getByRole('button', { name: 'Remove Rally Point Gensan from featured' }))
+    await waitFor(() => expect(names()).toEqual(['Rally Point Davao']))
+    expect(panel.getByRole('heading', { name: 'Featured clubs' })).toHaveFocus()
+    await user.click(within(davao).getByRole('button', { name: 'Remove from featured' }))
+    expect(await panel.findByText(/No featured clubs/)).toBeInTheDocument()
+  })
+
+  it('cannot feature a club that is still in setup', async () => {
+    const user = userEvent.setup()
+    setUpClubs(1)
+    renderSection('clubs')
+    const club = await openClub(user, 'Test Club 01')
+    expect(within(club).getByRole('button', { name: 'Feature this club' })).toBeDisabled()
+    expect(within(club).getByText('Activate this club before featuring it.')).toBeInTheDocument()
+  })
+
   it('sets up a club in setup, refuses to activate it without an admin, then activates it once an admin is added', async () => {
     const user = userEvent.setup()
     renderSection('clubs')

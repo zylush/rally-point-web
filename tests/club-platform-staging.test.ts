@@ -939,6 +939,38 @@ describe('staging releases', () => {
     expect(postflight).toContain('= 62')
   })
 
+  it('builds the featured clubs release on the 62-migration state and re-runs every earlier check', async () => {
+    const { featuredClubsRelease, lapsedHoldsRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const { featuredClubsChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = featuredClubsRelease
+    expect(release.baseVersions).toEqual([...lapsedHoldsRelease.baseVersions, '20261212090000'])
+    expect(release.baseVersions).toHaveLength(62)
+    expect(release.migrations).toEqual(['20261212100000_featured_clubs.sql'])
+    expect(release.stateCheck).toEqual({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds' })
+    expect(release.postChecks.slice(0, 2)).toEqual([
+      { file: 'featured_clubs_postflight.sql', kind: 'featuredClubs', ignore: [] },
+      { file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds', ignore: ['ledger_has_lapsed_holds_fix'] },
+    ])
+    expect(release.postChecks.slice(2)).toEqual(lapsedHoldsRelease.postChecks.slice(1))
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    // Only the new table is created and written; visitors get one read.
+    const sql = contents.get('supabase/migrations/20261212100000_featured_clubs.sql')?.toString('utf8') ?? ''
+    expect([...sql.matchAll(/\b(?:insert into|update|delete from|create table|alter table)\s+((?:public|private)\.[a-z_]+)/gi)]
+      .map(match => match[1]).filter(name => name !== 'public.featured_clubs')).toEqual([])
+    expect([...sql.matchAll(/^grant [^;]*\banon\b[^;]*;/gim)].map(match => match[0])).toEqual([
+      'grant execute on function public.list_featured_clubs() to anon, authenticated;'])
+    const postflight = contents.get('supabase/verification/featured_clubs_postflight.sql')?.toString('utf8') ?? ''
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...featuredClubsChecks])
+    expect(postflight).toContain('= 63')
+  })
+
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {
     const { readOnlyJson, releaseCheckFiles, releaseManifest, releases } = await load()
     // The runner wraps each check in one read-only transaction. A file it refuses (here: an apostrophe

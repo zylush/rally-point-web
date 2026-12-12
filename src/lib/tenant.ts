@@ -3,6 +3,9 @@ import type { Club, Venue } from '../types'
 /** The club that sign-ups without a club link join (also used by the live app). */
 export const DEFAULT_CLUB_SLUG = 'rally-point-gensan'
 
+/** How many clubs the platform superadmin can feature (also checked in the database). */
+export const MAX_FEATURED_CLUBS = 6
+
 // Browser-local demo identities. They never grant access; they only label demo rows.
 export const DEMO_CLUB_ID = 'club_rally_point'
 export const DEMO_DAVAO_CLUB_ID = 'club_rally_davao'

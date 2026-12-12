@@ -217,6 +217,20 @@ async function clubLogoLinks(): Promise<Map<string, string>> {
   }
 }
 
+/**
+ * The place of each featured club by slug, as the platform superadmin set them. Extra, like logos:
+ * when they cannot load, the club list still shows, with no featured clubs.
+ */
+async function featuredPlaces(): Promise<Map<string, number>> {
+  try {
+    const { data, error } = await supabase!.rpc('list_featured_clubs')
+    if (error) return new Map()
+    return new Map(((data ?? []) as { slug: string; place: number | string }[]).map((row) => [row.slug, Number(row.place)]))
+  } catch {
+    return new Map()
+  }
+}
+
 /** Uploads a prepared logo into `<club id>/`, never overwriting a file; returns the stored path. */
 async function storeClubLogo(clubId: string, file: File): Promise<string> {
   const prepared = await prepareClubLogo(file)
@@ -2087,7 +2101,7 @@ export const api = {
     /** Every club taking bookings, for the public "Find a court" list. */
     async listPublicClubs(): Promise<PublicClubListing[]> {
       if (isDemoMode) return demoStore.publicClubs()
-      const [{ data, error }, covers, courtTypes, logos] = await Promise.all([
+      const [{ data, error }, covers, courtTypes, logos, featured] = await Promise.all([
         supabase!.rpc('list_public_clubs'),
         // Photos are extra: the list still shows, with sample pictures, if they cannot load.
         Promise.resolve(supabase!.rpc('list_public_club_covers')).then(
@@ -2102,6 +2116,7 @@ export const api = {
           () => [],
         ),
         clubLogoLinks(),
+        featuredPlaces(),
       ])
       if (error) throw error
       const coverBySlug = new Map(covers.map((row) => [row.slug, row.cover_photo]))
@@ -2114,6 +2129,7 @@ export const api = {
         ...row,
         cover_photo: coverBySlug.get(row.slug) ? photoUrl(coverBySlug.get(row.slug)!) : null,
         logo_url: logos.get(row.slug) ?? null,
+        featured_place: featured.get(row.slug) ?? null,
         indoor_courts: count(typesBySlug.get(row.slug)?.indoor_courts),
         outdoor_courts: count(typesBySlug.get(row.slug)?.outdoor_courts),
         venue_count: Number(row.venue_count),
@@ -2276,6 +2292,31 @@ export const api = {
       }
       const old = typeof data === 'string' && data !== path ? data : null
       return { url: path ? clubLogoUrl(path) : null, fileLeftBehind: !(await deleteClubLogoFile(old)) }
+    },
+
+    /** The ids of every featured club in order, suspended ones too (players do not see those). */
+    async platformFeaturedClubs(): Promise<string[]> {
+      if (isDemoMode) return demoStore.platformFeaturedClubs()
+      const { data, error } = await supabase!.rpc('platform_list_featured_clubs')
+      if (error) throw error
+      return ((data ?? []) as { club_id: string; place: number | string }[])
+        .slice()
+        .sort((a, b) => Number(a.place) - Number(b.place))
+        .map((row) => row.club_id)
+    },
+
+    /** Features an active club, in last place, or removes it from the featured clubs. */
+    async setClubFeatured(clubId: string, featured: boolean): Promise<void> {
+      if (isDemoMode) return demoStore.setClubFeatured(clubId, featured)
+      const { error } = await supabase!.rpc('platform_set_club_featured', { p_club_id: clubId, p_featured: featured })
+      if (error) throw error
+    },
+
+    /** Moves a featured club one place up or down. */
+    async moveFeaturedClub(clubId: string, up: boolean): Promise<void> {
+      if (isDemoMode) return demoStore.moveFeaturedClub(clubId, up)
+      const { error } = await supabase!.rpc('platform_move_featured_club', { p_club_id: clubId, p_up: up })
+      if (error) throw error
     },
 
     async platformClubs(): Promise<PlatformClub[]> {

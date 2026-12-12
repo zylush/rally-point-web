@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import { PublicFrame as Frame } from '../components/PublicFrame'
-import { ClubCard, ClubCardsLoading, FeaturedClubCard } from '../components/ClubCard'
+import { ClubCard, ClubCardsLoading, FeaturedClubs } from '../components/ClubCard'
 import { ClubImage } from '../components/ClubImage'
 import { OwnersStrip } from '../components/OwnersStrip'
 import { FiltersButton } from '../components/FiltersButton'
-import { clubContactLinks, clubGrid, pesoKeep, plural, shortClubGrid } from '../lib/clubFormat'
+import { byDefaultThenName, clubContactLinks, clubGrid, featuredClubsOf, pesoKeep, plural, shortClubGrid } from '../lib/clubFormat'
 import { CourtArt } from '../components/CourtArt'
 import { ClubLeaderboardPreviewCard } from '../components/LeaderboardView'
 import { ClubTournamentsPreviewCard } from '../components/TournamentView'
@@ -24,7 +24,6 @@ import { LoadingShapes } from '../components/Skeleton'
 import { stagger } from '../lib/motion'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
-import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
 import type { ClubLeaderboardSnapshot, CourtType, PublicClubDetail, PublicClubListing, PublicClubProfile, TournamentSummary } from '../types'
 import { courtTypeLabel, isCourtType, openingHoursLabel } from '../types'
 import { directionsUrl, mapEmbedUrl, placeLine } from '../lib/maps'
@@ -156,13 +155,6 @@ function CourtPictures({ court }: { court: PublicCourt }) {
   )
 }
 
-/** Default club first, then alphabetical. */
-function byDefaultThenName(a: PublicClubListing, b: PublicClubListing) {
-  if (a.slug === DEFAULT_CLUB_SLUG && b.slug !== DEFAULT_CLUB_SLUG) return -1
-  if (b.slug === DEFAULT_CLUB_SLUG && a.slug !== DEFAULT_CLUB_SLUG) return 1
-  return a.name.localeCompare(b.name)
-}
-
 const COURT_TYPE_FILTERS: { value: '' | CourtType; label: string }[] = [
   { value: '', label: 'All courts' },
   { value: 'indoor', label: 'Indoor' },
@@ -232,8 +224,8 @@ export function ClubDirectory() {
     [clubs],
   )
   const orderedClubs = useMemo(() => (clubs ? clubs.slice().sort(byDefaultThenName) : []), [clubs])
-  // The featured club comes from the list itself, so it costs no extra request. It stays in the list below too.
-  const featuredClub = useMemo(() => (clubs ?? []).find((club) => club.slug === DEFAULT_CLUB_SLUG) ?? null, [clubs])
+  // The superadmin's featured clubs. They stay in the list below too.
+  const featuredClubs = useMemo(() => featuredClubsOf(clubs ?? []), [clubs])
   // The type choice appears once any club has said which of its courts are indoor or outdoor
   // (or a shared link already picked one, so it can be changed back).
   const showTypeFilter = Boolean(courtType) || (clubs ?? []).some((club) => club.indoor_courts > 0 || club.outdoor_courts > 0)
@@ -324,7 +316,7 @@ export function ClubDirectory() {
         </section>
       ) : null}
 
-      {!filtering && featuredClub ? <FeaturedClubCard club={featuredClub} /> : null}
+      {!filtering ? <FeaturedClubs clubs={featuredClubs} /> : null}
 
       {!clubs && !error ? <ClubCardsLoading /> : null}
 

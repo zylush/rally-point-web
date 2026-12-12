@@ -22,6 +22,7 @@ export function ClubImage({
   className = '',
   priority = false,
   lazy = false,
+  small = false,
   sizes,
 }: {
   /** The club's own photo URLs, best first. Empty values are skipped. */
@@ -34,6 +35,8 @@ export function ClubImage({
   className?: string
   priority?: boolean
   lazy?: boolean
+  /** A thumbnail: the "Sample photo" label becomes one thin line along the bottom. */
+  small?: boolean
   sizes?: string
 }) {
   const own = photos.filter((photo): photo is string => Boolean(photo))
@@ -70,7 +73,7 @@ export function ClubImage({
           priority={priority}
           onError={advance}
         />
-        <span className="photo-label">Sample photo</span>
+        <span className={`photo-label ${small ? 'photo-label-line' : ''}`}>Sample photo</span>
       </div>
     )
   }

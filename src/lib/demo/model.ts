@@ -91,6 +91,8 @@ export interface DemoDB {
   photos?: DemoPhoto[]
   /** Each club's logo as a data link, by club id (mirrors the club_logos table). Optional so older browser data still loads. */
   clubLogos?: Record<string, string>
+  /** Featured club ids in order (mirrors the featured_clubs table). Missing means the default club only, the starting point. */
+  featuredClubs?: string[]
   /**
    * The club business profile (mirrors the club_business_profile tables). Optional so
    * older browser data still loads. Pictures are data links in photo_url, qr_url and url.

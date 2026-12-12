@@ -932,6 +932,15 @@ button[aria-busy='true'],
   line-height: var(--text-caption--line-height);
   font-weight: 600;
 }
+/* On a thumbnail: one line across the bottom, so the label never wraps over the picture. */
+.photo-label-line {
+  inset-inline: 0;
+  bottom: 0;
+  padding: 0.125rem 0;
+  border-radius: 0;
+  text-align: center;
+  white-space: nowrap;
+}
 /*
  * Choice controls. Three shapes, each for one job:
  * - .segmented: one joined bar for 2-4 short, either-or choices that change what the screen shows.

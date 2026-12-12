@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoStore } from '../lib/demoStore'
 import type { CourtSession, Member } from '../types'
 import { StaffCheckIn, StaffCourts, StaffHome, StaffMembers } from './staff'
@@ -154,6 +154,10 @@ describe('StaffHome', () => {
   })
 
   describe('what is live', () => {
+    // 6:00 PM in the Philippines, so these sessions stay within one day whenever the tests run.
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-12T10:00:00.000Z') }) })
+    afterEach(() => { vi.useRealTimers() })
+
     const at = (minutes: number) => new Date(Date.now() + minutes * 60000).toISOString()
     const onCourt = (id: string, name: string, status: CourtSession['status'], start: number, end: number): CourtSession => ({
       id, court_id: id, court: { id, name, status: 'occupied', hourly_rate: 500 }, guest_name: `${name} guest`,
@@ -189,6 +193,13 @@ describe('StaffHome', () => {
       expect(within(first).getByText('Not started')).toBeInTheDocument()
       expect(within(second).getByText(/· starts \w+ \d+, \d{4}/)).toBeInTheDocument()
       expect(screen.queryByText('Court E')).not.toBeInTheDocument()
+    })
+
+    it('adds the date when a late game ends after midnight', async () => {
+      vi.setSystemTime(new Date('2026-12-12T15:30:00.000Z'))
+      vi.mocked(api.playingSessions).mockResolvedValue([onCourt('live', 'Court A', 'playing', -20, 40)])
+      render(<MemoryRouter><StaffHome /></MemoryRouter>)
+      expect(await screen.findByText(/· ends Dec 13, 2026 · 12:10 AM$/)).toBeInTheDocument()
     })
 
     it('offers no Extend or End for a session that has not started', async () => {

@@ -7,10 +7,11 @@ import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skelet
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { deskRentalRate } from '../lib/deskRental'
+import { initialsOf } from '../lib/memberPass'
 import { stagger } from '../lib/motion'
 import { isDemoMode } from '../lib/supabase'
 import type { CheckIn, CheckInMember, Court, CourtSession, Member, Venue } from '../types'
-import { courtTypeLabel, fmtDate, fmtDateTime, fmtTime, peso } from '../types'
+import { courtTypeLabel, fmtDate, fmtDateTime, fmtTime, peso, ymdLocal } from '../types'
 
 function useStaffVenues(userId?: string) {
   const [venues, setVenues] = useState<Venue[]>([])
@@ -57,8 +58,8 @@ function StaffRowShapes({ count, pill }: { count: number; pill: boolean }) {
       {Array.from({ length: count }, (_, key) => (
         <div key={key} className="list-row">
           <div className="min-w-0 flex-1">
-            <SkeletonLine size="small" className="w-2/5" />
-            <SkeletonLine size="caption" className="w-3/5" />
+            <SkeletonLine size="subtitle" className="w-2/5" />
+            <SkeletonLine className="w-3/5" />
           </div>
           {pill ? <SkeletonBlock className="h-[23px] w-12 rounded-full!" /> : <SkeletonLine size="caption" className="w-14" />}
         </div>
@@ -73,13 +74,13 @@ function StaffHomeLoading() {
     <LoadingShapes label="Loading the live floor…">
       <div className="space-y-4" aria-hidden>
         <div className="grid max-w-[480px] grid-cols-2 gap-3">
-          <SkeletonBlock className="h-[100px] rounded-2xl!" />
-          <SkeletonBlock className="h-[100px] rounded-2xl!" />
+          <SkeletonBlock className="h-[92px] rounded-2xl!" />
+          <SkeletonBlock className="h-[92px] rounded-2xl!" />
         </div>
         <div className="action-grid">
           <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-[144px]!" />
           <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-28!" />
-          <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-48!" />
+          <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-32!" />
           <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-32!" />
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
@@ -101,19 +102,175 @@ function StaffHomeLoading() {
 function StaffMembersLoading() {
   return (
     <LoadingShapes label="Loading members…">
-      <div className="card p-2" aria-hidden>
+      <div className="card max-w-[860px] px-4 py-1" aria-hidden>
         {Array.from({ length: 6 }, (_, key) => (
-          <div key={key} className="list-row px-2">
-            <SkeletonBlock className="h-10 w-10 shrink-0 rounded-xl!" />
-            <div className="min-w-0 flex-1">
-              <SkeletonLine size="small" className="w-3/5" />
-              <SkeletonLine size="caption" className="w-2/5" />
+          <div key={key} className="list-row min-h-16">
+            <SkeletonBlock className="size-9 shrink-0 rounded-xl!" />
+            <div className="min-w-0 flex-1 sm:grid sm:grid-cols-2 sm:gap-4">
+              <SkeletonLine size="subtitle" className="w-3/5" />
+              <SkeletonLine className="w-2/5" />
             </div>
-            <SkeletonBlock className="h-[23px] w-14 rounded-full!" />
+            <div className="sm:w-24"><SkeletonBlock className="h-6 w-16 rounded-full!" /></div>
           </div>
         ))}
       </div>
     </LoadingShapes>
+  )
+}
+
+/** The current time, renewed every half minute, so a session past its end says so on an open page. */
+function useNow() {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return now
+}
+
+/**
+ * Sessions on court, and those booked but not started, soonest first. Only `playing` means on
+ * court: it stays so past its end until the desk ends it. Booked hours that have gone by without
+ * anyone starting are left out.
+ */
+function splitSessions(sessions: CourtSession[], now: number) {
+  return {
+    playing: sessions.filter((s) => s.status === 'playing'),
+    next: sessions
+      .filter((s) => s.status === 'scheduled' && new Date(s.end_at).getTime() > now)
+      .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime()),
+  }
+}
+
+/** A session's state in the desk's words. Times on another day carry their date. */
+function sessionWords(session: CourtSession, now: number) {
+  const time = (iso: string) => (ymdLocal(new Date(iso)) === ymdLocal(new Date(now)) ? fmtTime(iso) : fmtDateTime(iso))
+  if (session.status !== 'playing') {
+    const late = new Date(session.start_at).getTime() <= now
+    return { pill: 'Not started', tone: 'pill-muted', when: `${late ? 'was due to start' : 'starts'} ${time(session.start_at)}` }
+  }
+  if (new Date(session.end_at).getTime() <= now) return { pill: 'Time is up', tone: 'pill-warn', when: `was due to end ${time(session.end_at)}` }
+  return { pill: 'Live', tone: 'pill-ok', when: `ends ${time(session.end_at)}` }
+}
+
+function sessionNames(session: CourtSession) {
+  const fallbackPlayers = [
+    session.member ? { full_name: session.member.full_name } : null,
+    session.guest_name ? { full_name: session.guest_name } : null,
+  ].filter((player): player is { full_name: string } => Boolean(player))
+  return (session.players?.length ? session.players : fallbackPlayers).map((player) => player.full_name).join(', ') || 'Guest'
+}
+
+function SessionFacts({ session, now }: { session: CourtSession; now: number }) {
+  return (
+    <span className="block min-w-0 flex-1 wrap-anywhere">
+      <span className="block text-subtitle font-semibold">{session.court?.name ?? 'Court'}</span>
+      <span className="block text-body text-muted">{sessionNames(session)}{'\u00a0'}· {sessionWords(session, now).when}</span>
+    </span>
+  )
+}
+
+function SessionPill({ session, now }: { session: CourtSession; now: number }) {
+  const { pill, tone } = sessionWords(session, now)
+  return <span className={`pill ${tone} shrink-0`}>{pill}</span>
+}
+
+/** Booked sessions nobody has started: when they start, and nothing to extend or end yet. */
+function BookedNext({ sessions, now }: { sessions: CourtSession[]; now: number }) {
+  if (sessions.length === 0) return null
+  return (
+    <>
+      <h3 id="booked-next" className="mt-4 text-body font-bold text-slate-700">Booked next</h3>
+      <ul aria-labelledby="booked-next">
+        {sessions.map((s) => (
+          <li key={s.id} className="list-row">
+            <SessionFacts session={s} now={now} />
+            <SessionPill session={s} now={now} />
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+const MEMBER_STATUS_PILL: Record<Member['status'], [label: string, tone: string]> = {
+  active: ['Active', 'pill-ok'],
+  pending: ['Pending', 'pill-warn'],
+  expired: ['Expired', 'pill-warn'],
+  suspended: ['Suspended', 'pill-warn'],
+}
+
+/** One person in a member list: initials, name, code and plan, status. Wide screens line them up in columns. */
+export function MemberRowCells({ member }: { member: Member }) {
+  const [label, tone] = MEMBER_STATUS_PILL[member.status]
+  return (
+    <>
+      <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-body font-bold text-slate-700">
+        {initialsOf(member.full_name)}
+      </span>
+      <span className="min-w-0 flex-1 sm:grid sm:grid-cols-2 sm:items-center sm:gap-4">
+        <span className="block text-subtitle font-semibold text-ink wrap-anywhere">{member.full_name}</span>
+        <span className="block text-body text-muted">
+          <span className="tabular-nums">{member.member_code}</span> · <span className="capitalize">{member.membership_type ?? 'Player, no membership'}</span>
+        </span>
+      </span>
+      <span className="flex shrink-0 justify-end sm:w-24 sm:justify-start"><span className={`pill ${tone}`}>{label}</span></span>
+    </>
+  )
+}
+
+/** Registers a visitor and the fee they paid. Staff and admins use the same form. */
+export function WalkInForm({ venueId, setMsg }: Pick<DeskTabProps, 'venueId' | 'setMsg'>) {
+  const { user } = useAuth()
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [purpose, setPurpose] = useState('Day pass')
+  const [amount, setAmount] = useState(350)
+  // A walk-in records a charge, so a second tap must not send it again.
+  const saving = useRef(false)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!venueId || saving.current) return
+    saving.current = true
+    setBusy(true)
+    try {
+      await api.createWalkIn({ full_name: name, phone, purpose, amount, venue_id: venueId, created_by: user?.id })
+      setMsg({ text: 'Walk-in registered' })
+      setName('')
+      setPhone('')
+    } catch (err) {
+      setMsg({ text: err instanceof Error ? err.message : 'Failed', error: 'walkin' })
+    } finally {
+      saving.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={submit}>
+      <h2 className="flex items-center gap-2 text-subtitle font-bold text-brand-800">
+        <UserPlus size={18} aria-hidden /> Walk-in registration
+      </h2>
+      <div>
+        <label className="label" htmlFor="walkin-name">Full name</label>
+        <input id="walkin-name" className="input" required value={name} onChange={(e) => setName(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="walkin-phone">Mobile number (optional)</label>
+        <input id="walkin-phone" className="input sm:max-w-[360px]" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="walkin-purpose">Purpose</label>
+        <input id="walkin-purpose" className="input" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="walkin-amount">Amount (PHP)</label>
+        <input id="walkin-amount" className="input sm:max-w-[180px]" type="number" min={0} value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
+      </div>
+      <button className="btn-primary max-sm:w-full" type="submit" disabled={!venueId || busy} aria-busy={busy}>{busy ? 'Saving…' : 'Register walk-in'}</button>
+    </form>
   )
 }
 
@@ -129,6 +286,9 @@ export function StaffHome() {
   const [waiting, setWaiting] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const now = useNow()
+  const { playing, next } = splitSessions(sessions, now)
+  const timeUp = playing.filter((s) => new Date(s.end_at).getTime() <= now).length
 
   useEffect(() => {
     let active = true
@@ -155,16 +315,6 @@ export function StaffHome() {
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [venueId])
-
-  const playerNames = (session: CourtSession) => {
-    const fallbackPlayers = [
-      session.member ? { full_name: session.member.full_name } : null,
-      session.guest_name ? { full_name: session.guest_name } : null,
-    ].filter((player): player is { full_name: string } => Boolean(player))
-
-    const names = (session.players?.length ? session.players : fallbackPlayers).map((p) => p.full_name)
-    return names.length ? names.join(', ') : 'Guest'
-  }
 
   return (
     <AppShell role="staff">
@@ -199,40 +349,36 @@ export function StaffHome() {
             <div className="enter-rise grid max-w-[480px] grid-cols-2 gap-3">
               <div className="flex min-h-[92px] flex-col justify-center rounded-2xl bg-ink p-3 text-white">
                 <p className="text-brand-100 text-body font-semibold">Playing now</p>
-                <p className="text-heading-2 font-bold">{sessions.filter((s) => s.status === 'playing').length}</p>
+                <p className="text-heading-2 font-bold">{playing.length}</p>
+                {timeUp > 0 ? <p className="text-body text-brand-100">{timeUp} past the end time</p> : null}
               </div>
               <div className="card flex min-h-[92px] flex-col justify-center p-3">
-                <p className="text-body font-semibold text-muted">Check-ins</p>
+                <p className="text-body font-semibold text-muted">Recent check-ins</p>
                 <p className="text-heading-2 font-bold text-slate-900">{checkins.length}</p>
-                <p className="text-status text-slate-500">recent</p>
               </div>
             </div>
 
             <div className="enter-rise action-grid" style={stagger(1)}>
               <Link to="/staff/checkin" className="btn-primary">Check in</Link>
               <Link to="/staff/courts" className="btn-secondary">Court ops</Link>
-              <Link to="/staff/leaderboard" className="btn-compact">Leaderboard &amp; scoring</Link>
+              <Link to="/staff/leaderboard" className="btn-compact">Leaderboard</Link>
               <Link to="/staff/tournaments" className="btn-compact">Tournaments</Link>
             </div>
 
             <div className="grid gap-4 lg:grid-cols-2">
               <section className="enter-rise card p-4" style={stagger(2)}>
                 <h2 className="font-extrabold mb-1">Currently playing</h2>
-                {sessions.length === 0 ? (
-                  <p className="text-sm text-slate-500 py-3">No active sessions.</p>
+                {playing.length === 0 ? (
+                  <p className="py-3 text-body text-muted">No one is playing right now.</p>
                 ) : (
-                  sessions.map((s) => (
+                  playing.map((s) => (
                     <div key={s.id} className="list-row">
-                      <div className="flex-1 min-w-0 wrap-anywhere">
-                        <p className="font-semibold text-sm">{s.court?.name ?? 'Court'}</p>
-                        <p className="text-body text-slate-500">
-                          {playerNames(s)} · ends {fmtTime(s.end_at)}
-                        </p>
-                      </div>
-                      <span className="pill pill-ok">Live</span>
+                      <SessionFacts session={s} now={now} />
+                      <SessionPill session={s} now={now} />
                     </div>
                   ))
                 )}
+                <BookedNext sessions={next} now={now} />
               </section>
 
               <section className="enter-rise card p-4" style={stagger(3)}>
@@ -240,10 +386,10 @@ export function StaffHome() {
                 {checkins.map((c) => (
                   <div key={c.id} className="list-row">
                     <div className="flex-1 wrap-anywhere">
-                      <p className="font-semibold text-sm">{c.member?.full_name ?? 'Member'}</p>
-                      <p className="text-body text-slate-400">{fmtDateTime(c.checked_in_at)}</p>
+                      <p className="text-subtitle font-semibold">{c.member?.full_name ?? 'Member'}</p>
+                      <p className="text-body text-muted">{fmtDateTime(c.checked_in_at)}</p>
                     </div>
-                    <span className="text-body font-bold text-slate-400 wrap-anywhere">{c.member?.member_code}</span>
+                    <span className="text-body font-semibold tabular-nums text-slate-700 wrap-anywhere">{c.member?.member_code}</span>
                   </div>
                 ))}
               </section>
@@ -285,43 +431,27 @@ export function StaffMembers() {
     <AppShell role="staff">
       <AppHeader title="Members" subtitle={`${members.length} total`} right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-3">
-        <div className="relative">
-                  <Search
-                    size={16}
-                    className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-slate-400"
-                    aria-hidden
-                  />
-                  <input
-                    className="input input-with-icon"
-                    type="search"
-                    placeholder="Search name or code…"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    aria-label="Search members"
-                  />
-                </div>
+        <div className="relative sm:max-w-[420px]">
+          <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-muted" aria-hidden />
+          <input
+            className="input input-with-icon"
+            type="search"
+            placeholder="Search name or code…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label="Search members"
+          />
+        </div>
         {error ? (
           <section className="card p-4 text-sm text-red-600" role="alert">{error}</section>
         ) : loading ? (
           <StaffMembersLoading />
         ) : (
-          <section className="enter-rise card p-2">
+          <section className="enter-rise card max-w-[860px] px-4 py-1">
+            {filtered.length === 0 ? <p className="py-3 text-body text-muted">No members found.</p> : null}
             {filtered.slice(0, 50).map((m) => (
-              <div key={m.id} className="list-row px-2">
-                <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center font-bold text-slate-600">
-                  {m.full_name
-                    .split(' ')
-                    .map((p) => p[0])
-                    .slice(0, 2)
-                    .join('')}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm truncate">{m.full_name}</p>
-                  <p className="text-xs text-slate-400">
-                    {m.member_code} · <span className="capitalize">{m.membership_type ?? 'Player, no membership'}</span>
-                  </p>
-                </div>
-                <span className={`pill ${m.status === 'active' ? 'pill-ok' : 'pill-warn'}`}>{m.status}</span>
+              <div key={m.id} className="list-row min-h-16">
+                <MemberRowCells member={m} />
               </div>
             ))}
           </section>
@@ -350,9 +480,8 @@ export function StaffCheckIn() {
     let active = true
     void loadStaffRoster().then((m) => {
       if (!active) return
-      const activeMembers = m.filter((x) => x.status === 'active')
-      setMembers(activeMembers)
-      setMemberId(activeMembers[0]?.id ?? '')
+      // Nobody is picked for the operator, so nobody is checked in by mistake.
+      setMembers(m.filter((x) => x.status === 'active'))
     }).catch((cause: unknown) => {
       if (!active) return
       setMembers([])
@@ -364,7 +493,7 @@ export function StaffCheckIn() {
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!venueId) return
+    if (!venueId || !memberId || busy) return
     setBusy(true)
     try {
       await api.checkIn(memberId, user?.id, note || undefined, venueId)
@@ -372,6 +501,7 @@ export function StaffCheckIn() {
       setMsg('Checked in successfully')
       setLast(name ?? 'Member')
       setLastScanned(null)
+      setMemberId('')
       setNote('')
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Failed')
@@ -427,31 +557,33 @@ export function StaffCheckIn() {
         {tab === 'qr' ? (
           <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={submitQr}>
             <div>
-              <label className="label">Scan or paste QR payload / member code</label>
+              <label className="label" htmlFor="checkin-code">Scan a QR code or type a member ID</label>
               <input
+                id="checkin-code"
                 className="input font-mono sm:max-w-[420px]"
                 value={qr}
                 onChange={(e) => setQr(e.target.value)}
-                placeholder="RP1|RP-1001|… or RP-1001"
+                placeholder="RP-1001"
                 autoFocus
               />
             </div>
-            <p className="text-xs text-slate-500">
-              Point a hardware scanner here, or type the member code from their pass.
+            <p className="text-body text-muted">
+              Point the scanner here, or type the ID number from their pass.
             </p>
             <button
               className="btn-primary max-sm:w-full"
               disabled={busy || !venueId || !qr.trim()}
               aria-busy={busy}
             >
-              {busy ? 'Checking…' : 'Check in via QR'}
+              {busy ? 'Checking…' : 'Check in'}
             </button>
           </form>
         ) : (
           <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={submit}>
             <div>
-              <label className="label">Member</label>
-              <select className="input" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
+              <label className="label" htmlFor="checkin-member">Member</label>
+              <select id="checkin-member" className="input" required value={memberId} onChange={(e) => setMemberId(e.target.value)}>
+                <option value="">Choose a member</option>
                 {members.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.full_name} ({m.member_code})
@@ -460,8 +592,8 @@ export function StaffCheckIn() {
               </select>
             </div>
             <div>
-              <label className="label">Note (optional)</label>
-              <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Guest +1, etc." />
+              <label className="label" htmlFor="checkin-note">Note (optional)</label>
+              <input id="checkin-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Guest +1, etc." />
             </div>
             <button
               className="btn-primary max-sm:w-full"
@@ -499,7 +631,7 @@ export function StaffCheckIn() {
           </section>
         ) : last ? (
           <section className="card p-4 border-brand-200 bg-brand-50">
-            <p className="text-xs font-semibold text-brand-800">Last check-in</p>
+            <p className="text-body font-semibold text-brand-800">Last check-in</p>
             <p className="font-extrabold text-lg text-brand-950">{last}</p>
           </section>
         ) : null}
@@ -690,13 +822,8 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
     return runDeskAction(sessionId, 'end', () => api.endSession(sessionId))
   }
 
-  const sessionPlayers = (session: CourtSession) => {
-    const fallbackPlayers = [
-      session.member ? { full_name: session.member.full_name } : null,
-      session.guest_name ? { full_name: session.guest_name } : null,
-    ].filter(Boolean) as Array<{ full_name: string }>
-    return (session.players?.length ? session.players : fallbackPlayers).map((player) => player.full_name)
-  }
+  const now = useNow()
+  const { playing, next } = splitSessions(sessions, now)
 
   return (
     <AppShell role={role}>
@@ -730,21 +857,44 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
             <h2 className="font-extrabold mb-2 flex items-center gap-2">
               <Clock3 size={18} /> {admin ? 'Currently playing' : 'Live court sessions'}
             </h2>
-            {loadError ? null : sessions.length === 0 ? (
-              <p className="text-sm text-slate-500">No live sessions.</p>
-            ) : (
-              sessions.map((s) => (
-                <div key={s.id} className="list-row flex-wrap items-start">
-                  <div className="flex-1 min-w-0 basis-full">
-                    <p className="font-bold text-sm">{s.court?.name}</p>
-                    <p className="text-body text-slate-500">
-                      {sessionPlayers(s).join(', ') || 'Guest'} · until {fmtTime(s.end_at)}
-                    </p>
-                    <p className="text-body font-semibold text-brand-800 mt-1">{peso(s.amount)}{!isDemoMode ? ' recorded' : ''}</p>
-                  </div>
-                  <div className="flex w-full flex-wrap gap-2">
+            {loadError ? null : (
+              <>
+                {playing.length === 0 ? <p className="text-body text-muted">No one is playing right now.</p> : null}
+                {playing.map((s) => (
+                  <div key={s.id} className="grid gap-3 border-b border-line py-3 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+                    <div className="flex min-w-0 items-start justify-between gap-3 lg:items-center">
+                      <div className="min-w-0 flex-1">
+                        <SessionFacts session={s} now={now} />
+                        <p className="text-body font-semibold tabular-nums text-brand-800">{peso(s.amount)}{!isDemoMode ? ' recorded' : ''}</p>
+                      </div>
+                      <SessionPill session={s} now={now} />
+                    </div>
+                    <div className="action-row">
+                      {addSessionId === s.id ? null : (
+                        <button
+                          type="button"
+                          className="btn-compact"
+                          disabled={pending.has(s.id)}
+                          onClick={() => {
+                            if (pendingRef.current.has(s.id)) return
+                            setAddSessionId(s.id)
+                            setAddMemberId('')
+                          }}
+                        >
+                          Add member
+                        </button>
+                      )}
+                      <button type="button" className="btn-compact" disabled={pending.has(s.id)}
+                        aria-busy={pending.get(s.id) === 'extend'} onClick={() => void extend(s.id)}>
+                        {pending.get(s.id) === 'extend' ? 'Extending…' : '+1h'}
+                      </button>
+                      <button type="button" className="btn-compact btn-compact-danger" disabled={pending.has(s.id)}
+                        aria-busy={pending.get(s.id) === 'end'} onClick={() => void end(s.id)}>
+                        {pending.get(s.id) === 'end' ? 'Ending…' : 'End'}
+                      </button>
+                    </div>
                     {addSessionId === s.id ? (
-                      <form className="basis-full space-y-2" onSubmit={saveAddedMember}>
+                      <form className="space-y-3 border-t border-line pt-3 lg:col-span-2" onSubmit={saveAddedMember}>
                         <div>
                           <label className="label" htmlFor={`add-member-${s.id}`}>Member</label>
                           <select
@@ -768,7 +918,7 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
                           <button type="submit" className="btn-primary max-sm:w-full" disabled={pending.has(s.id)} aria-busy={pending.get(s.id) === 'add'}>
                             {pending.get(s.id) === 'add' ? 'Saving…' : 'Save member'}
                           </button>
-                          <button type="button" className="btn-secondary" disabled={pending.has(s.id)} onClick={() => {
+                          <button type="button" className="min-h-12 min-w-12 px-3 text-body font-semibold text-brand-800 underline underline-offset-4" disabled={pending.has(s.id)} onClick={() => {
                             setAddSessionId(null)
                             setAddMemberId('')
                           }}>
@@ -776,31 +926,11 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
                           </button>
                         </div>
                       </form>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn-compact"
-                        disabled={pending.has(s.id)}
-                        onClick={() => {
-                          if (pendingRef.current.has(s.id)) return
-                          setAddSessionId(s.id)
-                          setAddMemberId('')
-                        }}
-                      >
-                        Add member
-                      </button>
-                    )}
-                    <button type="button" className="btn-compact" disabled={pending.has(s.id)}
-                      aria-busy={pending.get(s.id) === 'extend'} onClick={() => void extend(s.id)}>
-                      {pending.get(s.id) === 'extend' ? 'Extending…' : '+1h'}
-                    </button>
-                    <button type="button" className="btn-compact btn-compact-danger" disabled={pending.has(s.id)}
-                      aria-busy={pending.get(s.id) === 'end'} onClick={() => void end(s.id)}>
-                      {pending.get(s.id) === 'end' ? 'Ending…' : 'End'}
-                    </button>
+                    ) : null}
                   </div>
-                </div>
-              ))
+                ))}
+                <BookedNext sessions={next} now={now} />
+              </>
             )}
           </section>
         ) : null}
@@ -868,21 +998,20 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
 
         {tab === 'extend' && !loadError ? (
           <section className="card p-4 space-y-2">
-            <p className="text-sm text-slate-500">Tap +1h on a live session to extend and bill.</p>
-            {sessions.map((s) => (
+            <p className="text-body text-muted">Tap a court to add one hour and its charge.</p>
+            {playing.length === 0 ? <p className="text-body text-muted">No one is playing right now.</p> : null}
+            {playing.map((s) => (
               <button
                 key={s.id}
                 type="button"
-                className="list-row w-full text-left"
+                className="list-row min-h-[72px] w-full text-left"
                 disabled={pending.has(s.id)}
                 aria-busy={pending.get(s.id) === 'extend'}
                 onClick={() => void extend(s.id)}
               >
-                <div className="flex-1 wrap-anywhere">
-                  <p className="font-semibold text-sm">{s.court?.name}</p>
-                  <p className="text-xs text-slate-400">Ends {fmtTime(s.end_at)}</p>
-                </div>
-                <span className="pill pill-brand">{pending.get(s.id) === 'extend' ? 'Extending…' : '+1 hour'}</span>
+                <SessionFacts session={s} now={now} />
+                {/* Drawn as a button; the whole row is the one that is pressed. */}
+                <span className="btn-compact shrink-0">{pending.get(s.id) === 'extend' ? 'Extending…' : '+1 hour'}</span>
               </button>
             ))}
           </section>
@@ -900,77 +1029,22 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
   )
 }
 
+const COURT_STATUS: Record<Court['status'], string> = { available: 'Available', occupied: 'Occupied', maintenance: 'Out of service' }
+
 function StaffDeskTabs({ tab, venueId, courts, setMsg }: DeskTabProps) {
-  const { user } = useAuth()
-  const [wiName, setWiName] = useState('')
-  const [wiPhone, setWiPhone] = useState('')
-  const [wiPurpose, setWiPurpose] = useState('Day pass')
-  const [wiAmount, setWiAmount] = useState(350)
-
-  async function walkIn(e: FormEvent) {
-    e.preventDefault()
-    if (!venueId) return
-    try {
-      await api.createWalkIn({
-        full_name: wiName,
-        phone: wiPhone,
-        purpose: wiPurpose,
-        amount: wiAmount,
-        venue_id: venueId,
-        created_by: user?.id,
-      })
-      setMsg({ text: 'Walk-in registered' })
-      setWiName('')
-      setWiPhone('')
-    } catch (err) {
-      setMsg({ text: err instanceof Error ? err.message : 'Failed', error: 'walkin' })
-    }
-  }
-
   return (
     <>
-      {tab === 'walkin' ? (
-        <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={walkIn}>
-          <div className="flex items-center gap-2 text-brand-800 font-bold">
-            <UserPlus size={18} /> Walk-in registration
-          </div>
-          <div>
-            <label className="label">Full name</label>
-            <input className="input" required value={wiName} onChange={(e) => setWiName(e.target.value)} />
-          </div>
-          <div>
-            <label className="label">Phone</label>
-            <input className="input sm:max-w-[360px]" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
-          </div>
-          <div>
-            <label className="label">Purpose</label>
-            <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
-          </div>
-          <div>
-            <label className="label">Amount (PHP)</label>
-            <input
-              className="input"
-              type="number"
-              min={0}
-              value={wiAmount}
-              onChange={(e) => setWiAmount(Number(e.target.value))}
-            />
-          </div>
-          <button className="btn-primary max-sm:w-full" type="submit" disabled={!venueId}>
-            Register walk-in
-          </button>
-        </form>
-      ) : null}
+      {tab === 'walkin' ? <WalkInForm venueId={venueId} setMsg={setMsg} /> : null}
 
       <section className="card p-4">
-        <h2 className="font-extrabold mb-2">Courts</h2>
-        <div className="grid grid-cols-2 gap-2">
+        <h2 className="mb-2 text-title font-extrabold">Courts</h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
           {courts.map((c) => (
-            <div key={c.id} className="rounded-xl border border-slate-100 p-3">
-              <p className="font-bold text-sm">{c.name}</p>
-              {courtTypeLabel(c.court_type) ? <p className="text-xs font-semibold text-slate-600 mt-1">{courtTypeLabel(c.court_type)}</p> : null}
-              <p className="text-xs text-slate-400 capitalize mt-1">{c.status}</p>
-              <p className="text-body font-semibold text-brand-800 mt-1">{peso(c.hourly_rate)}/h</p>
+            <div key={c.id} className="rounded-xl border border-line p-3 text-body text-muted wrap-anywhere">
+              <p className="text-subtitle font-semibold text-ink">{c.name}</p>
+              {courtTypeLabel(c.court_type) ? <p>{courtTypeLabel(c.court_type)}</p> : null}
+              <p>{COURT_STATUS[c.status]}</p>
+              <p className="font-semibold tabular-nums text-brand-800">{peso(c.hourly_rate)}/h</p>
             </div>
           ))}
         </div>

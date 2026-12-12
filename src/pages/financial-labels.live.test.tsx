@@ -45,6 +45,7 @@ vi.mock('../lib/api', () => ({
     notifications: liveState.notifications,
     transactions: liveState.transactions,
     stats: liveState.stats,
+    coachMyProfiles: vi.fn().mockResolvedValue([]),
     payMembership: liveState.payMembership,
     myMemberPasses: liveState.myMemberPasses,
     requestMembership: liveState.requestMembership,

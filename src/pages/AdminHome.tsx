@@ -18,7 +18,7 @@ import {
   Users,
   WalletCards,
 } from 'lucide-react'
-import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
+import { AppHeader, AppShell, CoachToolsLink, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
 import {
   AttentionList,
@@ -171,6 +171,7 @@ export function AdminHome() {
         ) : (
           <Dashboard data={data} clubName={activeClub?.name ?? null} updatedAt={updatedAt} stale={stale} />
         )}
+        <CoachToolsLink />
       </main>
     </AppShell>
   )

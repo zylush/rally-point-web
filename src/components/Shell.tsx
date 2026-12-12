@@ -1,4 +1,4 @@
-import { NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import {
   BarChart3,
   Building2,
@@ -15,10 +15,11 @@ import {
   Tv,
   Users,
 } from 'lucide-react'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ClubRole, Role } from '../types'
 import { useAuth } from '../context/AuthContext'
+import { api } from '../lib/api'
 import { homeFor } from '../lib/roleHome'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useModalDialog } from '../lib/useModalDialog'
@@ -29,8 +30,10 @@ import { SiteHeader } from './SiteHeader'
 
 // Players and members have no app menu: they use the public site and its account menu.
 
-const staffTabs = [
+const staffTabs: NavTab[] = [
   { to: '/staff', end: true, label: 'Home', icon: LayoutDashboard },
+  { to: '/staff/bookings', label: 'Bookings and payments', icon: CalendarDays, sideOnly: true },
+  { to: '/staff/members', label: 'Members', icon: Users, sideOnly: true },
   { to: '/staff/checkin', label: 'Check in', icon: QrCode },
   { to: '/staff/board', label: 'Schedule', icon: Tv },
   { to: '/staff/open', label: 'Open play', icon: Users },
@@ -155,6 +158,24 @@ function tabsFor(role: Role): NavTab[] {
   if (role === 'admin') return adminTabs
   if (role === 'staff') return staffTabs
   return []
+}
+
+export function CoachToolsLink() {
+  const userId = useAuth().user?.id
+  const [linkedUserId, setLinkedUserId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!userId) return
+    let active = true
+    void api.coachMyProfiles().then((profiles) => {
+      if (active) setLinkedUserId(profiles.length ? userId : null)
+    }).catch(() => {
+      if (active) setLinkedUserId(null)
+    })
+    return () => { active = false }
+  }, [userId])
+
+  return linkedUserId === userId ? <Link to="/coach" className="btn-secondary">Coach tools</Link> : null
 }
 
 export function SideNav({ role }: { role: Role }) {

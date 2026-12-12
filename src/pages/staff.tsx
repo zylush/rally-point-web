@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link } from 'react-router-dom'
 import { Clock3, Search, UserPlus } from 'lucide-react'
 import { MemberAvatar } from '../components/MemberIdentity'
-import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
+import { AppHeader, AppShell, CoachToolsLink, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
@@ -128,6 +128,7 @@ export function StaffHome() {
   const { venues, venueId, setVenueId, loading: venueLoading, error: venueError } = useStaffVenues(user?.id)
   const [sessions, setSessions] = useState<CourtSession[]>([])
   const [checkins, setCheckins] = useState<CheckIn[]>([])
+  const [waiting, setWaiting] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -135,9 +136,15 @@ export function StaffHome() {
     let active = true
     setSessions([])
     setCheckins([])
+    setWaiting(null)
     setLoadError(null)
     if (!venueId) return () => { active = false }
     setLoading(true)
+    void api.paymentsToConfirm(venueId).then((payments) => {
+      if (active) setWaiting(payments.length)
+    }).catch(() => {
+      if (active) setWaiting(null)
+    })
     void Promise.all([
       api.playingSessions(venueId),
       api.recentCheckins(venueId),
@@ -166,8 +173,20 @@ export function StaffHome() {
       <AppHeader title="Staff desk" subtitle="Live floor" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-4">
         <VenueControl venues={venues} venueId={venueId} onChange={setVenueId} />
+        <div className="grid grid-cols-2 gap-3">
+          <Link to="/staff/bookings" className="btn-primary col-span-2 flex-col">
+            Bookings and payments
+            {waiting !== null ? (
+              <span role="status" className="text-body">
+                {waiting === 100 ? '100+' : waiting} online {waiting === 1 ? 'payment' : 'payments'} waiting
+              </span>
+            ) : null}
+          </Link>
+          <Link to="/staff/members" className="btn-secondary">Members</Link>
+          <CoachToolsLink />
+        </div>
         {venueError ? (
-          <section className="card p-4 text-sm text-red-600">{venueError}</section>
+          <section className="card p-4 text-sm text-red-600" role="alert">{venueError}</section>
         ) : venueLoading ? (
           // The same placeholder stays up while the venue and then its floor load.
           <StaffHomeLoading />

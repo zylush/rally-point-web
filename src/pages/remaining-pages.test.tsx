@@ -72,6 +72,7 @@ const apiMock = vi.hoisted(() => ({
   submitBookingPayment: vi.fn(),
   myBooking: vi.fn(),
   paymentsToConfirm: vi.fn(),
+  coachMyProfiles: vi.fn(),
   membershipRequests: vi.fn(),
   confirmBookingPayment: vi.fn(),
   rejectBookingPayment: vi.fn(),
@@ -274,6 +275,7 @@ function resetMocks() {
   apiMock.submitBookingPayment.mockImplementation(async ({ reference }: { reference: string }) => sentBooking(reference))
   apiMock.myBooking.mockImplementation(async () => sentBooking())
   apiMock.paymentsToConfirm.mockResolvedValue([])
+  apiMock.coachMyProfiles.mockResolvedValue([])
   apiMock.membershipRequests.mockResolvedValue([])
   apiMock.confirmBookingPayment.mockResolvedValue(booking)
   apiMock.rejectBookingPayment.mockResolvedValue({ ...booking, status: 'cancelled' })
@@ -297,6 +299,12 @@ beforeEach(() => {
 })
 
 describe('admin pages', () => {
+  it('links an admin with a linked profile to Coach tools', async () => {
+    apiMock.coachMyProfiles.mockResolvedValue([{ coach_id: 'coach-1' }])
+    render(<MemoryRouter><AdminHome /></MemoryRouter>)
+    expect(await screen.findByRole('link', { name: 'Coach tools' })).toHaveAttribute('href', '/coach')
+  })
+
   it('renders the dashboard and transaction summary', async () => {
     render(<MemoryRouter><AdminHome /></MemoryRouter>)
     expect(await screen.findByText('Revenue today')).toBeInTheDocument()
@@ -304,6 +312,7 @@ describe('admin pages', () => {
     expect(screen.getByText('Court booking')).toBeInTheDocument()
     expect(apiMock.stats).toHaveBeenCalled()
     expect(apiMock.transactions).toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
   })
 
   it('searches members and routes to the new-member form', async () => {

@@ -90,6 +90,13 @@ function askForCall() {
 }
 
 describe('SuperadminPage', () => {
+  it('links to platform bookings from the overview outside the desktop sidebar', async () => {
+    renderSection('overview')
+    const overview = within(screen.getByRole('main'))
+    expect(await overview.findByRole('link', { name: 'Bookings' })).toHaveAttribute('href', '/superadmin/bookings')
+    expect(overview.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
+  })
+
   it('shows platform totals and every club, labelled as recorded rather than collected money', async () => {
     renderSection('overview')
     expect(await screen.findByRole('heading', { name: 'Platform overview' })).toBeInTheDocument()

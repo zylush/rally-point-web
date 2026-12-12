@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +23,8 @@ vi.mock('../lib/api', () => ({
     listVenues: vi.fn(),
     playingSessions: vi.fn(),
     recentCheckins: vi.fn(),
+    paymentsToConfirm: vi.fn(),
+    coachMyProfiles: vi.fn(),
     listCourts: vi.fn(),
     listMembers: vi.fn(),
     memberRoster: vi.fn(),
@@ -76,6 +78,46 @@ describe('StaffHome', () => {
       },
     ])
     vi.mocked(api.recentCheckins).mockResolvedValue([])
+    vi.mocked(api.paymentsToConfirm).mockResolvedValue([])
+    vi.mocked(api.coachMyProfiles).mockResolvedValue([])
+  })
+
+  it('puts payments for the assigned venue first and links to members on the desk', async () => {
+    vi.mocked(api.paymentsToConfirm).mockResolvedValue([{
+      id: 'booking-1', court_id: 'court_a', member_id: mia.id, status: 'pending_payment',
+      start_at: '2026-08-12T18:00:00Z', end_at: '2026-08-12T19:00:00Z',
+      hours: 1, amount: 500, created_at: '2026-08-12T17:00:00Z',
+    }])
+    render(<MemoryRouter><StaffHome /></MemoryRouter>)
+    const home = within(screen.getByRole('main'))
+    const first = home.getAllByRole('link')[0]
+    expect(first).toHaveAttribute('href', '/staff/bookings')
+    expect(home.getByRole('link', { name: 'Members' })).toHaveAttribute('href', '/staff/members')
+    expect(await home.findByText('1 online payment waiting')).toBeInTheDocument()
+    expect(first).toHaveAccessibleName(/Bookings and payments.*1 online payment waiting/)
+    expect(api.paymentsToConfirm).toHaveBeenCalledWith(assignedVenueId)
+    expect(home.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the payments link without a false zero when the count fails', async () => {
+    vi.mocked(api.paymentsToConfirm).mockRejectedValue(new Error('Timed out'))
+    vi.mocked(api.coachMyProfiles).mockRejectedValue(new Error('Offline'))
+    render(<MemoryRouter><StaffHome /></MemoryRouter>)
+    const home = within(screen.getByRole('main'))
+    await home.findByText('Court A')
+    expect(api.paymentsToConfirm).toHaveBeenCalledWith(assignedVenueId)
+    expect(home.getByRole('link', { name: 'Bookings and payments' })).toHaveAttribute('href', '/staff/bookings')
+    expect(home.queryByText(/0 .*waiting/)).not.toBeInTheDocument()
+    expect(home.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
+  })
+
+  it('links a staff member with a linked profile to Coach tools', async () => {
+    vi.mocked(api.coachMyProfiles).mockResolvedValue([{
+      coach_id: 'coach-1', club_id: 'rally', club_slug: 'rally', club_name: 'Rally', full_name: 'Sam Staff',
+      headline: null, bio: null, hourly_rate: null, photo_path: null, is_active: true, booking_policy: null,
+    }])
+    render(<MemoryRouter><StaffHome /></MemoryRouter>)
+    expect(await screen.findByRole('link', { name: 'Coach tools' })).toHaveAttribute('href', '/coach')
   })
 
   it('shows all players attached to a court in the currently playing list', async () => {

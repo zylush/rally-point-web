@@ -12,6 +12,7 @@ import {
   ReceiptText,
   RefreshCw,
   Shuffle,
+  Store,
   Tv,
   Trophy,
   UserCog,
@@ -23,6 +24,8 @@ import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skelet
 import {
   AttentionList,
   FactList,
+  FigureGrid,
+  FigureGridLoading,
   Section,
   SortableTable,
   StatCard,
@@ -70,7 +73,7 @@ function todayLabel(now: Date) {
 
 const HELD: Booking['status'][] = ['confirmed', 'completed', 'no_show']
 
-/** Shaped like the dashboard: greeting, four today cards, then two wide cards. */
+/** Shaped like the dashboard: greeting, today's figures, then the attention and bookings cards. */
 function AdminHomeLoading() {
   return (
     <LoadingShapes label="Loading admin home…">
@@ -79,20 +82,14 @@ function AdminHomeLoading() {
           <SkeletonLine size="title" className="w-48" />
           <SkeletonLine size="caption" className="w-64" />
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {[0, 1, 2, 3].map((key) => (
-            <div key={key} className="card p-4">
-              <SkeletonLine className="w-3/5" />
-              <div className="mt-2 flex h-9 items-center">
-                <div className="skeleton h-7 w-2/5" />
-              </div>
-              <SkeletonLine size="caption" className="mt-3 w-4/5" />
-              <SkeletonLine size="caption" className="w-3/5" />
-            </div>
-          ))}
+        <FigureGridLoading cards={[true, false, false, true]} />
+        <div className="grid gap-4 lg:grid-cols-[2fr_3fr]">
+          <div className="space-y-4">
+            <SkeletonBlock className="h-28 w-full rounded-[12px]!" />
+            <SkeletonBlock className="h-[104px] w-full rounded-[12px]!" />
+          </div>
+          <SkeletonBlock className="h-40 w-full rounded-[12px]!" />
         </div>
-        <SkeletonBlock className="h-40 w-full rounded-[12px]!" />
-        <SkeletonBlock className="h-56 w-full rounded-[12px]!" />
       </div>
     </LoadingShapes>
   )
@@ -160,7 +157,7 @@ export function AdminHome() {
           </div>
         }
       />
-      <main className="safe-bottom space-y-5 px-4 pt-4">
+      <main className="safe-bottom space-y-4 px-4 pt-4">
         {!data ? (
           stale ? (
             <p role="alert" className="rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-800">
@@ -247,97 +244,66 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
         <UpdatedStamp at={updatedAt} stale={stale} />
       </section>
 
-      <section aria-label="Today" className="enter-rise grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" style={stagger(1)}>
-        <div className="card p-4 sm:p-5">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-body font-semibold text-slate-600">{chargesLabel}</p>
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-ok" aria-hidden>
-              <Coins size={20} />
-            </span>
-          </div>
-          <p className="mt-1 text-heading-2 font-bold tabular-nums text-ink">{peso(stats.revenue_today)}</p>
-          {analytics ? (
-            <div className="mt-3">
-              <FactList
-                facts={[
+      <FigureGrid label="Today" className="enter-rise">
+        <StatCard
+          label={chargesLabel}
+          wide
+          value={peso(stats.revenue_today)}
+          icon={Coins}
+          tone="ok"
+          details={
+            analytics
+              ? [
                   ...(yesterday ? [{ label: 'Yesterday', value: peso(yesterday.charges) }] : []),
                   { label: 'Last 7 days', value: peso(sum(last7.map((day) => day.charges))) },
-                ]}
-              />
-            </div>
-          ) : null}
-        </div>
-
-        <div className="card p-4 sm:p-5">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-body font-semibold text-slate-600">Bookings today</p>
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700" aria-hidden>
-              <CalendarDays size={20} />
-            </span>
-          </div>
-          <p className="mt-1 text-heading-2 font-bold tabular-nums text-ink">{data.today ? held.length : '—'}</p>
-          <div className="mt-3">
-            <FactList
-              facts={[
-                { label: 'Court hours booked', value: data.today ? sum(held.map((booking) => booking.hours)) : '—' },
-                { label: 'Waiting for payment', value: data.today ? waiting.length : '—' },
-                { label: 'Playing now', value: stats.active_now },
-              ]}
-            />
-          </div>
-        </div>
-
-        <Link to="/admin/bookings" className="card control-feedback block p-4 sm:p-5">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-body font-semibold text-slate-600">Payments to check</p>
-            <span
-              className={`grid size-10 shrink-0 place-items-center rounded-xl ${
-                overdue.length > 0 ? 'bg-red-50 text-danger' : 'bg-amber-50 text-warn'
-              }`}
-              aria-hidden
-            >
-              <WalletCards size={20} />
-            </span>
-          </div>
-          <p className="mt-1 text-heading-2 font-bold tabular-nums text-ink">{toConfirm ? toConfirm.length : '—'}</p>
-          <div className="mt-3">
-            <FactList
-              facts={[
-                { label: 'Overdue', value: toConfirm ? overdue.length : '—', strong: overdue.length > 0 },
-                { label: 'Open the bookings desk', value: <ChevronRight size={18} aria-hidden className="text-slate-400" /> },
-              ]}
-            />
-          </div>
-        </Link>
-
-        <div className="card p-4 sm:p-5">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-body font-semibold text-slate-600">Members</p>
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-ink" aria-hidden>
-              <Users size={20} />
-            </span>
-          </div>
-          <p className="mt-1 text-heading-2 font-bold tabular-nums text-ink">{stats.members}</p>
-          {analytics ? (
-            <div className="mt-3">
-              <FactList
-                facts={[
+                ]
+              : undefined
+          }
+        />
+        <StatCard
+          label="Bookings today"
+          value={data.today ? String(held.length) : '—'}
+          icon={CalendarDays}
+          details={[
+            { label: 'Court hours booked', value: data.today ? sum(held.map((booking) => booking.hours)) : '—' },
+            { label: 'Waiting for payment', value: data.today ? waiting.length : '—' },
+            { label: 'Playing now', value: stats.active_now },
+          ]}
+        />
+        <StatCard
+          label="Payments to check"
+          value={toConfirm ? String(toConfirm.length) : '—'}
+          icon={WalletCards}
+          tone={overdue.length > 0 ? 'danger' : 'warn'}
+          details={[{ label: 'Overdue', value: toConfirm ? overdue.length : '—', strong: overdue.length > 0 }]}
+          sub="Open the bookings desk"
+          to="/admin/bookings"
+        />
+        <StatCard
+          label="Members"
+          wide
+          value={String(stats.members)}
+          icon={Users}
+          tone="ink"
+          details={
+            analytics
+              ? [
                   { label: 'Active memberships', value: analytics.members.active_members },
-                  { label: 'Ending within 7 days', value: analytics.members.ending_soon, indent: true },
+                  { label: 'Ending within 7 days', value: analytics.members.ending_soon },
                   { label: 'Players without one', value: analytics.members.players },
-                ]}
-              />
-            </div>
-          ) : null}
+                ]
+              : undefined
+          }
+        />
+      </FigureGrid>
+
+      <div className="grid gap-4 lg:grid-cols-[2fr_3fr]">
+        <div className="min-w-0 space-y-4">
+          <Section title="Needs attention" icon={Clock3} id="needs-attention">
+            <AttentionList items={attention} empty="Nothing needs you right now." />
+          </Section>
+          <LinkTiles label="Manage your club" links={manageLinks} className="grid grid-cols-2 gap-2" />
         </div>
-      </section>
-
-      {data.fees ? <PlatformFees fees={data.fees} /> : null}
-
-      <div className="grid gap-5 lg:grid-cols-[2fr_3fr]">
-        <Section title="Needs attention" icon={Clock3} id="needs-attention">
-          <AttentionList items={attention} empty="Nothing needs you right now." />
-        </Section>
 
         <Section
           title="Next bookings today"
@@ -354,14 +320,14 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
           ) : upcoming.length === 0 ? (
             <p className="text-body text-muted">No more bookings today.</p>
           ) : (
-            <ul className="divide-y divide-line">
+            <ul className="-my-2 divide-y divide-line">
               {upcoming.map((booking) => (
-                <li key={booking.id} className="flex min-h-14 items-center justify-between gap-3 py-2">
+                <li key={booking.id} className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
                   <div className="min-w-0">
                     <p className="text-body font-semibold text-ink tabular-nums">
                       {fmtTime(booking.start_at)} – {fmtTime(booking.end_at)}
                     </p>
-                    <p className="truncate text-caption text-muted">
+                    <p className="text-body text-muted wrap-anywhere">
                       {booking.court?.name ?? 'Court'} · {booking.hours === 1 ? '1 hour' : `${booking.hours} hours`}
                     </p>
                   </div>
@@ -375,6 +341,8 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
         </Section>
       </div>
 
+      {data.fees ? <PlatformFees fees={data.fees} /> : null}
+
       {analytics ? <LastThirtyDays analytics={analytics} /> : null}
 
       <Section
@@ -382,7 +350,7 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
         icon={ReceiptText}
         id="latest-transactions"
         actions={
-          <Link to="/admin/transactions" className="control-feedback inline-flex min-h-12 items-center px-2 text-body font-semibold text-brand-700">
+          <Link to="/admin/transactions" className="control-feedback inline-flex min-h-12 min-w-12 items-center justify-center px-2 text-body font-semibold text-brand-700">
             All
           </Link>
         }
@@ -412,40 +380,40 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
         />
       </Section>
 
-      <QuickLinks />
+      <LinkTiles label="Go to" links={quickLinks} className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4" />
     </>
   )
 }
 
 /**
- * The platform fees recorded on the club's court bookings so far: a flat peso amount per
- * booking, recorded with each charge. Rally Point collects no money, so these are owed, not paid.
+ * The platform fees recorded on the club's bookings so far: a flat peso amount per online
+ * booking, recorded with each charge. Brinely collects no money, so these are owed, not paid.
  */
 function PlatformFees({ fees }: { fees: ClubFeeSummary }) {
   return (
-    <section aria-labelledby="platform-fees" className="card enter-rise p-4 sm:p-5" style={stagger(2)}>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,312px),1fr))] items-center gap-[16px]">
-        <div className="flex flex-wrap items-start gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-ink" aria-hidden>
-            <Landmark size={20} />
-          </span>
-          <div>
-            <h2 id="platform-fees" className="text-body font-semibold text-slate-600">
-              Platform fees so far
+    <section aria-labelledby="platform-fees" className="card enter-rise px-[14px] py-[12px] sm:px-[18px]" style={stagger(2)}>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,312px),1fr))] items-center gap-x-6">
+        <div>
+          <div className="flex items-center gap-[10px]">
+            <span className="grid size-[32px] shrink-0 place-items-center rounded-lg bg-slate-100 text-ink" aria-hidden>
+              <Landmark size={18} />
+            </span>
+            <h2 id="platform-fees" className="text-subtitle font-bold text-ink">
+              Platform fees recorded
             </h2>
-            <p className="mt-1 text-heading-2 font-bold tabular-nums text-ink">{peso(fees.total)}</p>
-            <p className="text-caption text-muted">Recorded on court bookings since you joined</p>
-            <Link to="/admin/platform-fee" className="text-link mt-1 inline-flex min-h-12 items-center">
-              Weekly bills and paying Brinely
-            </Link>
           </div>
+          <p className="figure-value mt-1">{peso(fees.total)}</p>
+          <p className="text-body text-muted">Recorded on bookings since you joined, not money collected</p>
+          <Link to="/admin/platform-fee" className="control-feedback -ml-2 inline-flex min-h-12 items-center gap-1 px-2 text-body font-semibold text-brand-700">
+            Weekly bills and paying Brinely <ChevronRight size={18} aria-hidden />
+          </Link>
         </div>
         <div className="min-w-0">
           <FactList
             facts={[
               { label: 'This month', value: peso(fees.thisMonth) },
               {
-                label: 'Fee per booking',
+                label: 'Fee per online booking',
                 value: fees.bookingFee === null ? '—' : fees.bookingFee > 0 ? peso(fees.bookingFee) : 'None yet',
               },
             ]}
@@ -460,7 +428,7 @@ function PlatformFees({ fees }: { fees: ClubFeeSummary }) {
 function LastThirtyDays({ analytics }: { analytics: ClubAnalytics }) {
   const { current, previous, by_day } = analytics
   return (
-    <section aria-labelledby="last-30" className="enter-rise space-y-3">
+    <section aria-labelledby="last-30" className="enter-rise space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="last-30" className="text-subtitle font-bold text-ink">
           Last 30 days
@@ -469,9 +437,10 @@ function LastThirtyDays({ analytics }: { analytics: ClubAnalytics }) {
           See analytics <ChevronRight size={18} aria-hidden />
         </Link>
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <FigureGrid label="Last 30 days figures">
         <StatCard
           label={isDemoMode ? 'Revenue' : 'Recorded charges'}
+          wide
           value={peso(current.charges)}
           icon={Coins}
           tone="ok"
@@ -500,6 +469,7 @@ function LastThirtyDays({ analytics }: { analytics: ClubAnalytics }) {
         />
         <StatCard
           label="New members and players"
+          wide
           value={String(current.new_members + current.new_players)}
           icon={Users}
           tone="ink"
@@ -508,37 +478,42 @@ function LastThirtyDays({ analytics }: { analytics: ClubAnalytics }) {
           series={by_day.map((day) => day.new_members)}
           to="/admin/analytics"
         />
-      </div>
+      </FigureGrid>
     </section>
   )
 }
 
-const quickLinks = [
+type LinkTile = { to: string; label: string; icon: typeof Home }
+
+/** The screens an admin sets the club up on; the menus leave these out, so they sit near the top. */
+const manageLinks: LinkTile[] = [
+  { to: '/admin/members', label: 'Members', icon: Users },
+  { to: '/admin/users', label: 'Users', icon: UserCog },
+  { to: '/admin/profile', label: 'Business profile', icon: Store },
+  { to: '/admin/venues', label: 'Venues & courts', icon: Building2 },
+]
+
+const quickLinks: LinkTile[] = [
   { to: '/admin/ops', label: 'Floor ops', icon: Home },
   { to: '/admin/bookings', label: 'Bookings', icon: CalendarDays },
   { to: '/admin/board', label: 'Schedule board', icon: Tv },
-  { to: '/admin/members', label: 'Members', icon: Users },
   { to: '/admin/open', label: 'Open play', icon: Users },
   { to: '/admin/leaderboard', label: 'Leaderboard & scorers', icon: Trophy },
   { to: '/admin/tournaments', label: 'Tournaments', icon: Shuffle },
   { to: '/admin/analytics', label: 'Analytics', icon: BarChart3 },
-  { to: '/admin/venues', label: 'Venues & courts', icon: Building2 },
-  { to: '/admin/profile', label: 'Business profile', icon: ReceiptText },
-  { to: '/admin/users', label: 'Users', icon: UserCog },
+  { to: '/admin/platform-fee', label: 'Platform fee', icon: Landmark },
 ]
 
-function QuickLinks() {
+function LinkTiles({ label, links, className }: { label: string; links: LinkTile[]; className: string }) {
   return (
-    <nav aria-label="Go to" className="enter-rise">
-      <h2 className="mb-3 text-subtitle font-bold text-ink">Go to</h2>
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-        {quickLinks.map(({ to, label, icon: Icon }) => (
+    <nav aria-label={label} className="enter-rise">
+      <h2 className="mb-2 text-subtitle font-bold text-ink">{label}</h2>
+      <ul className={className}>
+        {links.map(({ to, label: name, icon: Icon }) => (
           <li key={to}>
-            <Link to={to} className="card control-feedback flex min-h-14 items-center gap-3 px-3 py-2 text-body font-semibold text-ink">
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700" aria-hidden>
-                <Icon size={18} />
-              </span>
-              {label}
+            <Link to={to} className="card control-feedback flex h-full min-h-12 items-center gap-[10px] px-3 py-1.5 text-body font-semibold text-ink">
+              <Icon size={18} className="shrink-0 text-brand-700" aria-hidden />
+              <span className="min-w-0 wrap-anywhere">{name}</span>
             </Link>
           </li>
         ))}

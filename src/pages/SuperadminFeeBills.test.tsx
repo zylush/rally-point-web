@@ -105,6 +105,35 @@ describe('SuperadminFeeBills', () => {
     expect(platformFeeApi.setPayTo).toHaveBeenCalledWith(expect.objectContaining({ pay_to_name: 'First name' }))
   })
 
+  it('lists the bills first and keeps what was typed when the payment details are closed', async () => {
+    const user = userEvent.setup()
+    vi.mocked(platformFeeApi.payTo).mockResolvedValue({ ...emptyDetails, pay_to_name: 'Saved name', pay_to_account: '0917' })
+    render(<SuperadminFeeBills />)
+    const summary = await screen.findByText('Change payment details')
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Weekly bills', "Brinely's payment details"])
+    const name = screen.getByLabelText('Account name')
+    expect(name).not.toBeVisible()
+    await user.click(summary)
+    await user.type(name, ' draft')
+    expect(screen.getByText('Not saved yet')).toBeInTheDocument()
+    await user.click(summary)
+    expect(name).not.toBeVisible()
+    await user.click(summary)
+    expect(name).toHaveValue('Saved name draft')
+    await user.click(screen.getByRole('button', { name: 'Save payment details' }))
+    expect(await screen.findByText('Brinely’s payment details saved.')).toBeInTheDocument()
+    expect(screen.queryByText('Not saved yet')).not.toBeInTheDocument()
+  })
+
+  it('says clubs cannot pay yet, and opens the form from there', async () => {
+    const user = userEvent.setup()
+    vi.mocked(platformFeeApi.payTo).mockResolvedValue(emptyDetails)
+    render(<SuperadminFeeBills />)
+    await user.click(await screen.findByRole('button', { name: 'Set up payment' }))
+    expect(screen.getByLabelText('Online payment method')).toBeVisible()
+    expect(screen.getByLabelText('Online payment method')).toHaveFocus()
+  })
+
   it('preserves typing through a bill action and hides previous rows and counts if another filter fails', async () => {
     const user = userEvent.setup()
     render(<SuperadminFeeBills />)

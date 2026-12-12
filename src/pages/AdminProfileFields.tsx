@@ -6,8 +6,8 @@ export function SectionTitle({ id, hint, children }: { id: string; hint?: string
   return (
     <div>
       {/* Focusable from code, so focus has somewhere to land when the item it was on is removed. */}
-      <h2 id={id} className="font-extrabold" tabIndex={-1}>{children}</h2>
-      {hint ? <p className="text-xs text-slate-500 mt-1">{hint}</p> : null}
+      <h2 id={id} className="scroll-mt-36 text-title font-semibold text-ink" tabIndex={-1}>{children}</h2>
+      {hint ? <p className="text-body text-muted">{hint}</p> : null}
     </div>
   )
 }
@@ -73,7 +73,7 @@ export function TextArea({
   return (
     <div>
       <label className="label" htmlFor={id}>{label}</label>
-      {hint ? <p id={`${id}-hint`} className="mb-1 text-xs text-slate-500">{hint}</p> : null}
+      {hint ? <p id={`${id}-hint`} className="mb-1 text-body text-muted">{hint}</p> : null}
       <textarea
         id={id}
         className="input"
@@ -84,18 +84,18 @@ export function TextArea({
         placeholder={placeholder}
         aria-describedby={hint ? `${id}-hint ${id}-count` : `${id}-count`}
       />
-      <p id={`${id}-count`} className="mt-1 text-xs text-slate-500">{length.toLocaleString()} of {max.toLocaleString()} characters</p>
+      <p id={`${id}-count`} className="mt-1 text-status text-muted">{length.toLocaleString()} of {max.toLocaleString()} characters</p>
     </div>
   )
 }
 
 export function ActiveToggle({ id, checked, onChange, hint }: { id: string; checked: boolean; onChange: (value: boolean) => void; hint: string }) {
   return (
-    <label htmlFor={id} className="min-h-12 rounded-xl border border-slate-200 px-3 py-2 flex items-center gap-3 text-sm">
+    <label htmlFor={id} className="flex min-h-12 max-w-[440px] items-center gap-3 py-1 text-body">
       <input id={id} type="checkbox" className="h-5 w-5" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       <span className="flex-1">
         <span className="font-semibold">Show on club page</span>
-        <span className="block text-xs text-slate-500">{hint}</span>
+        <span className="block text-muted">{hint}</span>
       </span>
     </label>
   )
@@ -104,8 +104,34 @@ export function ActiveToggle({ id, checked, onChange, hint }: { id: string; chec
 export function FormButtons({ saving, onCancel, label }: { saving: boolean; onCancel: () => void; label: string }) {
   return (
     <div className="action-row">
+      <button type="submit" className="btn-primary max-sm:flex-1" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : label}</button>
       <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
-      <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : label}</button>
+    </div>
+  )
+}
+
+/** One thing the club lists, with its actions beside it (or on the line below, on a phone). */
+export function ManageRow({ media, title, shown, meta, children }: {
+  media?: ReactNode
+  title: string
+  shown: boolean
+  /** Short facts under the name; empty ones are left out. */
+  meta: (string | null | undefined)[]
+  children: ReactNode
+}) {
+  const facts = meta.filter(Boolean)
+  return (
+    <div className="manage-row">
+      <div className="manage-row-text">
+        {media}
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-x-2 text-subtitle font-semibold text-ink wrap-anywhere">
+            {title} <HiddenPill shown={shown} />
+          </p>
+          {facts.length ? <p className="text-body text-slate-700 wrap-anywhere">{facts.join(' · ')}</p> : null}
+        </div>
+      </div>
+      <div className="manage-row-actions">{children}</div>
     </div>
   )
 }

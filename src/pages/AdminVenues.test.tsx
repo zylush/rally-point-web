@@ -81,6 +81,35 @@ describe('AdminVenues courts', () => {
     expect(api.listCourts).toHaveBeenCalledWith()
   })
 
+  it('shows the venues first and opens the add form on demand, keeping what was typed', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.upsertVenue).mockReset().mockRejectedValueOnce(new Error('That link name is taken')).mockResolvedValue(eastVenue)
+    renderPage()
+    const add = await screen.findByRole('button', { name: 'Add a venue' })
+    expect(screen.queryByLabelText('Venue name')).not.toBeInTheDocument()
+
+    await user.click(add)
+    expect(screen.getByLabelText('Venue name')).toHaveFocus()
+    expect(screen.getByLabelText('Link name')).toBeRequired()
+    expect(screen.getByLabelText('Link name')).toHaveAccessibleDescription(/Example: downtown/)
+    await user.type(screen.getByLabelText('Venue name'), 'North Venue')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Add a venue' })).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Add a venue' }))
+    expect(screen.getByLabelText('Venue name')).toHaveValue('North Venue')
+    await user.type(screen.getByLabelText('Link name'), ' North ')
+    await user.click(screen.getByRole('button', { name: 'Add venue' }))
+    expect(api.upsertVenue).toHaveBeenCalledWith({
+      name: 'North Venue', slug: 'north', timezone: 'Asia/Manila', open_hour: 0, close_hour: 24, is_active: true,
+    })
+    expect(await screen.findByText('That link name is taken')).toBeInTheDocument()
+    expect(screen.getByLabelText('Venue name')).toHaveValue('North Venue')
+
+    await user.click(screen.getByRole('button', { name: 'Add venue' }))
+    await waitFor(() => expect(screen.queryByLabelText('Venue name')).not.toBeInTheDocument())
+  })
+
   it('adds a court to the chosen venue', async () => {
     const user = userEvent.setup()
     vi.mocked(api.upsertCourt).mockResolvedValue({ ...courtA, id: 'court-new', venue_id: 'venue-east', name: 'East 1', hourly_rate: 450 })

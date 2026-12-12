@@ -53,7 +53,7 @@ export function GalleryCard({ index, gallery, busy, run }: { index: number; gall
           {gallery.map((photo, position) => (
             <li key={photo.id} className="overflow-hidden rounded-xl border border-slate-200">
               <img src={photo.url} alt={photo.caption ?? `Club photo ${position + 1}`} className="aspect-[4/3] w-full object-cover" loading="lazy" />
-              {photo.caption ? <p className="px-2 pt-1 text-xs text-slate-600">{photo.caption}</p> : null}
+              {photo.caption ? <p className="px-2 pt-1 text-body text-slate-700">{photo.caption}</p> : null}
               <button
                 type="button"
                 className={`${removeStyle} w-full justify-center`}
@@ -71,17 +71,17 @@ export function GalleryCard({ index, gallery, busy, run }: { index: number; gall
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-slate-600">No photos yet.</p>
+        <p className="text-body text-slate-600">No photos yet.</p>
       )}
-      {progress ? <p className="text-sm font-semibold text-brand-800" role="status">{progress}</p> : null}
+      {progress ? <p className="text-body font-semibold text-brand-800" role="status">{progress}</p> : null}
       {room > 0 ? (
         <div className="form-panel max-w-[560px] space-y-2">
           <TextField id="gallery-caption" label="Caption for the next photos (optional)" value={caption} onChange={setCaption} placeholder="Our six indoor courts" max={120} />
-          {problem ? <p className="text-sm font-semibold text-red-700" role="alert">{problem}</p> : null}
+          {problem ? <p className="text-body font-semibold text-red-700" role="alert">{problem}</p> : null}
           <PickPhotos label={gallery.length ? 'Add more photos' : 'Add photos'} multiple disabled={busy !== null} onPick={(files) => void add(files)} />
         </div>
       ) : (
-        <p className="text-sm text-slate-600">The gallery is full. Remove a photo to add another.</p>
+        <p className="text-body text-slate-600">The gallery is full. Remove a photo to add another.</p>
       )}
     </section>
   )

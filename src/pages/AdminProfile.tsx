@@ -142,49 +142,48 @@ export function AdminProfile() {
 
   return (
     <AppShell role="admin">
-      <AppHeader title="Business profile" subtitle="What players see about your club" left={<BackButton />} right={<SignOutButton />} />
+      <AppHeader title="Business profile" subtitle="What players see about your club" left={<span className="shrink-0"><BackButton /></span>} right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-3 space-y-4">
-        <section className="card p-4 space-y-2">
-          <p className="text-sm text-slate-700">
-            Everything here shows on your public club page as soon as you save it. Courts, rates, locations and opening
-            hours are on <Link to="/admin/venues" className="font-semibold text-brand-800 underline">Venues &amp; courts</Link>.
-          </p>
-          {activeClub ? (
-            <Link to={`/clubs/${activeClub.slug}`} className={`${linkStyle} gap-1`}>
-              See your club page <ExternalLink size={14} aria-hidden />
-            </Link>
-          ) : null}
-        </section>
+        <p className="text-body text-slate-700">
+          Everything here shows on your public club page as soon as you save it. Courts, rates, locations and opening
+          hours are on <Link to="/admin/venues" className="font-semibold text-brand-800 underline">Venues &amp; courts</Link>.
+        </p>
+
+        {!loading && !loadFailed && data ? <JumpToSection /> : null}
 
         {activeClub && bookingUrl ? (
-          <section className="card p-4 space-y-3" aria-labelledby="share-booking-link">
-            <div>
-              <h2 id="share-booking-link" className="text-subtitle font-semibold text-slate-900">Share your booking link</h2>
-              <p className="text-sm text-slate-600">Post this link on Facebook or other social media to take players straight to booking for {activeClub.name}.</p>
-            </div>
-            <label htmlFor="club-booking-link" className="label">Booking link</label>
-            <div className="form-panel flex flex-col gap-2 sm:flex-row">
+          <section className="card p-4 space-y-2" aria-labelledby="share-booking-link">
+            <SectionTitle id="share-booking-link" hint={`Post this link on Facebook or other social media to take players straight to booking for ${activeClub.name}.`}>
+              Share your booking link
+            </SectionTitle>
+            <label htmlFor="club-booking-link" className="label mb-1">Booking link</label>
+            <div className="form-panel flex gap-2">
               <input
                 id="club-booking-link"
-                className="input min-h-12 min-w-0 w-full flex-1 text-sm"
+                className="input flex-1"
                 type="url"
                 readOnly
                 value={bookingUrl}
                 onFocus={(event) => event.currentTarget.select()}
               />
-              <button type="button" className="btn-secondary sm:shrink-0" onClick={() => void copyBookingLink()}>
+              <button type="button" className="btn-secondary shrink-0" onClick={() => void copyBookingLink()}>
                 Copy link
               </button>
             </div>
-            <Link to={`/clubs/${activeClub.slug}/book`} className={`${linkStyle} gap-1`}>
-              Open booking page <ExternalLink size={14} aria-hidden />
-            </Link>
+            <div className="flex flex-wrap gap-x-5">
+              <Link to={`/clubs/${activeClub.slug}/book`} className={`${linkStyle} gap-1`}>
+                Open booking page <ExternalLink size={14} aria-hidden />
+              </Link>
+              <Link to={`/clubs/${activeClub.slug}`} className={`${linkStyle} gap-1`}>
+                See your club page <ExternalLink size={14} aria-hidden />
+              </Link>
+            </div>
           </section>
         ) : null}
 
         {loading ? <ProfileLoading /> : loadFailed || !data ? (
           <section className="card p-4 space-y-3" role="alert">
-            <p className="text-sm text-slate-700">The business profile could not be loaded. It may not be set up on this system yet.</p>
+            <p className="text-body text-slate-700">The business profile could not be loaded. It may not be set up on this system yet.</p>
             <button type="button" className="btn-secondary" onClick={() => { setLoading(true); void load() }}>Try again</button>
           </section>
         ) : (
@@ -196,24 +195,24 @@ export function AdminProfile() {
               <div className="form-grid">
                 <TextField id="profile-phone" label="Phone (optional)" value={fields.phone} onChange={set('phone')} type="tel" placeholder="0917 123 4567" max={24} />
                 <TextField id="profile-email" label="Email (optional)" value={fields.email} onChange={set('email')} type="email" placeholder="hello@yourclub.ph" max={254} />
+                <TextField id="profile-facebook" label="Facebook page link (optional)" value={fields.facebook_url} onChange={set('facebook_url')} type="url"
+                  placeholder="https://facebook.com/yourclub" max={300} />
+                <TextField id="profile-messenger" label="Messenger link (optional)" value={fields.messenger_url} onChange={set('messenger_url')} type="url"
+                  placeholder="https://m.me/yourclub" max={300} />
+                <TextField id="profile-instagram" label="Instagram link (optional)" value={fields.instagram_url} onChange={set('instagram_url')} type="url"
+                  placeholder="https://instagram.com/yourclub" max={300} />
+                <TextField id="profile-website" label="Website (optional)" value={fields.website_url} onChange={set('website_url')} type="url"
+                  placeholder="https://yourclub.ph" max={300} />
               </div>
-              <TextField id="profile-facebook" label="Facebook page link (optional)" value={fields.facebook_url} onChange={set('facebook_url')} type="url"
-                placeholder="https://facebook.com/yourclub" max={300} />
-              <TextField id="profile-messenger" label="Messenger link (optional)" value={fields.messenger_url} onChange={set('messenger_url')} type="url"
-                placeholder="https://m.me/yourclub" max={300} />
-              <TextField id="profile-instagram" label="Instagram link (optional)" value={fields.instagram_url} onChange={set('instagram_url')} type="url"
-                placeholder="https://instagram.com/yourclub" max={300} />
-              <TextField id="profile-website" label="Website (optional)" value={fields.website_url} onChange={set('website_url')} type="url"
-                placeholder="https://yourclub.ph" max={300} />
-              <p className="text-xs text-slate-500">Links must start with https://. Copy them from your browser’s address bar.</p>
-              <fieldset>
-                <legend className="label">Amenities</legend>
-                <div className="form-grid">
+              <p className="text-body text-muted">Links must start with https://. Copy them from your browser’s address bar.</p>
+              <fieldset className="border-t border-line pt-3">
+                <legend className="label float-left mb-0">Amenities</legend>
+                <div className="tick-grid clear-both">
                   {AMENITIES.map((amenity) => (
-                    <label key={amenity.value} className="min-h-12 rounded-xl border border-slate-200 px-3 py-2 flex items-center gap-3 text-sm">
+                    <label key={amenity.value}>
                       <input
                         type="checkbox"
-                        className="h-5 w-5"
+                        className="h-5 w-5 shrink-0"
                         checked={fields.amenities.includes(amenity.value)}
                         onChange={(event) => set('amenities')(
                           event.target.checked
@@ -221,7 +220,7 @@ export function AdminProfile() {
                             : fields.amenities.filter((value: Amenity) => value !== amenity.value),
                         )}
                       />
-                      <span className="flex-1">{amenity.label}</span>
+                      <span className="min-w-0">{amenity.label}</span>
                     </label>
                   ))}
                 </div>
@@ -259,6 +258,48 @@ export function AdminProfile() {
       </main>
       {message ? <ClosableToast text={message.text} problem={message.tone === 'problem'} onClose={() => setMessage(null)} /> : null}
     </AppShell>
+  )
+}
+
+/** The sections in page order. Each id is the heading focus lands on. */
+const sections = [
+  { id: 'profile-details', label: 'Business details' },
+  { id: 'profile-rules', label: 'Rules and terms' },
+  { id: 'profile-payment', label: 'Online payment' },
+  { id: 'profile-addons', label: 'Add-ons' },
+  { id: 'profile-coaches', label: 'Coaches' },
+  { id: 'profile-logo', label: 'Club logo' },
+  { id: 'profile-gallery', label: 'Photos' },
+]
+
+/** One closed row on a phone, open on wider screens. Picking a section moves the page and the keyboard to it. */
+function JumpToSection() {
+  const list = useRef<HTMLDetailsElement>(null)
+  const [wide] = useState(() => window.matchMedia?.('(min-width: 768px)').matches ?? false)
+
+  function jump(id: string) {
+    // Closed first, so the page has its final height before it scrolls.
+    if (!wide && list.current) list.current.open = false
+    const heading = document.getElementById(id)
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView?.({ block: 'start' })
+  }
+
+  return (
+    <nav aria-label="Jump to section" className="card px-[14px] sm:px-[18px]">
+      <details ref={list} open={wide}>
+        <summary className="disclosure-summary text-body font-semibold text-ink">Jump to section</summary>
+        <ul className="grid grid-cols-2 gap-x-4 sm:flex sm:flex-wrap sm:gap-x-5">
+          {sections.map((section) => (
+            <li key={section.id}>
+              <button type="button" className={`${linkStyle} text-left`} onClick={() => jump(section.id)}>
+                {section.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </nav>
   )
 }
 

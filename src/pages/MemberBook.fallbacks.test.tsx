@@ -796,20 +796,107 @@ describe('checkout', () => {
     await openCheckout(user)
     await user.type(screen.getByLabelText('GCash reference number'), REFERENCE)
 
-    await user.click(screen.getByRole('button', { name: /Change time/ }))
-    expect(screen.getByText('These hours will be released. Only go back if you have not paid.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Stay here' })).toHaveFocus()
+    screen.getByRole('button', { name: /Change time/ }).focus()
+    await user.keyboard('{Enter}')
+    const question = screen.getByRole('group', { name: 'Have you already paid?' })
+    expect(within(question).getByRole('button', { name: 'I have paid. Keep these hours' })).toHaveFocus()
     expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('button', { name: 'Stay here' }))
-    expect(screen.queryByText(/These hours will be released/)).not.toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    expect(question).not.toBeInTheDocument()
     expect(screen.getByText('Checkout')).toBeInTheDocument()
     expect(screen.getByLabelText('GCash reference number')).toHaveValue(REFERENCE)
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+    expect(apiMock.createBooking).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('button', { name: /Change time/ }))
-    await user.click(screen.getByRole('button', { name: 'Release and change time' }))
+    await user.click(screen.getByRole('button', { name: 'I have not paid. Release these hours' }))
     expect(apiMock.releaseBookingHold).toHaveBeenCalledWith(held.id)
     expect(await screen.findByText(/Available times/)).toBeInTheDocument()
+  })
+
+  it('shows progress and blocks a second release or payment while releasing', async () => {
+    authState.user = memberUser
+    let finish!: () => void
+    apiMock.releaseBookingHold.mockReturnValue(new Promise<void>((resolve) => { finish = resolve }))
+    const user = userEvent.setup()
+    renderOwnClub()
+    await openCheckout(user)
+    await user.click(screen.getByRole('button', { name: /Change time/ }))
+    const release = screen.getByRole('button', { name: /Release these hours/ })
+    await user.dblClick(release)
+    expect(apiMock.releaseBookingHold).toHaveBeenCalledTimes(1)
+    expect(release).toBeDisabled()
+    expect(release).toHaveAttribute('aria-busy', 'true')
+    expect(release).toHaveTextContent(/Releasing/)
+    expect(screen.getByRole('button', { name: /Keep these hours/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /I.ve paid/ })).toBeDisabled()
+    expect(screen.queryByText(/Available times/)).not.toBeInTheDocument()
+    await act(async () => finish())
+    expect(await screen.findByText(/Available times/)).toBeInTheDocument()
+    expect(apiMock.myBooking).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['sent', sent(), 'Waiting for the club to confirm'],
+    ['booked', { ...held, status: 'confirmed' }, 'Booking confirmed'],
+  ] as const)('checks a failed release and shows the %s payment', async (_, latest, heading) => {
+    authState.user = memberUser
+    apiMock.releaseBookingHold.mockRejectedValue(new Error('offline'))
+    apiMock.myBooking.mockResolvedValue(latest)
+    const user = userEvent.setup()
+    renderOwnClub()
+    await openCheckout(user)
+    await user.click(screen.getByRole('button', { name: /Change time/ }))
+    await user.click(screen.getByRole('button', { name: /Release these hours/ }))
+    expect(apiMock.myBooking).toHaveBeenCalledWith(held.id)
+    expect(await screen.findByRole('heading', { name: heading })).toHaveFocus()
+    expect(screen.queryByText(/released/i)).not.toBeInTheDocument()
+    expect(apiMock.releaseBookingHold).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an active hold and the typed reference after a failed release', async () => {
+    authState.user = memberUser
+    apiMock.releaseBookingHold.mockRejectedValue(new Error('offline'))
+    apiMock.myBooking.mockResolvedValue(held)
+    const user = userEvent.setup()
+    renderOwnClub()
+    await openCheckout(user)
+    await user.type(screen.getByRole('textbox'), REFERENCE)
+    await user.click(screen.getByRole('button', { name: /Change time/ }))
+    await user.click(screen.getByRole('button', { name: /Release these hours/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not release.*still held/i)
+    expect(screen.getByRole('textbox')).toHaveValue(REFERENCE)
+    expect(screen.getByRole('button', { name: /Change time/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /I.ve paid/ })).toBeEnabled()
+    expect(apiMock.myBooking).toHaveBeenCalledWith(held.id)
+    expect(apiMock.releaseBookingHold).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['Check again', 'cancelled', { ...held, status: 'cancelled' }],
+    ['Check status', 'cancelled', { ...held, status: 'cancelled' }],
+    ['Check again', 'expired', { ...held, hold_expires_at: new Date(0).toISOString() }],
+  ] as const)('keeps an uncertain release open until %s finds the hold %s', async (action, outcome, latest) => {
+    authState.user = memberUser
+    apiMock.releaseBookingHold.mockRejectedValue(new Error('offline'))
+    apiMock.myBooking.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(latest)
+    const user = userEvent.setup()
+    renderOwnClub()
+    await openCheckout(user)
+    await user.type(screen.getByRole('textbox'), REFERENCE)
+    await user.click(screen.getByRole('button', { name: /Change time/ }))
+    await user.click(screen.getByRole('button', { name: /Release these hours/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not check.*do not pay again/i)
+    expect(screen.getByText(REFERENCE)).toBeInTheDocument()
+    expect(screen.queryByText(/released|Available times|I.ve paid/i)).not.toBeInTheDocument()
+    if (action === 'Check status') await user.click(screen.getByRole('button', { name: 'Back to your bookings' }))
+    await user.click(screen.getByRole('button', { name: action }))
+    expect(await screen.findByText(/Available times/)).toBeInTheDocument()
+    if (outcome === 'expired') expect(screen.getByRole('alert')).toHaveTextContent('Your 15 minutes to pay ran out')
+    else expect(screen.queryByText(/ran out/i)).not.toBeInTheDocument()
+    expect(apiMock.releaseBookingHold).toHaveBeenCalledTimes(1)
   })
 
   it('shows itemized fees on checkout, waiting, confirmed receipt, and Your bookings without platform-earnings text', async () => {

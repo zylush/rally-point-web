@@ -1253,7 +1253,7 @@ describe('member booking and pass pages', () => {
     }
   })
 
-  it('releases the held hours at once on Change time when no reference was typed', async () => {
+  it('asks before releasing the hours on Change time even when no reference was typed', async () => {
     const user = userEvent.setup()
     render(<MemoryRouter><MemberBook /></MemoryRouter>)
     await user.click(await screen.findByRole('button', { name: /^12:00/ }))
@@ -1261,6 +1261,11 @@ describe('member booking and pass pages', () => {
     await screen.findByText('Checkout')
 
     await user.click(screen.getByRole('button', { name: /Change time/ }))
+    expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'I have paid. Keep these hours' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'I have not paid. Release these hours' })).toHaveFocus()
+    await user.keyboard('{Enter}')
     expect(apiMock.releaseBookingHold).toHaveBeenCalledWith(booking.id)
     expect(await screen.findByText(/Available times/)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()

@@ -619,6 +619,7 @@ export function MemberBook() {
   const [notice, setNotice] = useState<Notice | null>(null)
   // A lost reply or an expired timer needs a fresh answer before we can offer payment again.
   const [checkingHold, setCheckingHold] = useState(false)
+  const [checkingRelease, setCheckingRelease] = useState(false)
   const [checkProblem, setCheckProblem] = useState<string | null>(null)
   const checkAgain = useRef<(() => void) | null>(null)
   const lookup = useRef<{ id: string; result: Promise<Booking | null> } | null>(null)
@@ -657,7 +658,7 @@ export function MemberBook() {
   // or venue choose its first court of that type.
   const [courtTypeFilter, setCourtTypeFilter] = useState<'' | CourtType>('')
   const courtTypeFilterRef = useRef<'' | CourtType>('')
-  // "Change time" with a reference typed first asks whether the player has paid.
+  // A player can have paid before typing a reference.
   const [confirmLeave, setConfirmLeave] = useState(false)
   const stayButton = useRef<HTMLButtonElement>(null)
   const wideScreen = useWideScreen()
@@ -911,18 +912,35 @@ export function MemberBook() {
     }
   }
 
-  /** Back to the times, letting go of the hours held for checkout. */
-  async function leaveCheckout(bookingId: string, message: string | null) {
+  /** Return to the times only once the hours are released or the unpaid hold has expired. */
+  async function leaveCheckout(reason: 'released' | 'expired') {
     setConfirmLeave(false)
     setStep('pick')
     setPending(null)
     setHoldEnds(null)
-    setNotice(message ? { text: message } : null)
-    // Time ran out: start the pick again. Back keeps the pick so the player can carry on.
-    if (message) setStartHour(null)
-    // If this fails, the hold still lapses by itself when its time is up.
-    await api.releaseBookingHold(bookingId).catch(() => undefined)
+    setNotice(reason === 'expired' ? { text: HOLD_RAN_OUT } : null)
+    if (reason === 'expired') {
+      setStartHour(null)
+      // Clean up a lapsed hold unless the player already requested its release.
+      if (pending && !checkingRelease) await api.releaseBookingHold(pending.id).catch(() => undefined)
+    }
     await refreshAfterChange()
+  }
+
+  async function releaseHours() {
+    if (!pending || !confirmLeave || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.releaseBookingHold(pending.id)
+    } catch {
+      // The reply may have been lost, or a payment may have arrived first.
+      verifyPayment({ release: true })
+      return
+    } finally {
+      setBusy(false)
+    }
+    await leaveCheckout('released')
   }
 
   /** The waiting screen for a payment the player has sent; the club's time to check ends at `endsAt`. */
@@ -939,14 +957,15 @@ export function MemberBook() {
     setStep('waiting')
   }
 
-  function verifyPayment(submitError: string | null = null) {
-    setError(submitError)
+  function verifyPayment({ submitError, release = false }: { submitError?: string; release?: boolean } = {}) {
+    setError(submitError ?? null)
+    setCheckingRelease(release)
     setCheckProblem(null)
     setConfirmLeave(false)
     setStep('verify')
   }
 
-  // Let a submission finish before checking whether the hold expired unpaid.
+  // Let a submission or release finish before checking whether the hold expired unpaid.
   useEffect(() => {
     if (step !== 'pay' || !pending || holdEnds == null || busy) return
     const timer = window.setTimeout(() => verifyPayment(), Math.max(0, holdEnds - Date.now()))
@@ -988,6 +1007,7 @@ export function MemberBook() {
           }
           setPending(current)
           if (holdEnds == null || holdEnds <= Date.now()) setHoldEnds(new Date(current.hold_expires_at).getTime())
+          if (checkingRelease) setError('We could not release these hours. They are still held for you. Try again or enter your payment reference.')
           setStep('pay')
         } else if (state === 'booked') {
           active = false
@@ -1004,7 +1024,8 @@ export function MemberBook() {
           await sendConfirmationEmail(current)
         } else if (verifying && state === 'released' && !latest.payment_submitted_at) {
           active = false
-          await leaveCheckout(checkId, HOLD_RAN_OUT)
+          const released = checkingRelease && latest.status === 'cancelled'
+          await leaveCheckout(released ? 'released' : 'expired')
         } else if (state === 'released') {
           active = false
           const ref = latest.payment_reference ?? shown.payment_reference
@@ -1264,7 +1285,7 @@ export function MemberBook() {
   /** The player says they paid: send the reference so the club can check it. */
   async function submitPayment(event: FormEvent) {
     event.preventDefault()
-    if (!pending || busy || step !== 'pay') return
+    if (!pending || busy || confirmLeave || step !== 'pay') return
     const cleaned = cleanReference(reference)
     const problem = referenceProblem(cleaned, payApp, singleMethod)
     setReferenceError(problem)
@@ -1286,7 +1307,7 @@ export function MemberBook() {
       // Unless the reference itself was refused, the club may have it anyway: the reply can be
       // lost on a weak connection, or it was sent before. Ask before showing the error.
       if (REFERENCE_REFUSED.test(message)) setError(message)
-      else verifyPayment(message)
+      else verifyPayment({ submitError: message })
     } finally {
       setBusy(false)
     }
@@ -1577,19 +1598,29 @@ export function MemberBook() {
           {confirmLeave ? (
             <div role="group" aria-labelledby="leave-checkout-question" className="notice notice-warn space-y-3">
               <p id="leave-checkout-question" className="text-body font-semibold text-ink">
-                These hours will be released. Only go back if you have not paid.
+                Have you already paid?
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
+                  ref={stayButton}
+                  type="button"
+                  className="btn-primary w-auto! px-5"
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirmLeave(false)
+                    referenceField.current?.focus()
+                  }}
+                >
+                  I have paid. Keep these hours
+                </button>
+                <button
                   type="button"
                   className="btn-secondary w-auto! px-4"
-                  onClick={() => void leaveCheckout(pending.id, null)}
+                  onClick={() => void releaseHours()}
                   disabled={busy}
+                  aria-busy={busy}
                 >
-                  Release and change time
-                </button>
-                <button ref={stayButton} type="button" className="btn-primary w-auto! px-5" onClick={() => setConfirmLeave(false)}>
-                  Stay here
+                  {busy ? 'Releasing hours…' : 'I have not paid. Release these hours'}
                 </button>
               </div>
             </div>
@@ -1597,11 +1628,7 @@ export function MemberBook() {
             <button
               type="button"
               className="min-h-12 text-body font-semibold text-brand-700 inline-flex items-center gap-1"
-              onClick={() => {
-                // Someone who typed a reference may already have paid, so ask before letting the hours go.
-                if (cleanReference(reference)) setConfirmLeave(true)
-                else void leaveCheckout(pending.id, null)
-              }}
+              onClick={() => setConfirmLeave(true)}
               disabled={busy}
             >
               <ChevronLeft size={18} aria-hidden /> Change time
@@ -1693,8 +1720,8 @@ export function MemberBook() {
 
             {error ? <p role="alert" className="text-sm font-semibold text-red-700">{error}</p> : null}
 
-            <button type="submit" className="btn-primary w-full" disabled={busy} aria-busy={busy}>
-              {busy ? (
+            <button type="submit" className="btn-primary w-full" disabled={busy || confirmLeave} aria-busy={busy && !confirmLeave}>
+              {busy && !confirmLeave ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="animate-spin" size={18} aria-hidden /> Sending…
                 </span>
@@ -2228,7 +2255,7 @@ export function MemberBook() {
                         aria-describedby={titleId}
                         disabled={busy || resumingId != null}
                         aria-busy={opening}
-                        onClick={() => unknown ? verifyPayment() : void resumeCheckout(b)}
+                        onClick={() => unknown ? verifyPayment({ release: checkingRelease }) : void resumeCheckout(b)}
                       >
                         {opening ? (
                           <span className="inline-flex items-center gap-2">

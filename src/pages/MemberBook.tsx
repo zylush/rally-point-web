@@ -170,10 +170,11 @@ function useBottomNavHeight(enabled: boolean) {
   return enabled ? height : 0
 }
 
-/** "6:00–7:00 AM", or "11:00 AM–1:00 PM" when the hours cross noon. */
-function compactRange(start: number, end: number) {
-  const [startTime, startHalf] = hourLabel(start).split(' ')
-  const [endTime, endHalf] = hourLabel(end).split(' ')
+/** "6:00–7:00 AM", or "11:00 AM–1:00 PM" when the hours cross noon, from two times like "6:00 AM". */
+function compactRange(start: string, end: string) {
+  // Some browsers put a narrow space before AM and PM.
+  const [startTime, startHalf] = start.split(/\s/)
+  const [endTime, endHalf] = end.split(/\s/)
   return startHalf === endHalf ? `${startTime}–${endTime} ${endHalf}` : `${startTime} ${startHalf}–${endTime} ${endHalf}`
 }
 
@@ -239,9 +240,9 @@ function bookingStatusWord(booking: Booking) {
   return word.charAt(0).toUpperCase() + word.slice(1)
 }
 
-/** "2:00 PM – 4:00 PM" for a booking's hours. */
+/** "2:00–4:00 PM" for a booking's hours. */
 function timeRange(booking: Pick<Booking, 'start_at' | 'end_at'>) {
-  return `${fmtTime(booking.start_at)} – ${fmtTime(booking.end_at)}`
+  return compactRange(fmtTime(booking.start_at), fmtTime(booking.end_at))
 }
 
 function hoursWord(hours: number) {
@@ -269,20 +270,21 @@ function FeeBreakdownList({
       {serviceFee > 0 ? (
         <>
           <div className="flex justify-between gap-3">
-            <dt className="text-muted">
+            <dt className="min-w-0 text-muted">
               Court booking fee{courtDetail ? ` (${courtDetail})` : ''}
             </dt>
-            <dd className="text-right font-semibold tabular-nums text-ink">{peso(courtFee)}</dd>
+            <dd className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums text-ink">{peso(courtFee)}</dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-muted">Service fee</dt>
-            <dd className="text-right font-semibold tabular-nums text-ink">{peso(serviceFee)}</dd>
+            <dd className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums text-ink">{peso(serviceFee)}</dd>
           </div>
         </>
       ) : null}
-      <div className={`flex items-baseline justify-between gap-3 ${serviceFee > 0 ? 'border-t border-line pt-2' : ''}`}>
+      {/* A large total drops to its own line rather than breaking. */}
+      <div className={`flex flex-wrap items-baseline justify-between gap-x-3 ${serviceFee > 0 ? 'border-t border-line pt-2' : ''}`}>
         <dt className="font-semibold text-ink">{totalLabel}</dt>
-        <dd className={`text-right tabular-nums ${totalClassName}`}>{peso(total)}</dd>
+        <dd className={`ml-auto text-right whitespace-nowrap tabular-nums ${totalClassName}`}>{peso(total)}</dd>
       </div>
     </dl>
   )
@@ -331,7 +333,7 @@ function slotLook(slot: TimeSlot, opts: { selected: boolean; freeHours: number; 
   return { word: '', Icon: null, tone: 'border-field bg-white text-ink', pickable }
 }
 
-/** How long the player has left to pay before the held hours are released. */
+/** How long the player has left to pay before the held hours are released; the steps below explain the hold. */
 function HoldCountdown({ endsAt }: { endsAt: number }) {
   const now = useNow()
   const left = Math.max(0, endsAt - now)
@@ -342,21 +344,18 @@ function HoldCountdown({ endsAt }: { endsAt: number }) {
   const minutesLeft = Math.ceil(left / 60000)
   const spoken = minutesLeft === 5 || minutesLeft === 1 ? `${minutesLeft} ${minutesLeft === 1 ? 'minute' : 'minutes'} left to pay` : ''
   return (
-    <div className={`rounded-xl border p-3 ${urgent ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-brand-200 bg-brand-50 text-brand-900'}`}>
+    <div className={`rounded-xl border px-3 pt-2 pb-3 ${urgent ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-brand-200 bg-brand-50 text-brand-900'}`}>
       <div className="flex items-center justify-between gap-3">
-        <p className="inline-flex items-center gap-2 text-sm font-bold">
+        <p className="inline-flex items-center gap-2 text-body font-bold">
           <Timer size={18} aria-hidden /> Time left to pay
         </p>
-        <p role="timer" aria-label={`${minutes} min ${seconds} sec left to pay`} className="text-2xl font-extrabold tabular-nums">
+        <p role="timer" aria-label={`${minutes} min ${seconds} sec left to pay`} className="text-heading-3 font-extrabold tabular-nums">
           {minutes}:{String(seconds).padStart(2, '0')}
         </p>
       </div>
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-white" aria-hidden>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white" aria-hidden>
         <div className={`h-full rounded-full ${urgent ? 'bg-rose-600' : 'bg-brand-700'}`} style={{ width: `${share * 100}%` }} />
       </div>
-      <p className="mt-2 text-sm">
-        We hold these hours for {BOOKING_HOLD_MINUTES} minutes. If time runs out, they are released and you go back to the times.
-      </p>
       <p className="sr-only" aria-live="polite">{spoken}</p>
     </div>
   )
@@ -384,21 +383,22 @@ function ConfirmCountdown({ endsAt }: { endsAt: number }) {
   const long = left >= 3600000
   return (
     <div className="rounded-xl border border-brand-200 bg-brand-50 p-3 text-brand-900">
-      <div className="flex items-center justify-between gap-3">
-        <p className="inline-flex items-center gap-2 text-sm font-bold">
+      {/* Narrow screens put the time under its label, so neither breaks up. */}
+      <div className="sm:flex sm:items-center sm:justify-between sm:gap-3">
+        <p className="inline-flex items-center gap-2 text-body font-bold">
           <Hourglass size={18} aria-hidden /> Club checks within
         </p>
         {long ? (
-          <p role="timer" aria-label={`${timeLeftLabel(left)} left for the club to confirm`} className="text-lg font-extrabold tabular-nums">
+          <p role="timer" aria-label={`${timeLeftLabel(left)} left for the club to confirm`} className="text-heading-3 font-extrabold tabular-nums">
             {timeLeftLabel(left)}
           </p>
         ) : (
-          <p role="timer" aria-label={`${minutes} min ${seconds} sec left for the club to confirm`} className="text-2xl font-extrabold tabular-nums">
+          <p role="timer" aria-label={`${minutes} min ${seconds} sec left for the club to confirm`} className="text-heading-3 font-extrabold tabular-nums">
             {minutes}:{String(seconds).padStart(2, '0')}
           </p>
         )}
       </div>
-      <p className="mt-2 text-sm">
+      <p className="mt-1 text-body">
         The club has up to {CONFIRM_PAYMENT_HOURS} hours, and never past your court time, to check your payment. Your hours stay held while you wait.
       </p>
     </div>
@@ -432,8 +432,52 @@ function PayMethodCard({ method, amount }: { method: CheckoutPaymentMethod; amou
   }
 
   return (
-    <div className="space-y-3 rounded-xl border-2 border-line p-3">
-      <p className="text-title font-extrabold text-ink">{method.label}</p>
+    <div className="rounded-xl border-2 border-line p-3 sm:flex sm:items-start sm:gap-x-6">
+      <div className="min-w-0 space-y-2 sm:flex-1">
+        <p className="text-title font-extrabold text-ink">{method.label}</p>
+        {qrBroken ? (
+          <p className="notice notice-warn text-body font-semibold">
+            {method.account_number
+              ? `The QR code did not load. Send ${peso(amount)} to the number below.`
+              : `The QR code did not load. Ask the desk for the club's ${method.label} number.`}
+          </p>
+        ) : null}
+        {method.account_name || method.account_number ? (
+          <dl className="space-y-2">
+            {method.account_name ? (
+              <div>
+                <dt className="text-body text-muted">Account name</dt>
+                <dd className="text-subtitle font-bold break-words text-ink">{method.account_name}</dd>
+              </div>
+            ) : null}
+            {method.account_number ? (
+              <div>
+                <dt className="text-body text-muted">Number to send to</dt>
+                <dd className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className="text-heading-2 font-bold tabular-nums tracking-wide text-ink">{method.account_number}</span>
+                  <button
+                    type="button"
+                    className="btn-secondary gap-2"
+                    aria-label={copyState === 'copied' ? undefined : 'Copy number'}
+                    onClick={() => void copyNumber(method.account_number ?? '')}
+                  >
+                    {copyState === 'copied' ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
+                    {copyState === 'copied' ? 'Copied' : 'Copy'}
+                  </button>
+                  <span role="status" className={copyState === 'failed' ? 'basis-full text-body font-semibold text-red-700' : 'sr-only'}>
+                    {copyState === 'copied'
+                      ? 'Number copied.'
+                      : copyState === 'failed'
+                        ? 'Copying did not work on this phone. Type the number into the app instead.'
+                        : ''}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+      </div>
+      {/* The number comes before the QR code: a player on a phone cannot scan the screen they are holding. */}
       {method.qr_url ? (
         <Photo
           src={method.qr_url}
@@ -441,48 +485,8 @@ function PayMethodCard({ method, amount }: { method: CheckoutPaymentMethod; amou
           fit="contain"
           priority
           onError={() => setQrFailed(method.qr_url ?? null)}
-          className="mx-auto aspect-square w-full max-w-72 rounded-lg border border-line bg-white"
+          className="mx-auto mt-3 aspect-square w-full max-w-72 rounded-lg border border-line bg-white sm:mx-0 sm:mt-0 sm:w-60 sm:shrink-0"
         />
-      ) : null}
-      {qrBroken ? (
-        <p className="notice notice-warn text-body font-semibold">
-          {method.account_number
-            ? `The QR code did not load. Send ${peso(amount)} to the number below.`
-            : `The QR code did not load. Ask the desk for the club's ${method.label} number.`}
-        </p>
-      ) : null}
-      {method.account_name || method.account_number ? (
-        <dl className="space-y-2">
-          {method.account_name ? (
-            <div>
-              <dt className="text-sm text-muted">Account name</dt>
-              <dd className="text-subtitle font-bold text-ink">{method.account_name}</dd>
-            </div>
-          ) : null}
-          {method.account_number ? (
-            <div>
-              <dt className="text-sm text-muted">Number to send to</dt>
-              <dd className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <span className="text-heading-2 font-bold tabular-nums tracking-wide text-ink">{method.account_number}</span>
-                <button
-                  type="button"
-                  className="btn-secondary gap-2"
-                  onClick={() => void copyNumber(method.account_number ?? '')}
-                >
-                  {copyState === 'copied' ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
-                  {copyState === 'copied' ? 'Copied' : 'Copy number'}
-                </button>
-                <span role="status" className={copyState === 'failed' ? 'basis-full text-sm font-semibold text-red-700' : 'sr-only'}>
-                  {copyState === 'copied'
-                    ? 'Number copied.'
-                    : copyState === 'failed'
-                      ? 'Copying did not work on this phone. Type the number into the app instead.'
-                      : ''}
-                </span>
-              </dd>
-            </div>
-          ) : null}
-        </dl>
       ) : null}
     </div>
   )
@@ -544,15 +548,17 @@ function nextDays(n: number) {
 /**
  * Where a booking is: the location's name and address, and on request a Get directions link
  * (Google Maps, opens in a new tab). Shows nothing it does not know: no address line, no link.
+ * `named={false}` leaves the name out where it already shows, as under the Venue choice.
  */
-function VenueWhere({ venue, directions = false }: { venue: Venue; directions?: boolean }) {
+function VenueWhere({ venue, directions = false, named = true }: { venue: Venue; directions?: boolean; named?: boolean }) {
   const line = placeLine(venue)
   const url = directions ? directionsUrl(venue) : null
+  if (!named && !line && !url) return null
   return (
     <div className="flex items-start gap-2 text-body">
       <MapPin size={18} className="mt-0.5 shrink-0 text-brand-700" aria-hidden />
       <div className="min-w-0">
-        <p className="font-semibold text-ink">{venue.name}</p>
+        {named ? <p className="font-semibold text-ink">{venue.name}</p> : null}
         {line ? <p className="text-muted">{line}</p> : null}
         {url ? (
           <a className="text-link inline-flex min-h-12 items-center gap-1" href={url} target="_blank" rel="noopener noreferrer">
@@ -632,6 +638,9 @@ export function MemberBook() {
   const referenceField = useRef<HTMLInputElement>(null)
   // Each checkout step's heading takes focus, so screen readers hear where the player is.
   const stepHeading = useRef<HTMLHeadingElement>(null)
+  // Set on the way back to Your bookings, whose heading then takes the focus.
+  const bookingsHeading = useRef<HTMLHeadingElement>(null)
+  const goToBookings = useRef(false)
   // A visitor who tapped Continue signs in here; the checkout starts once their account is ready.
   const [authDialogOpen, setAuthDialogOpen] = useState(false)
   // Once a visitor reaches the log-in step, the steps keep showing it (ticked) after they log in,
@@ -695,7 +704,9 @@ export function MemberBook() {
   }, [user?.id, checkoutReady])
 
   useEffect(() => {
-    stepHeading.current?.focus()
+    if (step === 'pick' && goToBookings.current) bookingsHeading.current?.focus()
+    else stepHeading.current?.focus()
+    goToBookings.current = false
   }, [step])
 
   /** Shows a booking's hours as taken in the grid and in the saved days, without asking again. */
@@ -1171,7 +1182,7 @@ export function MemberBook() {
     ? `Open ${payApp} and scan the QR code${hasNumber ? ', or send the money to the number shown' : ''}.`
     : hasNumber
       ? `Open ${payApp} and send the money to the number shown.`
-      : `Open ${payApp} and pay the club's account shown below.`
+      : `Open ${payApp} and pay the club's account shown above.`
   const venueOf = (b: Booking) => venues.find((venue) => venue.id === b.venue_id) ?? null
   const courtNameOf = (b: Booking) => b.court?.name ?? avail.find((row) => row.court.id === b.court_id)?.court.name ?? 'Court'
   // A signed-in player needs their club record and the club's ways to pay before checking out.
@@ -1351,7 +1362,7 @@ export function MemberBook() {
     ? 'confirmed'
     : step === 'pick'
       ? authDialogOpen ? 'login' : 'choose'
-      : 'pay'
+      : step === 'pay' ? 'pay' : 'checking'
   // The Continue buttons say what comes next: a visitor logs in first, a player goes straight to paying.
   const continueLabel = user ? 'Continue to payment' : 'Continue to log in'
   const homeLink = homeFor(user?.role ?? 'member')
@@ -1382,6 +1393,9 @@ export function MemberBook() {
   const hasCourtTypes = avail.some((row) => row.court.court_type)
   const shownCourts = courtsOfType(avail, courtTypeFilter)
   const typeFilter = hasCourtTypes ? courtTypeFilter : ''
+  // Players see both prices where a court has a member rate; members see only the one they pay.
+  const showsMemberRates = !isMember && shownCourts.some(({ court }) =>
+    court.status !== 'maintenance' && court.member_rate != null && court.member_rate < court.hourly_rate)
   const noShownCourtOpen = Boolean(typeFilter) && !shownCourts.some((row) => row.court.status !== 'maintenance')
 
   /** Shows only indoor or outdoor courts (or all again), moving the pick to a court that is shown. */
@@ -1434,7 +1448,11 @@ export function MemberBook() {
   const navHeight = useBottomNavHeight(inAppShell && !wideScreen)
   const showContinue = !staffCannotBook && !payMethodsFailed && !(payMethods && payMethods.length === 0)
   const continueDisabled = !selectionOk || busy || resumingId != null || continueBlocked
-  const pickHint = !selectionOk && !busy ? 'Pick your hours to continue' : null
+  // Until hours are picked there is no total, only the prices it will add up from.
+  const pickHint = !selectionOk ? 'Choose your hours to see the total' : null
+  const priceLine = selectedCourt
+    ? `${peso(rate)} per hour${clubBookingFee > 0 ? ` + ${peso(clubBookingFee)} service fee` : ''}`
+    : null
   const errorMessage = error && !(staffCannotBook && error === NOT_A_PLAYER)
     ? <p role="alert" className="text-sm text-red-700 font-semibold">{error}</p>
     : null
@@ -1583,6 +1601,7 @@ export function MemberBook() {
               setMine((prev) => [pending, ...prev.filter((item) => item.id !== pending.id)])
               setStartHour(null)
               setError(null)
+              goToBookings.current = true
               setStep('pick')
             }}
           >
@@ -1594,7 +1613,7 @@ export function MemberBook() {
       {step === 'pay' && pending ? (() => {
         const pendingFees = bookingFeeBreakdown(pending)
         return (
-        <section className="enter-rise card mx-auto w-full max-w-2xl p-4 space-y-4">
+        <section className="enter-rise card mx-auto w-full max-w-2xl p-4 space-y-3">
           {confirmLeave ? (
             <div role="group" aria-labelledby="leave-checkout-question" className="notice notice-warn space-y-3">
               <p id="leave-checkout-question" className="text-body font-semibold text-ink">
@@ -1624,69 +1643,69 @@ export function MemberBook() {
                 </button>
               </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              className="min-h-12 text-body font-semibold text-brand-700 inline-flex items-center gap-1"
-              onClick={() => setConfirmLeave(true)}
-              disabled={busy}
-            >
-              <ChevronLeft size={18} aria-hidden /> Change time
-            </button>
-          )}
-          <div>
+          ) : null}
+          <div className={confirmLeave ? undefined : '-mt-2 mb-1 flex items-center justify-between gap-3'}>
+            {confirmLeave ? null : (
+              <button
+                type="button"
+                className="min-h-12 text-body font-semibold text-brand-700 inline-flex items-center gap-1"
+                onClick={() => setConfirmLeave(true)}
+                disabled={busy}
+              >
+                <ChevronLeft size={18} aria-hidden /> Change time
+              </button>
+            )}
             <p className="text-body font-semibold text-muted">Checkout</p>
-            <h2 ref={stepHeading} tabIndex={-1} className="outline-none text-title font-semibold text-ink mt-0.5">
-              {courtNameOf(pending)} · {fmtDateTime(pending.start_at)}
-            </h2>
-            <p className="text-sm text-muted">
-              {timeRange(pending)} · {hoursWord(pending.hours)}
-            </p>
           </div>
+          <h2 ref={stepHeading} tabIndex={-1} className="outline-none text-ink">
+            <span className="block text-title font-semibold break-words">{courtNameOf(pending)}</span>{' '}
+            <span className="block text-subtitle">
+              {fmtDate(pending.start_at)} · <span className="whitespace-nowrap">{timeRange(pending)}</span>
+            </span>
+          </h2>
           {venueOf(pending) ? <VenueWhere venue={venueOf(pending)!} /> : null}
 
-          <div className="rounded-xl border-2 border-line bg-canvas p-3">
-            {pendingFees.serviceFee > 0 ? (
-              <FeeBreakdownList
-                courtFee={pendingFees.courtFee}
-                serviceFee={pendingFees.serviceFee}
-                total={pendingFees.total}
-                courtDetail={hoursWord(pending.hours)}
-                totalLabel="Amount to pay"
-                totalClassName="text-heading-1 font-extrabold text-ok"
-              />
-            ) : (
-              <>
-                <p className="text-sm font-bold text-ink">Amount to pay</p>
-                <p className="text-heading-1 font-extrabold tabular-nums text-ink">{peso(pending.amount)}</p>
-              </>
-            )}
+          <div className="border-t border-line pt-3">
+            <FeeBreakdownList
+              courtFee={pendingFees.courtFee}
+              serviceFee={pendingFees.serviceFee}
+              total={pendingFees.total}
+              courtDetail={hoursWord(pending.hours)}
+              totalLabel="Amount to pay"
+              totalClassName="text-heading-2 font-extrabold text-ok"
+            />
           </div>
 
           {holdEnds != null ? <HoldCountdown endsAt={holdEnds} /> : null}
 
-          <div className="space-y-3">
-            <h3 className="text-title font-extrabold text-ink">How to pay</h3>
-            <ol className="list-decimal space-y-2 pl-6 text-body text-ink marker:font-extrabold">
-              <li>{payStepOne}</li>
-              <li>
-                Pay exactly <span className="font-extrabold">{peso(pending.amount)}</span>.
-              </li>
-              <li>Type the reference number {payApp} shows after you pay, then tap “I’ve paid”.</li>
-            </ol>
+          <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-body text-amber-950">
+            <span className="font-extrabold">Bookings are non-refundable</span> and cannot be cancelled.
+          </p>
+
+          <div className="space-y-2">
+            <h3 className="text-title font-extrabold text-ink">Who to pay</h3>
             {/* Paying a QR code shown on a website is a common scam pattern: say who gets the money. */}
-            <p className="text-subtitle text-ink">
+            <p className="text-body text-ink">
               You pay <span className="font-extrabold">{summaryClubName ?? 'the club'}</span> directly. bRineLy never receives
               your money. Check that the account name below is the club’s before you send.
             </p>
             {(payMethods ?? []).map((m) => <PayMethodCard key={m.id} method={m} amount={pending.amount} />)}
           </div>
 
-          <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-            <span className="font-extrabold">No refunds.</span>{' '}
-            Once the club confirms your payment, {pending.hours === 1 ? 'this hour is' : `these ${pending.hours} hours are`} booked for you.
-            Bookings cannot be cancelled or refunded.
-          </p>
+          <div className="space-y-2">
+            <h3 className="text-title font-extrabold text-ink">How to pay</h3>
+            <ol className="list-decimal space-y-1 pl-6 text-body text-ink marker:font-extrabold">
+              <li>{payStepOne}</li>
+              <li>
+                Pay exactly <span className="font-extrabold">{peso(pending.amount)}</span>.
+              </li>
+              <li>Type the reference number {payApp} shows after you pay, then tap “I’ve paid”.</li>
+            </ol>
+            <p className="text-body text-muted">
+              We hold these hours for {BOOKING_HOLD_MINUTES} minutes. If time runs out, they are released and you go back to the times.
+              Once the club confirms your payment, {pending.hours === 1 ? 'this hour is' : `these ${pending.hours} hours are`} booked for you.
+            </p>
+          </div>
 
           <form className="space-y-3" noValidate onSubmit={(event) => void submitPayment(event)}>
             <div>
@@ -1694,7 +1713,7 @@ export function MemberBook() {
               <input
                 ref={referenceField}
                 id="checkout-reference"
-                className="input text-lg tabular-nums tracking-wide"
+                className="input text-lg tabular-nums tracking-wide sm:max-w-[400px]"
                 value={reference}
                 inputMode="numeric"
                 placeholder="e.g. 1234 567 890123"
@@ -1708,14 +1727,14 @@ export function MemberBook() {
                 spellCheck={false}
                 maxLength={60}
                 aria-invalid={referenceError ? true : undefined}
-                aria-describedby={referenceError ? 'checkout-reference-help checkout-reference-error' : 'checkout-reference-help'}
+                aria-describedby={referenceError ? 'checkout-reference-error checkout-reference-help' : 'checkout-reference-help'}
               />
-              <p id="checkout-reference-help" className="mt-1 text-sm text-muted">
+              {referenceError ? (
+                <p id="checkout-reference-error" className="mt-1 text-body font-semibold text-red-700">{referenceError}</p>
+              ) : null}
+              <p id="checkout-reference-help" className="mt-1 text-body text-muted">
                 It is on your receipt in {payApp}, often called “Ref No.” Spaces are fine.
               </p>
-              {referenceError ? (
-                <p id="checkout-reference-error" className="mt-1 text-sm font-semibold text-red-700">{referenceError}</p>
-              ) : null}
             </div>
 
             {error ? <p role="alert" className="text-sm font-semibold text-red-700">{error}</p> : null}
@@ -1737,44 +1756,56 @@ export function MemberBook() {
       {step === 'waiting' && pending ? (() => {
         const waitingFees = bookingFeeBreakdown(pending)
         return (
-        <section className="enter-rise card mx-auto w-full max-w-2xl p-4 space-y-4">
+        <section className="enter-rise card mx-auto w-full max-w-2xl p-4 space-y-3">
           <div className="flex items-center gap-2 text-brand-800">
-            <Hourglass size={22} aria-hidden />
+            <Hourglass size={22} className="shrink-0" aria-hidden />
             <h2 ref={stepHeading} tabIndex={-1} className="outline-none font-extrabold text-lg">Waiting for the club to confirm</h2>
           </div>
-          <p className="text-body text-ink">
-            The club is checking that your payment arrived. This screen updates by itself.
+          <p className="text-subtitle text-ink">
+            <span className="font-bold">Reference sent.</span> {summaryClubName ?? 'The club'} is checking your payment.
+            You do not need to pay again.
           </p>
-          <div className="rounded-xl border-2 border-line p-3 space-y-2">
-            <div>
-              <p className="font-bold text-ink">{courtNameOf(pending)} · {fmtDate(pending.start_at)}</p>
-              <p className="text-sm text-ink">
-                {timeRange(pending)} · {hoursWord(pending.hours)}{waitingFees.serviceFee === 0 ? ` · ${peso(pending.amount)}` : ''}
-              </p>
-            </div>
-            {venueOf(pending) ? <VenueWhere venue={venueOf(pending)!} directions /> : null}
-            {waitingFees.serviceFee > 0 ? (
-              <div className="border-t border-line pt-2">
-                <FeeBreakdownList
-                  courtFee={waitingFees.courtFee}
-                  serviceFee={waitingFees.serviceFee}
-                  total={waitingFees.total}
-                  courtDetail={hoursWord(pending.hours)}
-                  totalLabel="Amount sent"
-                />
-              </div>
-            ) : null}
-          </div>
+          {confirmEnds != null ? <ConfirmCountdown endsAt={confirmEnds} /> : null}
           {pending.payment_reference ? (
             <div>
-              <p className="text-sm font-bold text-ink">Your reference number</p>
+              <p className="text-body text-muted">Your reference number</p>
               <p className="text-heading-3 font-extrabold tabular-nums tracking-wide break-all text-ink">{pending.payment_reference}</p>
             </div>
           ) : null}
-          {confirmEnds != null ? <ConfirmCountdown endsAt={confirmEnds} /> : null}
-          <p className="text-sm text-muted">
-            You can leave this screen. Your booking shows under Your bookings as “Waiting for the club to confirm”.
+          <div className="space-y-2 border-y border-line py-3">
+            <div>
+              <p className="text-subtitle font-bold break-words text-ink">{courtNameOf(pending)}</p>
+              <p className="text-body text-ink">
+                {fmtDate(pending.start_at)} · <span className="whitespace-nowrap">{timeRange(pending)}</span>
+              </p>
+            </div>
+            {venueOf(pending) ? <VenueWhere venue={venueOf(pending)!} directions /> : null}
+            <FeeBreakdownList
+              courtFee={waitingFees.courtFee}
+              serviceFee={waitingFees.serviceFee}
+              total={waitingFees.total}
+              courtDetail={hoursWord(pending.hours)}
+              totalLabel="Amount sent"
+            />
+          </div>
+          <p className="text-body text-muted">
+            This screen updates by itself. You can leave this screen: your booking shows under Your bookings as “Waiting for the club to confirm”.
           </p>
+          <button
+            type="button"
+            className="btn-primary max-sm:w-full"
+            onClick={() => {
+              // The list shows the booking as it was last checked; its Check status button comes back here.
+              setMine((prev) => [pending, ...prev.filter((item) => item.id !== pending.id)])
+              setPending(null)
+              setConfirmEnds(null)
+              setStartHour(null)
+              goToBookings.current = true
+              setStep('pick')
+            }}
+          >
+            See your bookings
+          </button>
           <div className="flex flex-wrap gap-x-6">
             <Link to={homeLink} className="text-link inline-flex min-h-12 items-center">
               {homeLabel}
@@ -1841,8 +1872,8 @@ export function MemberBook() {
               </div>
             </section>
           ) : (
-            <div className="space-y-4 lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start lg:gap-6 lg:space-y-0">
-              <div className="min-w-0 space-y-4">
+            <div className="space-y-3 sm:space-y-4 lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start lg:gap-6 lg:space-y-0">
+              <div className="min-w-0 space-y-3 sm:space-y-4">
                 {venues.length > 1 || selectedVenue ? (
                   <section className="card space-y-2 p-3" aria-label="Location">
                     {venues.length > 1 ? (
@@ -1863,7 +1894,7 @@ export function MemberBook() {
                         </select>
                       </div>
                     ) : null}
-                    {selectedVenue ? <VenueWhere venue={selectedVenue} directions /> : null}
+                    {selectedVenue ? <VenueWhere venue={selectedVenue} directions named={venues.length === 1} /> : null}
                   </section>
                 ) : null}
 
@@ -1935,7 +1966,8 @@ export function MemberBook() {
                           Pick All to see every court.
                         </p>
                       ) : null}
-                      <div className="grid grid-cols-2 gap-2">
+                      {/* Two to a row only while one price fits; with a member rate too, each phone row is one court. */}
+                      <div className={`grid grid-cols-1 gap-2 ${showsMemberRates ? 'sm:grid-cols-2' : 'min-[360px]:grid-cols-2'}`}>
                         {shownCourts.map(({ court }) => {
                           const outOfService = court.status === 'maintenance'
                           const chosen = !outOfService && courtId === court.id
@@ -1950,7 +1982,7 @@ export function MemberBook() {
                                 setNotice(null)
                                 setStartHour(null)
                               }}
-                              className={`card relative min-h-14 px-3 py-3 text-left ${
+                              className={`card relative flex min-h-14 flex-col justify-center py-3 pr-9 pl-3 text-left ${
                                 outOfService
                                   ? 'bg-canvas! text-muted'
                                   : chosen
@@ -1961,15 +1993,15 @@ export function MemberBook() {
                               {chosen ? (
                                 <Check size={18} className="absolute right-2 top-2 text-brand-700" aria-hidden />
                               ) : null}
-                              <p className="pr-6 font-semibold text-ink">{court.name}</p>
+                              <p className="font-semibold break-words text-ink">{court.name}</p>
                               {courtTypeLabel(court.court_type) ? (
                                 <p className="text-body text-muted">{courtTypeLabel(court.court_type)}</p>
                               ) : null}
-                              <p className={`text-body tabular-nums ${outOfService ? 'text-muted' : 'text-ink'}`}>
+                              <p className={`text-body whitespace-nowrap tabular-nums ${outOfService ? 'text-muted' : 'text-ink'}`}>
                                 {outOfService ? 'Out of service' : `${peso(courtRateFor(court, member))}/hr`}
                               </p>
                               {!outOfService && !isMember && court.member_rate != null && court.member_rate < court.hourly_rate ? (
-                                <p className="text-body tabular-nums text-brand-800">Members {peso(court.member_rate)}/hr</p>
+                                <p className="text-body whitespace-nowrap tabular-nums text-brand-800">Members {peso(court.member_rate)}/hr</p>
                               ) : null}
                             </button>
                           )
@@ -2093,13 +2125,20 @@ export function MemberBook() {
                     </div>
                   </dl>
                   <div className="border-t border-line pt-2">
-                    <FeeBreakdownList
-                      courtFee={quote.courtFee}
-                      serviceFee={quote.serviceFee}
-                      total={quote.total}
-                      courtDetail={selectedCourt ? `${peso(rate)} × ${hoursWord(hours)}` : undefined}
-                      totalLabel="Total to pay"
-                    />
+                    {selectionOk ? (
+                      <FeeBreakdownList
+                        courtFee={quote.courtFee}
+                        serviceFee={quote.serviceFee}
+                        total={quote.total}
+                        courtDetail={selectedCourt ? `${peso(rate)} × ${hoursWord(hours)}` : undefined}
+                        totalLabel="Total to pay"
+                      />
+                    ) : (
+                      <>
+                        {priceLine ? <p className="text-body tabular-nums text-ink">{priceLine}</p> : null}
+                        <p id={wideScreen ? 'book-pick-hint' : undefined} className="text-body font-semibold text-ink">{pickHint}</p>
+                      </>
+                    )}
                   </div>
                   <p className="text-body text-muted">
                     {isMember ? 'You pay the member rate where a court has one.' : 'You pay the regular rate. Members pay less where a court has a member rate.'}
@@ -2124,21 +2163,16 @@ export function MemberBook() {
                   ) : (
                     <>
                       {wideScreen ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn-primary w-full"
-                            disabled={continueDisabled}
-                            aria-busy={busy}
-                            aria-describedby={pickHint ? 'book-pick-hint' : undefined}
-                            onClick={() => void goPay()}
-                          >
-                            {busy ? 'Holding slot…' : selectionOk ? `${continueLabel} · ${peso(total)}` : continueLabel}
-                          </button>
-                          {pickHint ? (
-                            <p id="book-pick-hint" className="text-body font-semibold text-ink">{pickHint}</p>
-                          ) : null}
-                        </>
+                        <button
+                          type="button"
+                          className="btn-primary w-full"
+                          disabled={continueDisabled}
+                          aria-busy={busy}
+                          aria-describedby={pickHint ? 'book-pick-hint' : undefined}
+                          onClick={() => void goPay()}
+                        >
+                          {busy ? 'Holding slot…' : selectionOk ? `${continueLabel} · ${peso(total)}` : continueLabel}
+                        </button>
                       ) : null}
                       {!user ? (
                         <p className="text-sm text-muted">
@@ -2162,30 +2196,31 @@ export function MemberBook() {
                   style={{ bottom: navHeight }}
                 >
                   {errorMessage ? <div className="mb-2">{errorMessage}</div> : null}
-                  <div className="flex items-center gap-3">
-                    <div className="min-w-0 flex-1" aria-live="polite">
+                  {/* The pick has the whole width, so nothing is cut off; the total sits beside Continue. */}
+                  <p className="text-body tabular-nums text-ink" aria-live="polite">
+                    {selectionOk ? (
+                      <>
+                        {days[dayIndex]?.label ?? dateLabel} · {selectedCourt?.court.name ?? 'Court'} ·{' '}
+                        <span className="font-semibold whitespace-nowrap">
+                          {compactRange(hourLabel(startHour), hourLabel(startHour + hours))}
+                        </span>
+                      </>
+                    ) : priceLine}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <div className={selectionOk ? 'shrink-0' : 'min-w-0'} aria-live="polite">
                       {selectionOk ? (
                         <>
-                          <p className="truncate text-body text-muted">
-                            {selectedCourt?.court.name ?? 'Court'}
-                            {selectedVenue ? ` · ${selectedVenue.name}` : ''} · {days[dayIndex]?.label ?? dateLabel}
-                          </p>
-                          <p className="text-subtitle font-semibold tabular-nums text-ink">
-                            {compactRange(startHour, startHour + hours)} · {peso(total)}
-                          </p>
-                          {quote.serviceFee > 0 ? (
-                            <p className="text-body tabular-nums text-muted">
-                              Court {peso(quote.courtFee)} + {peso(quote.serviceFee)} service fee
-                            </p>
-                          ) : null}
+                          <p className="text-body text-muted">Total</p>
+                          <p className="text-subtitle font-semibold whitespace-nowrap tabular-nums text-ink">{peso(total)}</p>
                         </>
                       ) : (
-                        <p id="book-pick-hint" className="text-body font-semibold text-ink">Pick your hours to continue</p>
+                        <p id="book-pick-hint" className="text-body font-semibold text-ink">{pickHint}</p>
                       )}
                     </div>
                     <button
                       type="button"
-                      className="btn-primary max-w-[62%]"
+                      className={`btn-primary ${selectionOk ? 'min-w-0' : 'shrink-0 max-[359px]:shrink'}`}
                       disabled={continueDisabled}
                       aria-busy={busy}
                       aria-describedby={selectionOk ? undefined : 'book-pick-hint'}
@@ -2202,7 +2237,7 @@ export function MemberBook() {
           {mine.length > 0 ? (
             <section className="card p-4">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <h2 ref={unknownId ? stepHeading : null} tabIndex={-1} className="font-extrabold">Your bookings</h2>
+                <h2 ref={bookingsHeading} tabIndex={-1} className="scroll-mt-28 text-title font-extrabold outline-none">Your bookings</h2>
                 <span className="text-sm font-semibold text-muted">All bookings are non-refundable</span>
               </div>
               {mine.slice(0, 8).map((b) => {
@@ -2224,35 +2259,39 @@ export function MemberBook() {
                     ? 'pill-warn'
                     : 'pill-muted'
                 return (
-                  <div key={b.id} className="list-row flex-wrap gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p id={titleId} className="font-semibold text-sm break-words">
-                        {b.court?.name ?? 'Court'} · {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)}
+                  <div key={b.id} className="space-y-2 border-b border-line py-3 last:border-b-0 last:pb-0">
+                    <div className="space-y-0.5 text-body">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 max-sm:justify-between">
+                        <p id={titleId} className="text-subtitle font-semibold break-words text-ink">{b.court?.name ?? 'Court'}</p>
+                        <span className={`pill ${tone}`}>{unknown ? 'Payment status unknown' : bookingStatusWord(b)}</span>
+                      </div>
+                      <p id={`${titleId}-when`} className="text-ink">
+                        {fmtDate(b.start_at)} · <span className="whitespace-nowrap">{timeRange(b)}</span>
                       </p>
                       {rowVenue ? (
-                        <p className="mt-0.5 text-sm text-muted break-words">
+                        <p className="text-muted break-words">
                           {rowVenue.name}
                           {placeLine(rowVenue) ? ` · ${placeLine(rowVenue)}` : ''}
                         </p>
                       ) : null}
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-                        <span className={`pill ${tone}`}>{unknown ? 'Payment status unknown' : bookingStatusWord(b)}</span>
-                        <span>{hoursWord(b.hours)}</span>
+                      <p className="text-ink">
+                        <span className="font-bold whitespace-nowrap tabular-nums">{peso(b.amount)}</span> · {hoursWord(b.hours)}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted">
                         {rowFees.serviceFee > 0 ? (
                           <span className="tabular-nums">
                             Court {peso(rowFees.courtFee)} + {peso(rowFees.serviceFee)} service fee
                           </span>
                         ) : null}
                         {isBooked ? <span className="font-semibold text-amber-900">No refund</span> : null}
-                        {ref ? <span>Ref {ref}</span> : null}
+                        {ref ? <span className="break-all">Ref {ref}</span> : null}
                       </div>
                     </div>
-                    <p className="font-bold text-sm tabular-nums whitespace-nowrap">{peso(b.amount)}</p>
                     {canPay || canCheck ? (
                       <button
                         type="button"
                         className={canPay ? 'btn-primary max-sm:w-full' : 'btn-secondary'}
-                        aria-describedby={titleId}
+                        aria-describedby={`${titleId} ${titleId}-when`}
                         disabled={busy || resumingId != null}
                         aria-busy={opening}
                         onClick={() => unknown ? verifyPayment({ release: checkingRelease }) : void resumeCheckout(b)}
@@ -2289,7 +2328,7 @@ export function MemberBook() {
   return (
     <AppShell role={user?.role ?? 'member'}>
       <AppHeader title={pageTitle} right={<SignOutButton />} />
-      <main className="safe-bottom px-4 pt-4 space-y-4">
+      <main className="safe-bottom px-4 pt-4 space-y-3 sm:space-y-4">
         {content}
       </main>
     </AppShell>

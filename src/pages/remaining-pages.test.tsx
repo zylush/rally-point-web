@@ -1163,8 +1163,9 @@ describe('member booking and pass pages', () => {
 
     await user.click(screen.getByRole('button', { name: /Continue/ }))
     expect(apiMock.createBooking).toHaveBeenCalledWith(expect.objectContaining({ startHour: 16, hours: 2 }))
-    expect(await screen.findByText(/Bookings cannot be cancelled or refunded/)).toBeInTheDocument()
-    expect(screen.getByText(/No refunds\./)).toBeInTheDocument()
+    expect(await screen.findByText('Bookings are non-refundable')).toBeInTheDocument()
+    expect(screen.getByText(/and cannot be cancelled\./)).toBeInTheDocument()
+    expect(screen.getByText(/We hold these hours for 15 minutes\..*Once the club confirms your payment, this hour is booked for you\./)).toBeInTheDocument()
   })
 
   it('counts down 15 minutes to pay, then releases the hours and goes back to the times', async () => {

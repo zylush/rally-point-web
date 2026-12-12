@@ -99,6 +99,7 @@ const live = vi.hoisted(() => {
       gte: (...args: unknown[]) => any
       order: (...args: unknown[]) => any
       limit: (...args: unknown[]) => any
+      range: (...args: unknown[]) => any
       single: () => Promise<any>
       maybeSingle: () => Promise<any>
       then: (resolve: (value: any) => unknown, reject?: (reason: unknown) => unknown) => Promise<unknown>
@@ -112,9 +113,18 @@ const live = vi.hoisted(() => {
     for (const name of ['select', 'insert', 'update', 'eq', 'in', 'lt', 'gt', 'gte', 'order', 'limit', 'setHeader']) {
       query[name as 'select'] = (...args: unknown[]) => chain(name, args)
     }
+    // The fixtures hold one page of rows, so a later page is empty, unless the answer pages itself (it has a count).
+    let emptyPage = false
+    query.range = (first, last) => {
+      emptyPage = Number(first) > 0
+      return chain('range', [first, last])
+    }
     query.single = () => Promise.resolve(responseFor(query, 'single'))
     query.maybeSingle = () => Promise.resolve(responseFor(query, 'maybeSingle'))
-    query.then = (resolve, reject) => Promise.resolve(responseFor(query, 'query')).then(resolve, reject)
+    query.then = (resolve, reject) => {
+      const answer = responseFor(query, 'query')
+      return Promise.resolve(emptyPage && !('count' in answer) ? { data: [], error: null } : answer).then(resolve, reject)
+    }
     return query
   })
 

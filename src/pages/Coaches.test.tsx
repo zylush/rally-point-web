@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoachBookingRequest, MyClub, Profile, PublicCoachListing } from '../types'
+import { MemberCoaches } from './MemberCoaches'
 import { PublicCoachesPage } from './Coaches'
 import { api } from '../lib/api'
 
@@ -31,6 +32,8 @@ vi.mock('../context/AuthContext', () => ({
 vi.mock('../lib/api', () => ({
   api: {
     listPublicCoaches: vi.fn(),
+    memberListCoachSlots: vi.fn(),
+    memberListMyCoachRequests: vi.fn(),
     memberRequestCoachSlot: vi.fn(),
   },
 }))
@@ -173,6 +176,22 @@ beforeEach(() => {
   vi.mocked(api.memberRequestCoachSlot).mockResolvedValue(sampleRequest)
 })
 
+it('shows a single Philippine date and the remaining places for each member lesson', async () => {
+  auth.user = { id: 'member', email: 'mia@example.invalid', full_name: 'Mia Member', role: 'member', created_at: '2026-11-01' }
+  const coach = sampleCoaches[2]
+  const slot = { ...coach.slots[0], coach_id: coach.id, coach_name: coach.full_name, club_id: coach.club.id }
+  vi.mocked(api.memberListCoachSlots).mockResolvedValue([
+    { ...slot, remaining_students: 1 },
+    { ...slot, slot_id: 'second', remaining_students: 4, starts_at: '2099-06-03T07:00:00Z', ends_at: '2099-06-03T09:00:00Z' },
+  ])
+  vi.mocked(api.memberListMyCoachRequests).mockResolvedValue([sampleRequest])
+  render(<MemoryRouter><MemberCoaches /></MemoryRouter>)
+
+  expect(await screen.findByText('Group lesson · 1 place left')).toBeInTheDocument()
+  expect(screen.getByText('Group lesson · 4 places left')).toBeInTheDocument()
+  expect(screen.getAllByText('Jun 2, 2099 · 3:00 PM – 5:00 PM')).toHaveLength(2)
+})
+
 describe('PublicCoachesPage (Book a coach)', () => {
   it('lists coaches and open lesson times across active clubs with club links and contacts', async () => {
     renderCoaches()
@@ -190,6 +209,7 @@ describe('PublicCoachesPage (Book a coach)', () => {
     expect(screen.getByRole('link', { name: 'Rally Point Davao' })).toHaveAttribute('href', '/clubs/rally-point-davao')
     expect(screen.getByRole('link', { name: 'Call Marco' })).toHaveAttribute('href', 'tel:09175550141')
     expect(screen.getAllByRole('link', { name: /Contact Marco/ })[0]).toHaveAttribute('href', 'https://m.me/coachmarco')
+    expect(screen.getByText('Jun 2, 2099 · 3:00 PM – 5:00 PM')).toBeInTheDocument()
     expect(screen.getByText('Private lesson')).toBeInTheDocument()
     expect(screen.getByText('Group lesson · 3 places left')).toBeInTheDocument()
     expect(screen.getByText('Contact the coach or club directly to arrange a lesson.')).toBeInTheDocument()

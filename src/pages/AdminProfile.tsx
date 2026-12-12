@@ -142,13 +142,8 @@ export function AdminProfile() {
 
   return (
     <AppShell role="admin">
-      <AppHeader title="Business profile" subtitle="What players see about your club" right={<SignOutButton />} />
+      <AppHeader title="Business profile" subtitle="What players see about your club" left={<BackButton />} right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-3 space-y-4">
-        <div className="flex items-center gap-2">
-          <BackButton />
-          <p className="text-sm text-slate-500">{activeClub?.name ?? 'Your club'}</p>
-        </div>
-
         <section className="card p-4 space-y-2">
           <p className="text-sm text-slate-700">
             Everything here shows on your public club page as soon as you save it. Courts, rates, locations and opening
@@ -168,7 +163,7 @@ export function AdminProfile() {
               <p className="text-sm text-slate-600">Post this link on Facebook or other social media to take players straight to booking for {activeClub.name}.</p>
             </div>
             <label htmlFor="club-booking-link" className="label">Booking link</label>
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="form-panel flex flex-col gap-2 sm:flex-row">
               <input
                 id="club-booking-link"
                 className="input min-h-12 min-w-0 w-full flex-1 text-sm"
@@ -177,7 +172,7 @@ export function AdminProfile() {
                 value={bookingUrl}
                 onFocus={(event) => event.currentTarget.select()}
               />
-              <button type="button" className="btn-secondary min-h-12 sm:!w-auto sm:shrink-0" onClick={() => void copyBookingLink()}>
+              <button type="button" className="btn-secondary sm:shrink-0" onClick={() => void copyBookingLink()}>
                 Copy link
               </button>
             </div>
@@ -194,11 +189,11 @@ export function AdminProfile() {
           </section>
         ) : (
           <>
-            <form className="enter-rise card p-4 space-y-3" style={stagger(0)} onSubmit={(event) => void saveProfile(event, 'details')} aria-labelledby="profile-details">
+            <form className="enter-rise form-panel card p-4 space-y-3" style={stagger(0)} onSubmit={(event) => void saveProfile(event, 'details')} aria-labelledby="profile-details">
               <SectionTitle id="profile-details" hint="Your story, how to reach you, and what your place offers.">Business details</SectionTitle>
               <TextArea id="profile-about" label="About your club" value={fields.about} onChange={set('about')} max={1500} rows={5}
                 placeholder="Who you are, your courts, and what makes your place special." />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="form-grid">
                 <TextField id="profile-phone" label="Phone (optional)" value={fields.phone} onChange={set('phone')} type="tel" placeholder="0917 123 4567" max={24} />
                 <TextField id="profile-email" label="Email (optional)" value={fields.email} onChange={set('email')} type="email" placeholder="hello@yourclub.ph" max={254} />
               </div>
@@ -213,7 +208,7 @@ export function AdminProfile() {
               <p className="text-xs text-slate-500">Links must start with https://. Copy them from your browser’s address bar.</p>
               <fieldset>
                 <legend className="label">Amenities</legend>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="form-grid">
                   {AMENITIES.map((amenity) => (
                     <label key={amenity.value} className="min-h-12 rounded-xl border border-slate-200 px-3 py-2 flex items-center gap-3 text-sm">
                       <input
@@ -234,7 +229,7 @@ export function AdminProfile() {
               <SaveButton busy={busy} name="details">Save business details</SaveButton>
             </form>
 
-            <form className="enter-rise card p-4 space-y-3" style={stagger(1)} onSubmit={(event) => void saveProfile(event, 'rules')} aria-labelledby="profile-rules">
+            <form className="enter-rise form-panel card p-4 space-y-3" style={stagger(1)} onSubmit={(event) => void saveProfile(event, 'rules')} aria-labelledby="profile-rules">
               <SectionTitle id="profile-rules" hint="Players can open these on your club page before they book.">Rules and terms</SectionTitle>
               <TextArea id="profile-house-rules" label="House rules" value={fields.house_rules} onChange={set('house_rules')} max={3000} rows={5}
                 placeholder="Example: Wear non-marking shoes. Arrive 10 minutes early. No food on the courts." />
@@ -272,12 +267,12 @@ function ProfileLoading() {
     <LoadingShapes label="Loading the business profile…">
       <div className="space-y-4" aria-hidden>
         {[0, 1].map((key) => (
-          <div key={key} className="card p-4 space-y-3">
+          <div key={key} className="form-panel card p-4 space-y-3">
             <SkeletonLine size="subtitle" className="w-1/2" />
             <SkeletonLine size="caption" className="w-3/4" />
             <SkeletonBlock className="h-28 w-full rounded-[14px]!" />
-            <SkeletonBlock className="h-[54px] w-full rounded-[14px]!" />
-            <SkeletonBlock className="h-[54px] w-full rounded-[16px]!" />
+            <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:max-w-[440px] rounded-[14px]!" />
+            <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:w-44 rounded-[16px]!" />
           </div>
         ))}
       </div>

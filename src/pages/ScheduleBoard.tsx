@@ -435,14 +435,14 @@ export function ScheduleBoard({
           />
           <button
             type="button"
-            className="btn-secondary text-sm"
+            className="btn-secondary"
             aria-disabled={refreshing}
             aria-busy={refreshing}
             onClick={() => void refresh()}
           >
             <RefreshCw size={14} /> Refresh
           </button>
-          <Link to={activeClub ? `/board/tv/${activeClub.slug}` : '/board/tv'} target="_blank" className="btn-primary text-sm ml-auto">
+          <Link to={activeClub ? `/board/tv/${activeClub.slug}` : '/board/tv'} target="_blank" className="btn-primary ml-auto">
             <Maximize2 size={14} /> TV mode
           </Link>
         </section>

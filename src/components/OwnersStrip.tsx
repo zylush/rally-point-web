@@ -13,7 +13,7 @@ export function OwnersStrip({ className = '' }: { className?: string }) {
         <h2 id={headingId} className="text-title font-semibold text-ink">Run a pickleball club?</h2>
         <p className="mt-1 text-subtitle text-muted">List your courts, take bookings online and get paid to your own GCash.</p>
       </div>
-      <Link to="/owners" className="btn-secondary sm:w-auto! sm:px-6">
+      <Link to="/owners" className="btn-secondary">
         List your club
       </Link>
     </section>

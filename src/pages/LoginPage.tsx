@@ -562,7 +562,7 @@ export default function LoginPage({
           </p>
         ) : null}
 
-        <button className="btn-primary" type="submit" disabled={busy} aria-busy={busy}>
+        <button className="btn-primary w-full" type="submit" disabled={busy} aria-busy={busy}>
           {busy ? 'Checking code…' : 'Confirm and continue'}
         </button>
         <button
@@ -620,7 +620,7 @@ export default function LoginPage({
             type="button"
             onClick={() => void onGoogleClick()}
             disabled={busy}
-            className="btn-secondary gap-2.5"
+            className="btn-secondary max-sm:w-full gap-2.5"
           >
             <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden>
               <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.85z" />
@@ -771,7 +771,7 @@ export default function LoginPage({
           />
         ) : null}
 
-        <button className="btn-primary" type="submit" disabled={busy} aria-busy={busy}>
+        <button className="btn-primary w-full" type="submit" disabled={busy} aria-busy={busy}>
           {busy
             ? 'Please wait…'
             : mode === 'join'

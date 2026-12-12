@@ -66,8 +66,6 @@ const steps: { title: string; body: string; Icon: LucideIcon }[] = [
 const timeIcons: Record<OwnerCallTime, LucideIcon> = { morning: Sunrise, afternoon: Sun, evening: Sunset }
 
 const sectionHeading = 'text-heading-2 font-semibold text-ink'
-/** Public-page buttons fill the width on phones and size to their words from small tablets up. */
-const fitButton = 'sm:w-auto! sm:px-6'
 const ownerAccountState = { mode: 'join', owner: true }
 
 function emptyRequest(): OwnerCallRequestInput {
@@ -201,13 +199,12 @@ export function OwnersPage() {
               </li>
             ))}
           </ul>
-          {/* Both buttons share one width (the longer label's), stacked, so neither looks like an afterthought. */}
           <div className="flex flex-col gap-3 sm:w-fit">
-            <button type="button" className="btn-primary sm:px-6" onClick={goToCall}>
+            <button type="button" className="btn-primary" onClick={goToCall}>
               <PhoneCall aria-hidden="true" className="h-5 w-5" />
               {sent ? 'See your call time' : 'Pick a time for a call'}
             </button>
-            <Link to="/login" state={ownerAccountState} className="btn-secondary sm:px-6">
+            <Link to="/login" state={ownerAccountState} className="btn-secondary">
               Already set up? Create my owner account
             </Link>
           </div>
@@ -370,7 +367,7 @@ export function OwnersPage() {
                   label="bRineLy may contact me about listing my club, and I have read and understood the Privacy Notice."
                 />
                 {error ? <p role="alert" className="notice notice-error text-body font-semibold">{error}</p> : null}
-                <button type="submit" className={`btn-primary ${fitButton}`} disabled={busy} aria-busy={busy}>
+                <button type="submit" className="btn-primary max-sm:w-full" disabled={busy} aria-busy={busy}>
                   {busy ? 'Sending…' : 'Ask for a call'}
                 </button>
               </div>
@@ -446,7 +443,7 @@ function ThankYou({ request, headingRef }: { request: OwnerCallRequestInput; hea
       <p className="text-subtitle text-muted">
         On the call we agree the terms and set up your club with you. Then you create your owner account with the email you gave us.
       </p>
-      <Link to="/" className={`btn-secondary ${fitButton}`}>Back to start</Link>
+      <Link to="/" className="btn-secondary">Back to start</Link>
     </section>
   )
 }

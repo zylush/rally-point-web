@@ -167,7 +167,7 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="btn-compact min-w-12 px-3 sm:px-4"
+              className="btn-compact min-w-12"
               onClick={() => {
                 setRefreshing(true)
                 setRefreshKey((key) => key + 1)
@@ -721,7 +721,7 @@ function ClubDirectory({
         <p className="min-w-0 flex-1 text-body text-slate-600">
           New clubs start in setup and stay hidden from players until you activate them.
         </p>
-        <button type="button" className="btn-primary min-h-12 sm:w-auto!" onClick={onSetUp}>
+        <button type="button" className="btn-primary" onClick={onSetUp}>
           <Plus size={18} aria-hidden /> Set up a club
         </button>
       </div>
@@ -922,7 +922,7 @@ function FeaturedClubsPanel({ clubs, featured, run }: { clubs: PlatformClub[]; f
                     <span className="flex gap-2">
                       <button
                         type="button"
-                        className="btn-compact min-w-12 px-3"
+                        className="btn-compact min-w-12"
                         aria-label={`Move ${club.name} up`}
                         aria-disabled={first || busy}
                         onClick={() => {
@@ -933,7 +933,7 @@ function FeaturedClubsPanel({ clubs, featured, run }: { clubs: PlatformClub[]; f
                       </button>
                       <button
                         type="button"
-                        className="btn-compact min-w-12 px-3"
+                        className="btn-compact min-w-12"
                         aria-label={`Move ${club.name} down`}
                         aria-disabled={last || busy}
                         onClick={() => {
@@ -1209,7 +1209,6 @@ function ClubCard({
               key={label}
               type="button"
               className={next === 'suspended' ? 'btn-compact' : 'btn-primary'}
-              style={next === 'suspended' ? undefined : { width: 'auto' }}
               disabled={busy}
               onClick={() => void act(() => api.setClubStatus(club.club_id, next), `${club.name} is now ${statusLabel[next].toLowerCase()}.`)}
             >
@@ -1230,7 +1229,7 @@ function ClubCard({
           />
           <button
             type="button"
-            className="btn-secondary text-sm"
+            className="btn-secondary"
             disabled={busy}
             onClick={() => {
               if (!window.confirm(`Remove the logo of ${club.name}? Players will see its initials instead.`)) return
@@ -1278,16 +1277,16 @@ function ClubCard({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
         <form
-          className="flex items-center gap-2"
+          className="action-row"
           onSubmit={(event: FormEvent) => {
             event.preventDefault()
             void act(() => api.setBookingFee(club.club_id, Number(fee)), `${club.name} booking fee set to ${peso(Number(fee))}.`)
           }}
         >
-          <label className="flex items-center gap-2">
+          <label className="flex flex-wrap items-center gap-2">
             <span className="whitespace-nowrap text-body font-semibold text-slate-800">Booking fee (₱)</span>
             <input
-              className="input min-h-12 w-28"
+              className="input min-h-12 max-w-28"
               type="number"
               inputMode="decimal"
               min={0}
@@ -1298,7 +1297,7 @@ function ClubCard({
               required
             />
           </label>
-          <button type="submit" className="btn-compact whitespace-nowrap" disabled={busy}>
+          <button type="submit" className="btn-compact" disabled={busy}>
             Save fee
           </button>
         </form>
@@ -1392,7 +1391,7 @@ function ClubCard({
             }
           }}
         >
-          <label className="block min-w-[14rem] flex-1">
+          <label className="block min-w-0 flex-auto basis-60">
             <span className="label">Add an admin by email</span>
             <input
               className="input min-h-12 w-full"
@@ -1405,7 +1404,7 @@ function ClubCard({
               required
             />
           </label>
-          <button type="submit" className="btn-primary" style={{ width: 'auto' }} disabled={busy}>
+          <button type="submit" className="btn-primary max-sm:w-full" disabled={busy}>
             Add admin
           </button>
           <p id={`admin-hint-${club.club_id}`} className="w-full text-caption text-slate-500">
@@ -1562,10 +1561,10 @@ function SupportDialog({
           </label>
           <DialogError text={error} />
           <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <button type="button" className="btn-secondary min-h-12" onClick={onClose}>
+            <button type="button" className="btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-primary min-h-12" disabled={saving} aria-busy={saving}>
+            <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
               {saving ? 'Opening…' : 'Open support view'}
             </button>
           </div>
@@ -1601,10 +1600,10 @@ function SupportPanel({ session, onEnd }: { session: SupportSession; onEnd: () =
           <p className="text-body text-amber-900">Reason: {session.reason}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-secondary min-h-12" onClick={() => void look()}>
+          <button type="button" className="btn-secondary" onClick={() => void look()}>
             Refresh
           </button>
-          <button type="button" className="btn-primary min-h-12" onClick={() => void onEnd()}>
+          <button type="button" className="btn-primary" onClick={() => void onEnd()}>
             End support view
           </button>
         </div>
@@ -1922,10 +1921,10 @@ function SetUpClubDialog({
           </Field>
           <DialogError text={error} />
           <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <button type="button" className="btn-secondary min-h-12" onClick={onClose}>
+            <button type="button" className="btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-primary min-h-12" disabled={saving} aria-busy={saving}>
+            <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
               {saving ? 'Setting up…' : 'Set up club'}
             </button>
           </div>
@@ -2063,12 +2062,12 @@ function OwnerRequestCard({
         </dl>
         <div className="flex flex-wrap gap-2">
           {request.phone ? (
-            <a href={`tel:${request.phone.replace(/[^\d+]/g, '')}`} className="btn-secondary min-h-12">
+            <a href={`tel:${request.phone.replace(/[^\d+]/g, '')}`} className="btn-secondary">
               <Phone size={18} aria-hidden /> {request.phone}
             </a>
           ) : null}
           {request.email ? (
-            <a href={`mailto:${request.email}`} className="btn-secondary min-h-12 break-all">
+            <a href={`mailto:${request.email}`} className="btn-secondary break-all">
               <Mail size={18} aria-hidden /> {request.email}
             </a>
           ) : null}
@@ -2084,20 +2083,20 @@ function OwnerRequestCard({
           {request.status === 'new' ? (
             <button
               type="button"
-              className="btn-primary min-h-12"
+              className="btn-primary"
               disabled={busy}
               onClick={() => void setStatus('called', `Marked ${request.club_name} as called.`)}
             >
               Mark as called
             </button>
           ) : null}
-          <button type="button" className="btn-secondary min-h-12" onClick={() => onSetUp(request)}>
+          <button type="button" className="btn-secondary" onClick={() => onSetUp(request)}>
             <Plus size={18} aria-hidden /> Set up this club
           </button>
           {request.status === 'closed' ? (
             <button
               type="button"
-              className="btn-secondary min-h-12"
+              className="btn-secondary"
               disabled={busy}
               onClick={() => void setStatus('new', `Reopened the request from ${request.club_name}.`)}
             >
@@ -2106,7 +2105,7 @@ function OwnerRequestCard({
           ) : (
             <button
               type="button"
-              className="btn-secondary min-h-12"
+              className="btn-secondary"
               disabled={busy}
               onClick={() => void setStatus('closed', `Closed the request from ${request.club_name}.`)}
             >

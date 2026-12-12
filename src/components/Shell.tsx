@@ -61,9 +61,9 @@ const adminTabs: NavTab[] = [
  */
 function ClubMark({ size }: { size: 'small' | 'large' }) {
   const { activeClub } = useAuth()
-  const box = size === 'large' ? 'w-11 h-11' : 'w-8 h-8'
+  const box = size === 'large' ? 'w-11 h-11' : 'size-[24px]'
   if (!activeClub) return <BrinelyLogo variant="mark" className={`${box} object-contain`} />
-  return <ClubBadge name={activeClub.name} size={size} logoUrl={activeClub.logo_url} />
+  return <ClubBadge name={activeClub.name} size={size === 'large' ? 'large' : 'header'} logoUrl={activeClub.logo_url} />
 }
 
 /**
@@ -71,8 +71,8 @@ function ClubMark({ size }: { size: 'small' | 'large' }) {
  * not be the active one): its uploaded logo, or initials when it has none or the logo cannot load.
  * Decorative: the club's name is always shown beside it.
  */
-export function ClubBadge({ name, size = 'small', logoUrl }: { name: string; size?: 'small' | 'large'; logoUrl?: string | null }) {
-  const box = size === 'large' ? 'w-11 h-11' : 'w-8 h-8'
+export function ClubBadge({ name, size = 'small', logoUrl }: { name: string; size?: 'small' | 'large' | 'header'; logoUrl?: string | null }) {
+  const box = size === 'large' ? 'w-11 h-11' : size === 'header' ? 'size-[24px]' : 'w-8 h-8'
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   if (logoUrl && failedUrl !== logoUrl) {
     return (
@@ -314,47 +314,45 @@ export function AppHeader({
   right?: ReactNode
 }) {
   const { activeClub, user } = useAuth()
-  const clubName = activeClub?.name ?? 'bRineLy'
+  const clubName = activeClub?.name ?? (user?.role === 'superadmin' ? 'bRineLy platform' : 'bRineLy')
   useDocumentTitle(title)
   // On the public site (players and members) the page heading sits in the content, as on public pages.
   if (user?.role === 'member') {
     return (
-      <div className="app-content-rail pt-6 pb-2 flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          {left ? <div className="shrink-0 mt-1">{left}</div> : null}
-          <div className="min-w-0">
-            <h1 className="text-heading-1 font-semibold text-ink">{title}</h1>
-            {subtitle ? <p className="mt-1 text-subtitle text-muted">{subtitle}</p> : null}
-          </div>
+      <div className="app-content-rail flex flex-wrap items-center gap-x-3 pt-[16px] pb-[8px]">
+        {left}
+        <div className="min-w-0 flex-auto wrap-anywhere">
+          <h1 className="text-[26px]/[33px] font-semibold text-ink md:text-[30px]/[38px]">{title}</h1>
+          {subtitle ? <p className="text-body text-muted">{subtitle}</p> : null}
         </div>
-        {right ? <div className="shrink-0">{right}</div> : null}
+        {right}
       </div>
     )
   }
   return (
-    <header className="sticky top-0 z-30 bg-white border-b border-line pt-4 pb-3.5">
-      <div className="app-content-rail flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          {left ? <div className="shrink-0 mt-0.5">{left}</div> : null}
+    <header className="sticky top-0 z-30 bg-white border-b border-line py-[12px] md:py-[16px]">
+      <div className="app-content-rail flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2 wrap-anywhere">
+          {left}
           <div className="min-w-0">
-            <div className="flex items-center gap-2 md:hidden mb-1">
+            <div className="flex items-center gap-2 md:hidden">
               <ClubMark size="small" />
-              <p className="text-caption font-bold text-brand-800">{clubName}</p>
+              <p className="text-body font-semibold text-brand-800">{clubName}</p>
             </div>
             {title ? (
-              <h1 className="text-heading-2 font-semibold text-slate-900 tracking-normal">
+              <h1 className="text-[22px]/[30px] font-semibold text-slate-900 md:text-heading-2">
                 {title}
               </h1>
             ) : null}
-            {subtitle ? (
-              <p className="text-subtitle font-medium text-slate-600 mt-1">
+            {subtitle && subtitle !== clubName ? (
+              <p className="text-body text-slate-600">
                 {subtitle}
               </p>
             ) : null}
             <ClubSwitcher className="mt-2 md:hidden" />
           </div>
         </div>
-        <div className="shrink-0">{right}</div>
+        {right ? <div className="shrink-0 empty:hidden">{right}</div> : null}
       </div>
     </header>
   )
@@ -366,7 +364,7 @@ export function SignOutButton() {
 
   return (
     <SignOutAction
-      className="btn-compact min-w-12 px-3 md:hidden"
+      className="btn-compact min-w-12 md:hidden"
       iconOnly
     >
       <LogOut size={18} aria-hidden />

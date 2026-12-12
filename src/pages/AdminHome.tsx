@@ -143,7 +143,7 @@ export function AdminHome() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="btn-secondary min-h-12 w-auto! px-3"
+              className="btn-secondary"
               onClick={() => {
                 setRefreshing(true)
                 void load()
@@ -417,8 +417,8 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
 function PlatformFees({ fees }: { fees: ClubFeeSummary }) {
   return (
     <section aria-labelledby="platform-fees" className="card enter-rise p-4 sm:p-5" style={stagger(2)}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,312px),1fr))] items-center gap-[16px]">
+        <div className="flex flex-wrap items-start gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-ink" aria-hidden>
             <Landmark size={20} />
           </span>
@@ -433,7 +433,7 @@ function PlatformFees({ fees }: { fees: ClubFeeSummary }) {
             </Link>
           </div>
         </div>
-        <div className="sm:min-w-72">
+        <div className="min-w-0">
           <FactList
             facts={[
               { label: 'This month', value: peso(fees.thisMonth) },

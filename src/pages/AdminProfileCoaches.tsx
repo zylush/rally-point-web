@@ -45,14 +45,14 @@ export function CoachesCard({ index, coaches, busy, run }: { index: number; coac
                   <HiddenPill shown={coach.is_active} />
                 </div>
                 {busy === `coach-photo:${coach.id}` ? <p className="text-sm font-semibold text-brand-800" role="status">Saving the photo…</p> : null}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="action-row">
                   <PickPhotos
                     label={coach.photo_url ? 'Change photo' : 'Add photo'}
                     disabled={busy !== null}
                     onPick={(files) => void run(`coach-photo:${coach.id}`, async () => fileNote(await api.setClubCoachPhoto(coach.id, files[0])), 'Photo saved')}
                   />
                   {coach.photo_url ? (
-                    <button type="button" className="btn-secondary text-sm" disabled={busy !== null}
+                    <button type="button" className="btn-secondary" disabled={busy !== null}
                       onClick={() => {
                         if (!window.confirm(`Remove the photo of ${coach.full_name}?`)) return
                         void run(`coach-photo:${coach.id}`, async () => fileNote(await api.setClubCoachPhoto(coach.id, null)), 'Photo removed')
@@ -94,7 +94,7 @@ export function CoachesCard({ index, coaches, busy, run }: { index: number; coac
           />
         </div>
       ) : coaches.length < MAX_CLUB_COACHES ? (
-        <button type="button" id="coach-add" className="btn-secondary w-full" onClick={() => open('new', 'coach-add', 'profile-coaches')}>
+        <button type="button" id="coach-add" className="btn-secondary" onClick={() => open('new', 'coach-add', 'profile-coaches')}>
           Add a coach
         </button>
       ) : (
@@ -148,12 +148,12 @@ function CoachAccountLink({ coach, busy, run }: { coach: ClubCoach; busy: string
   }
 
   return (
-    <form className="space-y-2" onSubmit={submit} aria-label={`Link sign-in for ${coach.full_name}`}>
+    <form className="form-panel max-w-[480px] space-y-2" onSubmit={submit} aria-label={`Link sign-in for ${coach.full_name}`}>
       <TextField id={`coach-${coach.id}-account-email`} label="Coach's confirmed sign-up email"
         value={email} onChange={setEmail} type="email" max={254} required />
       <p className="text-sm text-slate-600">The coach must sign up and confirm this email before you link it.</p>
-      <div className="flex gap-2">
-        <button type="submit" className="btn-primary" disabled={saving || busy !== null}>
+      <div className="action-row">
+        <button type="submit" className="btn-primary max-sm:w-full" disabled={saving || busy !== null}>
           {saving ? 'Linking…' : 'Link account'}
         </button>
         <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setEditing(false)}>
@@ -202,7 +202,7 @@ function CoachForm({
   }
 
   return (
-    <form ref={formRef} className="space-y-3" onSubmit={submit} aria-label={coach ? `Edit ${coach.full_name}` : 'Add a coach'}>
+    <form ref={formRef} className="form-panel max-w-[560px] space-y-3" onSubmit={submit} aria-label={coach ? `Edit ${coach.full_name}` : 'Add a coach'}>
       <TextField id={`${prefix}-name`} label="Name" value={fullName} onChange={setFullName} placeholder="Coach Ana Reyes" max={80} required />
       <TextField id={`${prefix}-headline`} label="Short line (optional)" value={headline} onChange={setHeadline} placeholder="Beginners and kids · Weekends" max={120} />
       <TextField id={`${prefix}-rate`} label="Rate per hour, Php (optional)" value={rate} onChange={setRate} type="number" inputMode="decimal" />

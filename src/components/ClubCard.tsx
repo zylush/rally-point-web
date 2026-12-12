@@ -84,7 +84,6 @@ function FeaturedClubBody({ club, alone }: { club: PublicClubListing; alone: boo
   const rates = rateLines(club.min_rate, club.min_member_rate)
   const types = club.court_count === 0 ? null : courtTypeCounts(club.indoor_courts, club.outdoor_courts)
   const Name = alone ? 'h2' : 'h3'
-  const fit = alone ? 'sm:w-auto! sm:px-6' : 'px-2! whitespace-nowrap'
   return (
     <>
       <div className={`flex items-start gap-3 ${alone ? 'sm:gap-4' : 'flex-1'}`}>
@@ -114,12 +113,12 @@ function FeaturedClubBody({ club, alone }: { club: PublicClubListing; alone: boo
           {rates.member ? <p className="text-body font-semibold text-brand-700">{rates.member}</p> : null}
         </div>
       </div>
-      <div className={`grid grid-cols-2 gap-2 ${alone ? 'sm:flex sm:justify-end' : ''}`}>
+      <div className={`action-row ${alone ? 'sm:justify-end' : ''}`}>
         {club.court_count > 0 ? (
           <Link
             to={`/clubs/${club.slug}/book`}
             aria-label={alone ? undefined : `Book a court at ${club.name}`}
-            className={`btn-primary ${fit}`}
+            className="btn-primary"
           >
             Book a court
           </Link>
@@ -127,7 +126,7 @@ function FeaturedClubBody({ club, alone }: { club: PublicClubListing; alone: boo
         <Link
           to={`/clubs/${club.slug}`}
           aria-label={alone ? undefined : `See club: ${club.name}`}
-          className={`btn-secondary ${fit} ${club.court_count > 0 ? '' : 'col-span-2'}`}
+          className="btn-secondary"
         >
           See club
         </Link>

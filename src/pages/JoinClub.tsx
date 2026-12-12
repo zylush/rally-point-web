@@ -159,7 +159,7 @@ export function JoinClubPage() {
       ) : null}
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary max-sm:w-full"
         onClick={() => void confirmJoin()}
         disabled={busy}
         aria-busy={busy}
@@ -208,8 +208,8 @@ function JoinCardLoading() {
                 <SkeletonLine size="subtitle" />
                 <SkeletonLine size="subtitle" className="w-2/3" />
               </div>
-              <SkeletonBlock className="h-[54px] w-full rounded-[10px]!" />
-              <SkeletonBlock className="h-[54px] w-full rounded-[10px]!" />
+              <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:w-48 rounded-[10px]!" />
+              <SkeletonBlock className="h-[48px] w-[112px] rounded-[10px]!" />
             </div>
           </div>
         </LoadingShapes>

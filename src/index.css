@@ -239,6 +239,16 @@ body {
   border-radius: 12px;
 }
 
+/* Only resize ordinary padded cards. Flush lists and nested surfaces keep their own insets. */
+.card:where(.p-4, .p-5) {
+  padding: 16px;
+}
+@media (min-width: 640px) {
+  .card:where(.p-4, .p-5) {
+    padding: 18px;
+  }
+}
+
 .stat-card {
   background: var(--color-ink);
   color: white;
@@ -246,49 +256,61 @@ body {
   padding: 1.15rem 1.2rem;
 }
 
-/* Big, obvious primary actions */
-.btn-primary {
-  display: inline-flex;
+.btn-primary,
+.btn-secondary,
+.btn-compact {
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  width: 100%;
-  min-height: 54px;
+  gap: 8px;
   border-radius: 10px;
-  background: var(--color-brand-700);
-  color: white;
   font-weight: 600;
-  font-size: 1.05rem;
-  border: none;
   cursor: pointer;
 }
 
-.btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  width: 100%;
-  min-height: 54px;
-  border-radius: 10px;
+.btn-primary {
+  background: var(--color-brand-700);
+  color: white;
+  border: none;
+}
+
+.btn-secondary,
+.btn-compact {
   background: white;
   color: var(--color-ink);
-  font-weight: 600;
-  font-size: 1rem;
-  border: 1.5px solid var(--color-field);
-  cursor: pointer;
+  border: 1px solid var(--color-field);
+}
+
+.btn-compact-danger {
+  color: var(--color-danger);
+  border-color: #f87171;
 }
 
 .input {
   width: 100%;
-  min-height: 54px;
+  min-width: 0;
+  min-height: 52px;
   border-radius: 10px;
   border: 1.5px solid var(--color-field);
-  padding-block: 0.8rem;
-  padding-inline: 1rem;
+  padding: 9px 14px;
   background: #fff;
   color: var(--color-ink);
-  font-size: 1.05rem;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+input.input[type='search'] {
+  min-height: 48px;
+}
+textarea.input {
+  min-height: 104px;
+}
+@media (min-width: 640px) {
+  .input {
+    min-height: 48px;
+  }
+  textarea.input {
+    min-height: 96px;
+  }
 }
 .input:focus {
   outline: 3px solid rgb(3 105 161 / 0.3);
@@ -303,10 +325,10 @@ body {
 select.input {
   appearance: none;
   -webkit-appearance: none;
-  padding-right: 2.9rem;
+  padding-right: 40px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b2a5b' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 0.95rem center;
+  background-position: right 12px center;
   background-size: 1.2rem;
   text-overflow: ellipsis;
   cursor: pointer;
@@ -346,47 +368,110 @@ select.select-on-dark:focus-visible {
   padding-left: 2.85rem;
 }
 
-/*
- * Defaults the big buttons were missing. They sit in the components layer, so a page's own
- * utilities (`px-6`, `text-left`) still win. A narrow button (`w-auto`) or a label that wraps
- * no longer runs into the border.
- */
+/* Width sits below utilities so max-sm:w-full can opt a phone action into the whole row.
+   A definite fit-content width also prevents stretching in grids and column flexboxes. */
 @layer components {
   .btn-primary,
-  .btn-secondary {
-    padding-inline: 1.25rem;
-    padding-block: 0.55rem;
-    text-align: center;
-    text-wrap: balance;
-    line-height: 1.25;
-  }
-
-  /*
-   * The small outlined action that sits inside a card or a row: Call, Contact, Book, Refresh, +1h.
-   * Same border, radius and weight as the big secondary button, sized to its words, 48px tall.
-   */
+  .btn-secondary,
   .btn-compact {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
-    min-height: 48px;
-    padding-inline: 1rem;
-    border-radius: 10px;
-    border: 1.5px solid var(--color-field);
-    background: var(--color-surface);
-    color: var(--color-ink);
+    width: fit-content;
+    max-width: 100%;
+    min-width: 48px;
+    padding-block: 9px;
+    padding-inline: 14px;
     font-size: var(--text-subtitle);
     line-height: 1.25;
-    font-weight: 600;
     text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
     text-decoration: none;
-    cursor: pointer;
   }
-  /* For "End" and other actions that stop something: red words, a soft red border. */
-  .btn-compact-danger {
-    color: var(--color-danger);
-    border-color: #f87171;
+
+  .btn-primary,
+  .btn-secondary {
+    display: flex;
+  }
+
+  .btn-primary {
+    padding-inline: 18px;
+    font-size: 1rem;
+  }
+
+  .btn-compact {
+    padding-inline: 12px;
+  }
+
+  @media (min-width: 640px) {
+    .btn-primary {
+      min-width: min(144px, 100%);
+      padding-inline: 20px;
+    }
+    .btn-secondary {
+      min-width: min(112px, 100%);
+      padding-inline: 16px;
+    }
+    .btn-compact {
+      padding-inline: 14px;
+    }
+  }
+
+  .action-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* A group of links or buttons: an even two-column grid on phones, one fitted row when wider. */
+  .action-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .action-grid > * {
+    width: 100%;
+  }
+  @media (min-width: 640px) {
+    .action-grid {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .action-grid > * {
+      width: fit-content;
+    }
+  }
+
+  .form-panel {
+    width: 100%;
+    max-width: 680px;
+  }
+  .form-panel .input {
+    display: block;
+  }
+  .form-grid {
+    display: grid;
+    gap: 12px;
+    /* Two fields and their gap need 640px inside the panel, after padding and sidebar. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 314px), 1fr));
+  }
+  @media (min-width: 640px) {
+    .form-panel input.input {
+      max-width: 440px;
+    }
+    .form-panel select.input {
+      max-width: 400px;
+    }
+    .form-panel input[type='tel'] {
+      max-width: 360px;
+    }
+    .form-panel input:is([type='date'], [type='number']) {
+      max-width: 200px;
+    }
+    .form-panel textarea {
+      max-width: 640px;
+    }
   }
 }
 
@@ -400,8 +485,15 @@ select.select-on-dark:focus-visible {
   align-items: center;
   gap: 0.75rem;
   min-height: 48px;
+  padding-block: 6px;
   cursor: pointer;
   list-style: none;
+}
+details:has(> .disclosure-summary) {
+  padding-block: 0;
+}
+details[open]:has(> .disclosure-summary) {
+  padding-bottom: 12px;
 }
 .disclosure-summary::-webkit-details-marker {
   display: none;
@@ -434,10 +526,11 @@ details[open] > .disclosure-summary::after {
 
 .label {
   display: block;
-  font-size: 0.95rem;
+  font-size: var(--text-subtitle);
+  line-height: 1.5;
   font-weight: 600;
   color: var(--color-ink);
-  margin-bottom: 0.4rem;
+  margin-bottom: 6px;
 }
 
 .pill {
@@ -445,12 +538,16 @@ details[open] > .disclosure-summary::after {
   align-items: center;
   gap: 0.25rem;
   border-radius: 999px;
-  padding: 0.3rem 0.7rem;
-  font-size: var(--text-status);
+  padding: 3px 10px;
+  font-size: var(--text-body);
   line-height: var(--text-status--line-height);
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none; /* plain words, not shouty uppercase */
+}
+.pill:is(a, button) {
+  min-width: 48px;
+  min-height: 48px;
 }
 .pill-ok {
   background: #dcfce7;
@@ -473,9 +570,9 @@ details[open] > .disclosure-summary::after {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 1rem 0;
+  padding-block: 10px;
   border-bottom: 1px solid var(--color-line);
-  min-height: 56px;
+  min-height: 48px;
 }
 .list-row:last-child {
   border-bottom: none;
@@ -496,8 +593,8 @@ details[open] > .disclosure-summary::after {
   color: inherit;
 }
 .action-tile-icon {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   display: flex;
   align-items: center;
@@ -542,6 +639,18 @@ button,
     opacity var(--interaction-duration) var(--interaction-easing),
     filter var(--interaction-duration) var(--interaction-easing),
     transform var(--interaction-duration) var(--interaction-easing);
+}
+
+/* Follow the shared interaction minimum so it cannot shrink the phone primary. */
+@media (width < 640px) {
+  .btn-primary {
+    min-height: 52px;
+  }
+  .list-row,
+  .list-row:is(a, button),
+  .disclosure-summary {
+    min-height: 52px;
+  }
 }
 
 button {
@@ -954,6 +1063,7 @@ button[aria-busy='true'],
  */
 .segmented {
   display: flex;
+  flex-wrap: wrap;
   gap: 1px;
   width: 100%;
   max-width: 34rem;
@@ -965,12 +1075,12 @@ button[aria-busy='true'],
 /* Parts grow from their words, so a longer label gets a little more room instead of wrapping. */
 .segmented > :is(button, label) {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  min-height: 52px;
+  min-height: 48px;
   margin: 0;
   padding: 0.45rem 0.6rem;
   border: 0;
@@ -991,13 +1101,9 @@ button[aria-busy='true'],
   width: auto;
 }
 .segmented-fit > :is(button, label) {
-  flex: 0 0 auto;
-  padding-inline: 1.1rem;
+  padding-inline: 14px;
 }
 /* Four longer choices: two by two on phones (the gaps still draw the hairlines), one row when wider. */
-.segmented-wrap {
-  flex-wrap: wrap;
-}
 .segmented-wrap > :is(button, label) {
   flex-basis: calc(50% - 1px);
 }
@@ -1069,7 +1175,7 @@ button[aria-busy='true'],
 .filter-bar .input {
   min-height: 48px;
   padding-block: 0.4rem;
-  padding-inline: 0.85rem;
+  padding-inline: 14px;
   font-size: 16px;
   text-overflow: ellipsis;
 }
@@ -1081,7 +1187,7 @@ button[aria-busy='true'],
   display: none;
 }
 .filter-bar select.input {
-  padding-right: 2.45rem;
+  padding-right: 40px;
   background-position: right 0.8rem center;
   background-size: 1.1rem;
 }

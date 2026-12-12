@@ -180,7 +180,7 @@ export function CoachPortal() {
                         value={policyDraft[profile.coach_id] ?? ''}
                         onChange={(event) => setPolicyDraft((current) => ({ ...current, [profile.coach_id]: event.target.value }))} />
                     </label>
-                    <button type="button" className="btn-secondary mt-2" disabled={busy !== null}
+                    <button type="button" className="btn-secondary max-sm:w-full mt-2" disabled={busy !== null}
                       onClick={() => void savePolicy(profile)}>
                       {busy === `policy:${profile.coach_id}` ? 'Saving…' : 'Save booking policy'}
                     </button>
@@ -237,7 +237,7 @@ export function CoachPortal() {
                         value={maxStudents} onChange={(event) => setMaxStudents(Number(event.target.value))} required />
                     </label>
                   ) : null}
-                  <button type="submit" className="btn-primary flex w-full items-center justify-center gap-2" disabled={busy !== null}>
+                  <button type="submit" className="btn-primary max-sm:w-full" disabled={busy !== null}>
                     <CalendarPlus size={18} aria-hidden /> {busy === 'slot' ? 'Publishing…' : 'Publish this time'}
                   </button>
                 </form>
@@ -275,7 +275,7 @@ export function CoachPortal() {
                   {request.status === 'requested' ? (
                     <>
                       <p className="text-body text-amber-800">This time is held while you decide. Accepting confirms coach time only; agree on a court with the player in the conversation.</p>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="action-row">
                         <button type="button" className="btn-primary" disabled={busy !== null}
                           onClick={() => void respond(request.request_id, true)}>
                           {busy === request.request_id ? 'Saving…' : 'Accept'}

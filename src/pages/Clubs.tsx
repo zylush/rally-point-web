@@ -6,7 +6,7 @@ import { ClubCard, ClubCardsLoading, FeaturedClubs } from '../components/ClubCar
 import { ClubImage } from '../components/ClubImage'
 import { OwnersStrip } from '../components/OwnersStrip'
 import { FiltersButton } from '../components/FiltersButton'
-import { byDefaultThenName, clubContactLinks, clubGrid, featuredClubsOf, pesoKeep, plural, shortClubGrid } from '../lib/clubFormat'
+import { byDefaultThenName, clubContactLinks, clubGrid, featuredClubsOf, plural, shortClubGrid } from '../lib/clubFormat'
 import { CourtArt } from '../components/CourtArt'
 import { ClubLeaderboardPreviewCard } from '../components/LeaderboardView'
 import { ClubTournamentsPreviewCard } from '../components/TournamentView'
@@ -25,13 +25,10 @@ import { stagger } from '../lib/motion'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import type { ClubLeaderboardSnapshot, CourtType, PublicClubDetail, PublicClubListing, PublicClubProfile, TournamentSummary } from '../types'
-import { courtTypeLabel, isCourtType, openingHoursLabel } from '../types'
+import { courtTypeLabel, isCourtType, openingHoursLabel, peso } from '../types'
 import { directionsUrl, mapEmbedUrl, placeLine } from '../lib/maps'
 
 const textLink = 'text-link inline-flex min-h-12 items-center gap-1 text-subtitle'
-/** Public-page buttons fill the width on phones and size to their words from small tablets up. */
-const fitButton = 'sm:w-auto! sm:px-6'
-
 /** The club page's shape (photo, summary, one location with two courts) while it loads. */
 function ClubDetailLoading() {
   return (
@@ -39,7 +36,7 @@ function ClubDetailLoading() {
       <div className="space-y-4" aria-hidden>
         <div className="skeleton aspect-[16/9] max-h-80 w-full rounded-[12px]!" />
         <div className="skeleton h-5 w-3/5" />
-        <div className="skeleton h-[54px] w-full rounded-[10px]! sm:w-48 lg:hidden" />
+        <div className="skeleton h-[52px] w-[144px] rounded-[10px]! sm:h-[48px] lg:hidden" />
         <div className="card p-4 space-y-3">
           <div className="space-y-2">
             <div className="skeleton h-7 w-1/2" />
@@ -57,7 +54,7 @@ function ClubDetailLoading() {
               </li>
             ))}
           </ul>
-          <div className="skeleton h-[54px] w-full rounded-[10px]!" />
+          <div className="skeleton h-[52px] w-48 sm:h-[48px] rounded-[10px]!" />
         </div>
       </div>
     </LoadingShapes>
@@ -95,9 +92,9 @@ function CourtCard({
           {/* Courts open for booking say so with their price and Book button; only a closed court gets a label. */}
           {court.in_service ? (
             <>
-              <p className="text-subtitle font-normal text-muted">{pesoKeep(court.hourly_rate)} per hour</p>
+              <p className="text-subtitle font-normal text-muted">{peso(court.hourly_rate)} per hour</p>
               {court.member_rate != null && court.member_rate < court.hourly_rate ? (
-                <p className="text-subtitle font-normal text-ink">Members {pesoKeep(court.member_rate)}</p>
+                <p className="text-subtitle font-normal text-ink">Members {peso(court.member_rate)}</p>
               ) : null}
             </>
           ) : (
@@ -108,7 +105,7 @@ function CourtCard({
           <Link
             to={target}
             aria-label={`Book ${court.name}`}
-            className="btn-compact mt-3 w-full"
+            className="btn-compact mt-3"
           >
             {/* The card already names the court, so the button just says Book. */}
             <span>Book</span>
@@ -310,7 +307,7 @@ export function ClubDirectory() {
             {error !== 'Could not load clubs' ? <p className="text-body">{error}</p> : null}
             <p className="text-body">Check your connection and try again.</p>
           </div>
-          <button type="button" onClick={loadDirectory} className={`btn-secondary ${fitButton}`}>
+          <button type="button" onClick={loadDirectory} className="btn-secondary">
             Try again
           </button>
         </section>
@@ -332,7 +329,7 @@ export function ClubDirectory() {
                 : 'No clubs are taking bookings yet.'}
           </p>
           {shown.length === 0 && filtering ? (
-            <button type="button" onClick={clearFilters} className={`btn-secondary ${fitButton}`}>
+            <button type="button" onClick={clearFilters} className="btn-secondary">
               Clear search
             </button>
           ) : null}
@@ -392,7 +389,7 @@ function ClubSideCard({
       {fromRate != null ? (
         <div className={wideOnly}>
           <h2 className="text-subtitle font-semibold text-ink">Price</h2>
-          <p className="text-subtitle text-muted">From {pesoKeep(fromRate)} per hour</p>
+          <p className="text-subtitle text-muted">From {peso(fromRate)} per hour</p>
         </div>
       ) : null}
       {bookPath ? (
@@ -451,7 +448,7 @@ export function ClubDetailPage() {
       <Frame title="We could not load this club" back={back}>
         <section role="alert" className="notice notice-error space-y-3">
           <p className="text-subtitle">{loadError}</p>
-          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className={`btn-secondary ${fitButton}`}>
+          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="btn-secondary">
             Try again
           </button>
         </section>
@@ -463,7 +460,7 @@ export function ClubDetailPage() {
     return (
       <Frame title="This club is not taking bookings">
         <p className="text-subtitle text-muted">Check the link, or pick another club from the list.</p>
-        <Link to="/clubs" className={`btn-secondary ${fitButton}`}>See all clubs</Link>
+        <Link to="/clubs" className="btn-secondary">See all clubs</Link>
       </Frame>
     )
   }
@@ -511,14 +508,14 @@ export function ClubDetailPage() {
 
           <p className="text-subtitle font-normal text-muted">
             {plural(club.venues.length, 'location')} · {plural(courts.length, 'court')}
-            {fromRate != null ? ` · From ${pesoKeep(fromRate)} per hour` : ''}
+            {fromRate != null ? ` · From ${peso(fromRate)} per hour` : ''}
           </p>
 
           {hasCourts ? (
             <>
               {bookPath || clubDirections ? (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  {bookPath ? <Link to={bookPath} className={`btn-primary ${fitButton} lg:hidden!`}>Book a court</Link> : null}
+                  {bookPath ? <Link to={bookPath} className="btn-primary lg:hidden!">Book a court</Link> : null}
                   {clubDirections ? (
                     <a className={textLink} href={clubDirections} target="_blank" rel="noopener noreferrer">Get directions</a>
                   ) : null}
@@ -590,7 +587,7 @@ export function ClubDetailPage() {
                 {canBook && venue.courts.length > 0 ? (
                   <button
                     type="button"
-                    className={`btn-primary ${fitButton}`}
+                    className="btn-primary"
                     disabled={!bookable}
                     // Short on screen; the full name tells screen readers which location it books.
                     aria-label={bookable ? `Book a court here at ${venue.name}` : undefined}

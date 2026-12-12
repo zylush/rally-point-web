@@ -47,7 +47,7 @@ export function LogoCard({ index, busy, run }: { index: number; busy: string | n
         </p>
       </div>
       {saving ? <p className="text-sm font-semibold text-brand-800" role="status">Saving the logo…</p> : null}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="action-row">
         <PickPhotos
           label={logo ? 'Change logo' : 'Upload logo'}
           disabled={busy !== null}
@@ -61,7 +61,7 @@ export function LogoCard({ index, busy, run }: { index: number; busy: string | n
         {logo ? (
           <button
             type="button"
-            className="btn-secondary text-sm"
+            className="btn-secondary"
             disabled={busy !== null}
             onClick={() => {
               if (!window.confirm('Remove your logo? Players will see your initials instead.')) return

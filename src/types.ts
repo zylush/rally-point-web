@@ -1308,7 +1308,7 @@ export const CLUB_OPEN_HOUR = 0
 export const CLUB_CLOSE_HOUR = 24
 
 export function peso(n: number) {
-  return `Php ${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return `Php\u00a0${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
 /**
@@ -1331,6 +1331,12 @@ export function fmtTime(iso: string) {
 
 export function fmtDateTime(iso: string) {
   return `${fmtDate(iso)} · ${fmtTime(iso)}`
+}
+
+/** Only repeat the date when a lesson runs into the next Philippine day. */
+export function fmtDateTimeRange(start: string, end: string) {
+  const endLabel = fmtDate(start) === fmtDate(end) ? fmtTime(end) : fmtDateTime(end)
+  return `${fmtDateTime(start)} – ${endLabel}`
 }
 
 /** "6:00 AM" for hour 6; hour 0 and hour 24 are both midnight ("12:00 AM"). */

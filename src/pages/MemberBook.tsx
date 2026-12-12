@@ -466,7 +466,7 @@ function PayMethodCard({ method, amount }: { method: CheckoutPaymentMethod; amou
                 <span className="text-heading-2 font-bold tabular-nums tracking-wide text-ink">{method.account_number}</span>
                 <button
                   type="button"
-                  className="btn-secondary w-auto! gap-2 px-4"
+                  className="btn-secondary gap-2"
                   onClick={() => void copyNumber(method.account_number ?? '')}
                 >
                   {copyState === 'copied' ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
@@ -512,7 +512,7 @@ function AvailabilityLoading() {
             ))}
           </div>
         </div>
-        <SkeletonBlock className="h-[54px] w-full rounded-[16px]!" />
+        <SkeletonBlock className="h-[52px] sm:h-[48px] w-full rounded-[16px]!" />
       </div>
     </LoadingShapes>
   )
@@ -1536,7 +1536,7 @@ export function MemberBook() {
           <p className="text-sm text-muted">Show this at the desk when you arrive.</p>
           <button
             type="button"
-            className="btn-primary w-full"
+            className="btn-primary"
             onClick={() => {
               setConfirmed(null)
               setEmailReceipt(null)
@@ -1604,7 +1604,7 @@ export function MemberBook() {
                 <button
                   ref={stayButton}
                   type="button"
-                  className="btn-primary w-auto! px-5"
+                  className="btn-primary"
                   disabled={busy}
                   onClick={() => {
                     setConfirmLeave(false)
@@ -1615,7 +1615,7 @@ export function MemberBook() {
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary w-auto! px-4"
+                  className="btn-secondary"
                   onClick={() => void releaseHours()}
                   disabled={busy}
                   aria-busy={busy}
@@ -1720,7 +1720,7 @@ export function MemberBook() {
 
             {error ? <p role="alert" className="text-sm font-semibold text-red-700">{error}</p> : null}
 
-            <button type="submit" className="btn-primary w-full" disabled={busy || confirmLeave} aria-busy={busy && !confirmLeave}>
+            <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || confirmLeave} aria-busy={busy && !confirmLeave}>
               {busy && !confirmLeave ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="animate-spin" size={18} aria-hidden /> Sending…
@@ -1996,7 +1996,7 @@ export function MemberBook() {
                         </p>
                       ) : null}
                       {(everyHourPassed || dayFull) && nextDay ? (
-                        <button type="button" className="btn-secondary mt-3 w-auto! px-5" onClick={() => chooseDay(nextDay.ymd)}>
+                        <button type="button" className="btn-secondary mt-3" onClick={() => chooseDay(nextDay.ymd)}>
                           {dayIndex === 0 ? 'See tomorrow' : `See ${nextDay.label}`}
                         </button>
                       ) : null}
@@ -2115,7 +2115,7 @@ export function MemberBook() {
                     <section role="alert" className="notice notice-error">
                       <p className="font-semibold">We could not load how to pay this club.</p>
                       <p className="mt-1 text-sm">Check your connection, then try again.</p>
-                      <button type="button" className="btn-secondary mt-3 w-full" onClick={() => void loadPayMethods()}>
+                      <button type="button" className="btn-secondary mt-3" onClick={() => void loadPayMethods()}>
                         Try again
                       </button>
                     </section>
@@ -2174,7 +2174,7 @@ export function MemberBook() {
                             {compactRange(startHour, startHour + hours)} · {peso(total)}
                           </p>
                           {quote.serviceFee > 0 ? (
-                            <p className="text-caption tabular-nums text-muted">
+                            <p className="text-body tabular-nums text-muted">
                               Court {peso(quote.courtFee)} + {peso(quote.serviceFee)} service fee
                             </p>
                           ) : null}
@@ -2185,7 +2185,7 @@ export function MemberBook() {
                     </div>
                     <button
                       type="button"
-                      className="btn-primary w-auto! shrink-0 px-6"
+                      className="btn-primary max-w-[62%]"
                       disabled={continueDisabled}
                       aria-busy={busy}
                       aria-describedby={selectionOk ? undefined : 'book-pick-hint'}
@@ -2251,7 +2251,7 @@ export function MemberBook() {
                     {canPay || canCheck ? (
                       <button
                         type="button"
-                        className={canPay ? 'btn-primary' : 'btn-secondary'}
+                        className={canPay ? 'btn-primary max-sm:w-full' : 'btn-secondary'}
                         aria-describedby={titleId}
                         disabled={busy || resumingId != null}
                         aria-busy={opening}

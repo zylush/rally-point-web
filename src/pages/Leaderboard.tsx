@@ -79,7 +79,7 @@ export function PublicClubLeaderboardPage() {
     return (
       <PublicFrame title="Leaderboard not available" back={<Link to="/clubs" className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle"><ChevronLeft size={18} aria-hidden /> All clubs</Link>}>
         <p className="text-subtitle text-muted">Check the link, or pick another club from the list.</p>
-        <Link to="/clubs" className="btn-secondary sm:w-auto! sm:px-6">See all clubs</Link>
+        <Link to="/clubs" className="btn-secondary">See all clubs</Link>
       </PublicFrame>
     )
   }
@@ -91,7 +91,7 @@ export function PublicClubLeaderboardPage() {
       back={back}
     >
       <div className="mb-4">
-        <Link to={`/clubs/${slug}/tournaments`} className="btn-secondary sm:w-auto! sm:px-6">
+        <Link to={`/clubs/${slug}/tournaments`} className="btn-secondary">
           <Shuffle size={18} aria-hidden />
           Tournaments & live brackets
         </Link>
@@ -229,14 +229,14 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
           {canScore ? (
             <button
               type="button"
-              className="btn-primary min-h-14 flex-1"
+              className="btn-primary"
               onClick={() => setRecordOpen(true)}
             >
               <Plus size={18} aria-hidden />
               Record match
             </button>
           ) : null}
-          <Link to={`/${role}/tournaments`} className="btn-secondary min-h-12 flex-1">
+          <Link to={`/${role}/tournaments`} className="btn-secondary">
             <Shuffle size={18} aria-hidden />
             Tournaments
           </Link>

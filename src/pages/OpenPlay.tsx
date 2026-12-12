@@ -26,7 +26,7 @@ function MemberOpenPlayLoading() {
               <SkeletonBlock className="h-7 w-16 rounded-full!" />
             </div>
             <SkeletonLine className="w-20" />
-            <SkeletonBlock className="h-[54px] w-full rounded-[16px]!" />
+            <SkeletonBlock className="h-[52px] w-24 sm:h-[48px] sm:w-[144px] rounded-[16px]!" />
           </SkeletonCard>
         ))}
       </div>
@@ -200,12 +200,12 @@ export function MemberOpenPlay() {
                 {op.notes ? <p className="text-xs text-slate-500">{op.notes}</p> : null}
                 {mine ? (
                   <div className="flex gap-2">
-                    <span className="btn-secondary flex-1 text-sm pointer-events-none capitalize">
+                    <span className="btn-secondary pointer-events-none capitalize">
                       {mine.status}
                     </span>
                     <button
                       type="button"
-                      className="btn-secondary text-sm"
+                      className="btn-secondary"
                       disabled={busyId === op.id}
                       aria-busy={busyId === op.id}
                       onClick={() => void leave(op.id)}
@@ -216,7 +216,7 @@ export function MemberOpenPlay() {
                 ) : (
                   <button
                     type="button"
-                    className="btn-primary w-full"
+                    className="btn-primary"
                     disabled={!member || busyId === op.id || op.status === 'cancelled'}
                     aria-busy={busyId === op.id}
                     onClick={() => void join(op.id)}
@@ -319,7 +319,7 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
         title="Open play"
         subtitle="Create & manage drop-ins"
         right={
-          <button type="button" className="btn-primary text-xs px-3" onClick={() => setShowForm((v) => !v)}>
+          <button type="button" className="btn-primary" onClick={() => setShowForm((v) => !v)}>
             {showForm ? 'Close' : 'New'}
           </button>
         }
@@ -435,7 +435,7 @@ export function OpenPlayManage({ role }: { role: 'staff' | 'admin' }) {
                 <option value="advanced">Advanced</option>
               </select>
             </div>
-            <button className="btn-primary w-full" type="submit">
+            <button className="btn-primary max-sm:w-full" type="submit">
               Publish session
             </button>
           </form>

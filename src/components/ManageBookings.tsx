@@ -137,10 +137,10 @@ export function ManageBookings({ clubId, mode }: { clubId: string; mode: 'admin'
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold">{b.court_name} · {b.member_name ?? 'Member'}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-body text-slate-500">
                       {b.venue_name} · {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)} · {b.hours}h
                     </p>
-                    <p className={`text-xs font-semibold ${state === 'overdue' ? 'text-red-700' : 'text-slate-700'}`}>
+                    <p className={`text-body wrap-anywhere font-semibold ${state === 'overdue' ? 'text-red-700' : 'text-slate-700'}`}>
                       {MANAGED_STATE_LABEL[state] ?? state}
                       {b.payment_reference ? ` · Ref ${b.payment_reference}` : ''}
                     </p>
@@ -227,13 +227,13 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
   }
 
   return (
-    <div className="space-y-3 rounded-2xl border-2 border-brand-200 bg-brand-50/40 p-3">
+    <div className="form-panel space-y-3 rounded-2xl border-2 border-brand-200 bg-brand-50/40 p-3">
       <form onSubmit={search} className="flex flex-wrap items-end gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 max-w-[360px] flex-auto basis-60">
           <label className="label" htmlFor="manage-member-search">Member (name or code)</label>
           <input id="manage-member-search" className="input" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={60} />
         </div>
-        <button type="submit" className="btn-secondary">Find</button>
+        <button type="submit" className="btn-secondary max-sm:w-full">Find</button>
       </form>
       {searchError ? <p role="alert" className="text-sm text-red-700">{searchError}</p> : null}
       {members ? (
@@ -251,7 +251,7 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
         )
       ) : null}
       <form onSubmit={submit} className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="form-grid">
           <div>
             <label className="label" htmlFor="manage-court">Court</label>
             <select id="manage-court" className="input" value={court?.court_id ?? ''} onChange={(e) => { setCourtId(e.target.value); setStartHour('') }}>
@@ -264,19 +264,19 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
           </div>
           <div>
             <label className="label" htmlFor="manage-start">Start</label>
-            <select id="manage-start" className="input" value={startHour} onChange={(e) => setStartHour(e.target.value === '' ? '' : Number(e.target.value))}>
+            <select id="manage-start" className="input sm:max-w-[190px]" value={startHour} onChange={(e) => setStartHour(e.target.value === '' ? '' : Number(e.target.value))}>
               <option value="">Pick a time</option>
               {startHours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
             </select>
           </div>
           <div>
             <label className="label" htmlFor="manage-hours">Hours</label>
-            <select id="manage-hours" className="input" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+            <select id="manage-hours" className="input sm:max-w-[120px]" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
               {[1, 2, 3, 4, 5, 6].map((h) => <option key={h} value={h}>{h}</option>)}
             </select>
           </div>
         </div>
-        <label className="flex items-center gap-2 text-sm font-semibold">
+        <label className="flex min-h-[48px] items-center gap-2 text-subtitle font-semibold">
           <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} /> Mark as paid (the customer already paid)
         </label>
         <div>
@@ -284,7 +284,7 @@ function NewBookingForm({ clubId, courts, busy, onSubmit, onCancel }: {
           <input id="manage-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="For example: paid cash at the desk" />
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className="btn-primary" disabled={busy || !memberId || startHour === '' || !court}>
+          <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !memberId || startHour === '' || !court}>
             {paid ? 'Book and mark paid' : 'Book (not paid yet)'}
           </button>
           <button type="button" className="btn-secondary" onClick={onCancel}>Close</button>
@@ -325,7 +325,7 @@ function MoveForm({ booking, courts, busy, onSubmit }: {
         </select>
       </div>
       <div className="flex items-end">
-        <button type="submit" className="btn-primary w-full" disabled={busy || !court}>Save change</button>
+        <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !court}>Save change</button>
       </div>
       <p className="text-xs text-slate-500 sm:col-span-4">Same length ({booking.hours}h) and price. The player is told.</p>
     </form>
@@ -341,7 +341,7 @@ function CancelForm({ busy, onSubmit }: { busy: boolean; onSubmit: (reason: stri
         <label className="label" htmlFor="cancel-reason">Reason (the player sees it)</label>
         <input id="cancel-reason" className="input" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
       </div>
-      <button type="submit" className="btn-primary" disabled={busy || !ok}>Cancel this booking</button>
+      <button type="submit" className="btn-primary max-sm:w-full" disabled={busy || !ok}>Cancel this booking</button>
     </form>
   )
 }

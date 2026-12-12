@@ -88,7 +88,7 @@ export function AdminPlatformFee() {
                   : `${owed.length} unpaid ${owed.length === 1 ? 'week' : 'weeks'}. Bills are due every Saturday.`}
               </p>
               {week && !weekError ? (
-                <p className="mt-2 text-caption text-muted">
+                <p className="mt-2 text-body text-muted">
                   This week so far ({feeWeekLabel(week.week_start, week.week_end)}): {peso(week.amount)} from{' '}
                   {week.booking_count} online {week.booking_count === 1 ? 'booking' : 'bookings'}. Billed after Sunday, due{' '}
                   {feeDueLabel(week.due_on)}.
@@ -108,7 +108,7 @@ export function AdminPlatformFee() {
                     <li key={bill.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                       <div className="min-w-0">
                         <p className="text-body font-semibold text-ink">{feeWeekLabel(bill.week_start, bill.week_end)}</p>
-                        <p className="text-caption text-muted">
+                        <p className="text-body text-muted">
                           {bill.booking_count} online {bill.booking_count === 1 ? 'booking' : 'bookings'} · due {feeDueLabel(bill.due_on)}
                         </p>
                         <p className="mt-1 flex flex-wrap items-center gap-2">
@@ -126,16 +126,16 @@ export function AdminPlatformFee() {
                           <p className="mt-1 text-caption text-red-800">Not approved: {bill.payment_decision_reason}</p>
                         ) : null}
                         {bill.status === 'payment_sent' && bill.payment_reference ? (
-                          <p className="mt-1 text-caption text-muted">Reference {bill.payment_reference} sent. Brinely will check it.</p>
+                          <p className="mt-1 text-body wrap-anywhere text-muted">Reference {bill.payment_reference} sent. Brinely will check it.</p>
                         ) : null}
                         {bill.status === 'waived' && bill.close_reason ? (
                           <p className="mt-1 text-caption text-muted">{bill.close_reason}</p>
                         ) : null}
                       </div>
-                      <div className="flex items-center gap-3 sm:flex-col sm:items-end">
+                      <div className="flex flex-wrap items-center gap-3 sm:flex-col sm:items-end">
                         <p className="text-subtitle font-bold tabular-nums text-ink">{peso(bill.amount)}</p>
                         {bill.status === 'unpaid' && !bill.is_closed ? (
-                          <button type="button" className="btn-primary min-h-12" onClick={() => setPaying(bill)}>
+                          <button type="button" className="btn-primary" onClick={() => setPaying(bill)}>
                             Pay this week
                           </button>
                         ) : null}
@@ -173,7 +173,7 @@ export function AdminPlatformFee() {
                 <li key={item.id} className="px-4 py-3 sm:px-5">
                   <p className="text-body font-semibold text-ink">{item.title}</p>
                   <p className="text-caption text-slate-600">{item.body}</p>
-                  <p className="text-caption text-muted">{fmtDateTime(item.created_at)}</p>
+                  <p className="text-body text-muted">{fmtDateTime(item.created_at)}</p>
                 </li>
               ))}
             </ul>
@@ -262,7 +262,7 @@ function ReminderCard({
 
   return (
     <Section title="My payment reminder" icon={CalendarClock} description="Pick when we should remind you each week while a bill is unpaid. We tell you in the app and by email.">
-      <form className="grid gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5" onSubmit={submit}>
+      <form className="form-panel form-grid p-4" onSubmit={submit}>
         <label className="label">
           Day
           <select className="input mt-1" value={weekday} onChange={(event) => setWeekday(event.target.value)}>
@@ -280,12 +280,12 @@ function ReminderCard({
             ))}
           </select>
         </label>
-        <label className="label sm:col-span-2">
+        <label className="label col-span-full">
           Note to yourself (optional)
           <input className="input mt-1" value={note} maxLength={200} onChange={(event) => setNote(event.target.value)} disabled={!weekday} placeholder="Ask Ana about the online payment" />
         </label>
-        <div className="sm:col-span-2">
-          <button type="submit" className="btn-secondary min-h-12" disabled={saving} aria-busy={saving}>
+        <div className="col-span-full">
+          <button type="submit" className="btn-secondary max-sm:w-full" disabled={saving} aria-busy={saving}>
             Save reminder
           </button>
         </div>
@@ -349,9 +349,9 @@ function PayDialog({
           <input className="input mt-1" value={note} maxLength={300} onChange={(event) => setNote(event.target.value)} />
         </label>
         {error ? <p role="alert" className="rounded-2xl bg-red-50 p-3 text-body font-semibold text-red-800">{error}</p> : null}
-        <div className="flex gap-3">
-          <button type="button" className="btn-secondary min-h-12 flex-1" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn-primary min-h-12 flex-1" disabled={sending} aria-busy={sending}>Send reference</button>
+        <div className="action-row">
+          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-primary max-sm:w-full" disabled={sending} aria-busy={sending}>Send reference</button>
         </div>
       </form>
     </div>,

@@ -5,7 +5,7 @@ function RetryAlert({ message, retry }: { message: string; retry: () => void }) 
   return (
     <div role="alert" className="space-y-3 rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-800">
       <p>{message}</p>
-      <button type="button" className="btn-secondary min-h-12" onClick={retry}>Try again</button>
+      <button type="button" className="btn-secondary" onClick={retry}>Try again</button>
     </div>
   )
 }

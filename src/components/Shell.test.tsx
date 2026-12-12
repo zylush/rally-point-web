@@ -301,13 +301,13 @@ describe('AppShell', () => {
     expect(container.querySelector('img')).toBeNull()
   })
 
-  it('names the active club in the header', () => {
+  it('names the active club only once when the subtitle repeats it', () => {
     auth.role = 'staff'
     auth.clubs = [gensan]
     auth.activeClub = gensan
     render(
       <MemoryRouter>
-        <AppHeader title="Member home" />
+        <AppHeader title="Member home" subtitle={gensan.name} />
       </MemoryRouter>,
     )
     expect(screen.getByText('Rally Point Gensan')).toBeInTheDocument()

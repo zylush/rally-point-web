@@ -10,7 +10,7 @@ export interface DownloadCsvButtonProps {
 /** "Download CSV" next to the period switch. */
 export function DownloadCsvButton({ onDownload, disabled = false, label = 'Download CSV' }: DownloadCsvButtonProps) {
   return (
-    <button type="button" className="btn-secondary inline-flex min-h-12 w-auto! items-center gap-2 px-4" onClick={onDownload} disabled={disabled}>
+    <button type="button" className="btn-secondary inline-flex items-center gap-2" onClick={onDownload} disabled={disabled}>
       <Download size={18} aria-hidden />
       {label}
     </button>

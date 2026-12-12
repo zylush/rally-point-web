@@ -518,7 +518,7 @@ describe('SuperadminPage', () => {
 
     const overview = renderSection('overview')
     const totals = await screen.findByRole('region', { name: 'Platform totals' })
-    expect(within(totals).getAllByText(peso(initialTotal + 15)).length).toBeGreaterThanOrEqual(1)
+    expect(within(totals).getAllByText(peso(initialTotal + 15), { collapseWhitespace: false }).length).toBeGreaterThanOrEqual(1)
     overview.unmount()
 
     renderSection('ledger')

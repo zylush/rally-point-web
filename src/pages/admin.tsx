@@ -56,22 +56,22 @@ function AdminListLoading({ label, count, pill = false, compact = false }: { lab
 function MemberFormLoading() {
   return (
     <LoadingShapes label="Loading member…">
-      <div className="card p-4 space-y-3" aria-hidden>
+      <div className="form-panel form-grid card p-4" aria-hidden>
         {['w-24', 'w-14', 'w-14', 'w-36', 'w-14', 'w-24'].map((width, key) => (
-          <div key={key}>
+          <div key={key} className={key === 0 || key === 5 ? 'col-span-full' : undefined}>
             <div className="mb-[0.4rem] flex h-[22px] items-center">
               <div className={`skeleton h-3.5 ${width}`} />
             </div>
-            <SkeletonBlock className="h-[54px] w-full rounded-[14px]!" />
+            <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:max-w-[440px] rounded-[14px]!" />
           </div>
         ))}
-        <div>
+        <div className="col-span-full">
           <div className="mb-[0.4rem] flex h-[22px] items-center">
             <div className="skeleton h-3.5 w-12" />
           </div>
-          <SkeletonBlock className="h-24 w-full rounded-[14px]!" />
+          <SkeletonBlock className="h-[104px] sm:h-[96px] w-full rounded-[14px]!" />
         </div>
-        <SkeletonBlock className="h-[54px] w-full rounded-[16px]!" />
+        <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:w-44 rounded-[16px]!" />
       </div>
     </LoadingShapes>
   )
@@ -234,8 +234,8 @@ export function AdminMemberForm() {
         {loading ? (
           <MemberFormLoading />
         ) : (
-          <form className="enter-rise card p-4 space-y-3" onSubmit={submit}>
-            <div>
+          <form className="enter-rise form-panel form-grid card p-4" onSubmit={submit}>
+            <div className="col-span-full">
               <label className="label">Full name</label>
               <input className="input" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </div>
@@ -269,16 +269,16 @@ export function AdminMemberForm() {
                 <option value="suspended">Suspended</option>
               </select>
             </div>
-            <div>
+            <div className="col-span-full">
               <label className="label">Expiry date</label>
               <input className="input" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
             </div>
-            <div>
+            <div className="col-span-full">
               <label className="label">Notes</label>
               <textarea className="input min-h-24" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
-            {error ? <p className="text-sm font-semibold text-red-600">{error}</p> : null}
-            <button className="btn-primary" disabled={busy} aria-busy={busy}>
+            {error ? <p role="alert" className="col-span-full text-sm font-semibold text-red-600">{error}</p> : null}
+            <button className="btn-primary max-sm:w-full" disabled={busy} aria-busy={busy}>
               {busy ? 'Saving…' : isNew ? 'Create member' : 'Save changes'}
             </button>
             {!isNew ? (
@@ -365,22 +365,22 @@ function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
   return (
     <>
       {tab === 'walkin' ? (
-        <form className="card p-4 space-y-3" onSubmit={walkIn}>
+        <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={walkIn}>
           <div className="flex items-center gap-2 font-bold text-brand-800">
             <UserPlus size={18} /> Walk-in
           </div>
           <input className="input" required placeholder="Full name" value={wiName} onChange={(e) => setWiName(e.target.value)} />
-          <input className="input" placeholder="Phone" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
+          <input className="input sm:max-w-[360px]" placeholder="Phone" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
           <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
           <input className="input" type="number" min={0} value={wiAmount} onChange={(e) => setWiAmount(Number(e.target.value))} />
-          <button className="btn-primary" type="submit">
+          <button className="btn-primary max-sm:w-full" type="submit">
             Register
           </button>
         </form>
       ) : null}
 
       {tab === 'checkin' ? (
-        <form className="card p-4 space-y-3" onSubmit={checkIn}>
+        <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={checkIn}>
           <select className="input" value={checkMemberId} onChange={(e) => setCheckMemberId(e.target.value)}>
             {members
               .filter((m) => m.status === 'active')
@@ -391,7 +391,7 @@ function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
               ))}
           </select>
           <input className="input" placeholder="Note" value={checkNote} onChange={(e) => setCheckNote(e.target.value)} />
-          <button className="btn-primary" type="submit">
+          <button className="btn-primary max-sm:w-full" type="submit">
             Confirm check-in
           </button>
         </form>

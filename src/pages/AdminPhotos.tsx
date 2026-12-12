@@ -27,7 +27,7 @@ export function PickPhotos({
       <input id={id} type="file" accept={PHOTO_ACCEPT} multiple={multiple} disabled={disabled} className="sr-only peer" onChange={change} />
       <label
         htmlFor={id}
-        className={`btn-secondary text-sm peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-brand-600 ${disabled ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}
+        className={`btn-secondary peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-brand-600 ${disabled ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}
       >
         <ImagePlus size={18} aria-hidden /> {label}
       </label>
@@ -132,10 +132,10 @@ export function VenueCoverEditor({
         <p className="text-sm text-slate-600">No cover photo yet. A good one shows the whole place, like the entrance or all courts.</p>
       )}
       {busy ? <p className="text-sm font-semibold text-brand-800" role="status">Saving the cover photo…</p> : null}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="action-row">
         <PickPhotos label={cover ? 'Change cover photo' : 'Add cover photo'} disabled={busy} onPick={(files) => onSet(files[0])} />
         {cover ? (
-          <button type="button" className="btn-secondary text-sm" disabled={busy} onClick={onRemove}>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={onRemove}>
             Remove cover photo
           </button>
         ) : null}

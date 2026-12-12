@@ -366,13 +366,13 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
 
           {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-1">
+          <div className="action-row pt-1">
             <button
               type="button"
               disabled={loadingLists || Boolean(submitting)}
               aria-busy={submitting === 'a'}
               onClick={() => void submit('a')}
-              className="btn-primary min-h-14"
+              className="btn-primary"
             >
               <Check size={18} aria-hidden />
               {submitting === 'a' ? 'Saving Team A…' : 'Team A won'}
@@ -382,7 +382,7 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
               disabled={loadingLists || Boolean(submitting)}
               aria-busy={submitting === 'b'}
               onClick={() => void submit('b')}
-              className="btn-primary min-h-14"
+              className="btn-primary"
             >
               <Check size={18} aria-hidden />
               {submitting === 'b' ? 'Saving Team B…' : 'Team B won'}

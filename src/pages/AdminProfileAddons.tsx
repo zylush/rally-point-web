@@ -66,7 +66,7 @@ export function AddonsCard({ index, addons, busy, run }: { index: number; addons
           />
         </div>
       ) : addons.length < MAX_CLUB_ADDONS ? (
-        <button type="button" id="addon-add" className="btn-secondary w-full" onClick={() => open('new', 'addon-add', 'profile-addons')}>
+        <button type="button" id="addon-add" className="btn-secondary" onClick={() => open('new', 'addon-add', 'profile-addons')}>
           Add an add-on
         </button>
       ) : (
@@ -110,9 +110,9 @@ function AddonForm({
   }
 
   return (
-    <form ref={formRef} className="space-y-3" onSubmit={submit} aria-label={addon ? `Edit ${addon.name}` : 'Add an add-on'}>
+    <form ref={formRef} className="form-panel max-w-[560px] space-y-3" onSubmit={submit} aria-label={addon ? `Edit ${addon.name}` : 'Add an add-on'}>
       <TextField id={`${prefix}-name`} label="Name" value={name} onChange={setName} placeholder="Paddle rental" max={60} required />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="space-y-3">
         <TextField id={`${prefix}-price`} label="Price (Php)" value={price} onChange={setPrice} type="number" inputMode="decimal" required />
         <div>
           <label className="label" htmlFor={`${prefix}-unit`}>Charged</label>

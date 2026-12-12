@@ -16,7 +16,7 @@ export function SectionTitle({ id, hint, children }: { id: string; hint?: string
 export function SaveButton({ busy, name, children }: { busy: string | null; name: string; children: ReactNode }) {
   const mine = busy === name
   return (
-    <button type="submit" className="btn-primary" disabled={busy !== null} aria-busy={mine}>
+    <button type="submit" className="btn-primary max-sm:w-full" disabled={busy !== null} aria-busy={mine}>
       {mine ? 'Saving…' : children}
     </button>
   )
@@ -103,9 +103,9 @@ export function ActiveToggle({ id, checked, onChange, hint }: { id: string; chec
 
 export function FormButtons({ saving, onCancel, label }: { saving: boolean; onCancel: () => void; label: string }) {
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="action-row">
       <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>Cancel</button>
-      <button type="submit" className="btn-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : label}</button>
+      <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : label}</button>
     </div>
   )
 }

@@ -43,7 +43,7 @@ function VenueControl({ venues, venueId, onChange }: { venues: Venue[]; venueId:
   return (
     <div className="card p-3">
       <label className="label" htmlFor="staff-venue">Venue</label>
-      <select id="staff-venue" className="input" value={venueId} onChange={(event) => onChange(event.target.value)}>
+      <select id="staff-venue" className="input sm:max-w-[400px]" value={venueId} onChange={(event) => onChange(event.target.value)}>
         {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
       </select>
     </div>
@@ -67,32 +67,30 @@ function StaffRowShapes({ count, pill }: { count: number; pill: boolean }) {
   )
 }
 
-/** Shaped like the live floor: two counts, the two big buttons, then the playing and check-in cards. */
+/** The two counts, desk actions and live lists share their layout with the loaded desk. */
 function StaffHomeLoading() {
   return (
     <LoadingShapes label="Loading the live floor…">
       <div className="space-y-4" aria-hidden>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="skeleton h-full min-h-[93px] rounded-[18px]!" />
+        <div className="grid max-w-[480px] grid-cols-2 gap-3">
+          <SkeletonBlock className="h-[100px] rounded-2xl!" />
+          <SkeletonBlock className="h-[100px] rounded-2xl!" />
+        </div>
+        <div className="action-grid">
+          <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-[144px]!" />
+          <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-28!" />
+          <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-48!" />
+          <SkeletonBlock className="h-[52px] sm:h-[48px] sm:w-32!" />
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
           <div className="card p-4">
-            <SkeletonLine size="caption" className="w-16" />
-            <div className="mt-1 flex h-9 items-center">
-              <div className="skeleton h-7 w-10" />
-            </div>
-            <SkeletonLine size="caption" className="w-12" />
+            <SkeletonLine size="subtitle" className="mb-1 w-40" />
+            <StaffRowShapes count={2} pill />
           </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <SkeletonBlock className="h-12 w-full rounded-[16px]!" />
-          <SkeletonBlock className="h-12 w-full rounded-[16px]!" />
-        </div>
-        <div className="card p-4">
-          <SkeletonLine size="subtitle" className="mb-1 w-40" />
-          <StaffRowShapes count={2} pill />
-        </div>
-        <div className="card p-4">
-          <SkeletonLine size="subtitle" className="mb-1 w-36" />
-          <StaffRowShapes count={3} pill={false} />
+          <div className="card p-4">
+            <SkeletonLine size="subtitle" className="mb-1 w-36" />
+            <StaffRowShapes count={3} pill={false} />
+          </div>
         </div>
       </div>
     </LoadingShapes>
@@ -173,7 +171,7 @@ export function StaffHome() {
       <AppHeader title="Staff desk" subtitle="Live floor" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-4">
         <VenueControl venues={venues} venueId={venueId} onChange={setVenueId} />
-        <div className="grid grid-cols-2 gap-3">
+        <div className="action-grid">
           <Link to="/staff/bookings" className="btn-primary col-span-2 flex-col">
             Bookings and payments
             {waiting !== null ? (
@@ -182,7 +180,7 @@ export function StaffHome() {
               </span>
             ) : null}
           </Link>
-          <Link to="/staff/members" className="btn-secondary">Members</Link>
+          <Link to="/staff/members" className="btn-secondary last:col-span-2">Members</Link>
           <CoachToolsLink />
         </div>
         {venueError ? (
@@ -198,68 +196,62 @@ export function StaffHome() {
           <StaffHomeLoading />
         ) : (
           <>
-            <div className="enter-rise grid grid-cols-2 gap-3">
-              <div className="stat-card">
-                <p className="text-brand-100 text-xs font-semibold">Playing now</p>
-                <p className="text-3xl font-extrabold mt-1">{sessions.filter((s) => s.status === 'playing').length}</p>
+            <div className="enter-rise grid max-w-[480px] grid-cols-2 gap-3">
+              <div className="flex min-h-[92px] flex-col justify-center rounded-2xl bg-ink p-3 text-white">
+                <p className="text-brand-100 text-body font-semibold">Playing now</p>
+                <p className="text-heading-2 font-bold">{sessions.filter((s) => s.status === 'playing').length}</p>
               </div>
-              <div className="card p-4">
-                <p className="text-xs font-semibold text-muted">Check-ins</p>
-                <p className="text-3xl font-extrabold mt-1 text-slate-900">{checkins.length}</p>
-                <p className="text-xs text-slate-500">recent</p>
+              <div className="card flex min-h-[92px] flex-col justify-center p-3">
+                <p className="text-body font-semibold text-muted">Check-ins</p>
+                <p className="text-heading-2 font-bold text-slate-900">{checkins.length}</p>
+                <p className="text-status text-slate-500">recent</p>
               </div>
             </div>
 
-            <div className="enter-rise grid grid-cols-2 gap-3" style={stagger(1)}>
-              <Link to="/staff/checkin" className="btn-primary">
-                Check in
-              </Link>
-              <Link to="/staff/courts" className="btn-secondary">
-                Court ops
-              </Link>
-              <Link to="/staff/leaderboard" className="btn-secondary">
-                Leaderboard & scoring
-              </Link>
-              <Link to="/staff/tournaments" className="btn-secondary">
-                Tournaments
-              </Link>
+            <div className="enter-rise action-grid" style={stagger(1)}>
+              <Link to="/staff/checkin" className="btn-primary">Check in</Link>
+              <Link to="/staff/courts" className="btn-secondary">Court ops</Link>
+              <Link to="/staff/leaderboard" className="btn-compact">Leaderboard &amp; scoring</Link>
+              <Link to="/staff/tournaments" className="btn-compact">Tournaments</Link>
             </div>
 
-            <section className="enter-rise card p-4" style={stagger(2)}>
-              <h2 className="font-extrabold mb-1">Currently playing</h2>
-              {sessions.length === 0 ? (
-                <p className="text-sm text-slate-500 py-3">No active sessions.</p>
-              ) : (
-                sessions.map((s) => (
-                  <div key={s.id} className="list-row">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-sm">{s.court?.name ?? 'Court'}</p>
-                      <p className="text-xs text-slate-500 truncate">
-                        {playerNames(s)} · ends {fmtTime(s.end_at)}
-                      </p>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <section className="enter-rise card p-4" style={stagger(2)}>
+                <h2 className="font-extrabold mb-1">Currently playing</h2>
+                {sessions.length === 0 ? (
+                  <p className="text-sm text-slate-500 py-3">No active sessions.</p>
+                ) : (
+                  sessions.map((s) => (
+                    <div key={s.id} className="list-row">
+                      <div className="flex-1 min-w-0 wrap-anywhere">
+                        <p className="font-semibold text-sm">{s.court?.name ?? 'Court'}</p>
+                        <p className="text-body text-slate-500">
+                          {playerNames(s)} · ends {fmtTime(s.end_at)}
+                        </p>
+                      </div>
+                      <span className="pill pill-ok">Live</span>
                     </div>
-                    <span className="pill pill-ok">Live</span>
-                  </div>
-                ))
-              )}
-            </section>
+                  ))
+                )}
+              </section>
 
-            <section className="enter-rise card p-4" style={stagger(3)}>
-              <h2 className="font-extrabold mb-1">Latest check-ins</h2>
-              {checkins.map((c) => (
-                <div key={c.id} className="list-row">
-                  <div className="flex-1">
-                    <p className="font-semibold text-sm">{c.member?.full_name ?? 'Member'}</p>
-                    <p className="text-xs text-slate-400">{fmtDateTime(c.checked_in_at)}</p>
+              <section className="enter-rise card p-4" style={stagger(3)}>
+                <h2 className="font-extrabold mb-1">Latest check-ins</h2>
+                {checkins.map((c) => (
+                  <div key={c.id} className="list-row">
+                    <div className="flex-1 wrap-anywhere">
+                      <p className="font-semibold text-sm">{c.member?.full_name ?? 'Member'}</p>
+                      <p className="text-body text-slate-400">{fmtDateTime(c.checked_in_at)}</p>
+                    </div>
+                    <span className="text-body font-bold text-slate-400 wrap-anywhere">{c.member?.member_code}</span>
                   </div>
-                  <span className="text-xs font-bold text-slate-400">{c.member?.member_code}</span>
-                </div>
-              ))}
-            </section>
+                ))}
+              </section>
+            </div>
           </>
         )}
       </main>
-      </AppShell>
+    </AppShell>
   )
 }
 
@@ -409,7 +401,7 @@ export function StaffCheckIn() {
 
   return (
     <AppShell role="staff">
-      <AppHeader title="Check in" subtitle="QR or member list" right={<SignOutButton />} />
+      <AppHeader title="Check in" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-3">
         <VenueControl venues={venues} venueId={venueId} onChange={setVenueId} />
         {venueError ? <section className="card p-4 text-sm text-red-600">{venueError}</section> : null}
@@ -433,11 +425,11 @@ export function StaffCheckIn() {
         </div>
 
         {tab === 'qr' ? (
-          <form className="card p-4 space-y-3" onSubmit={submitQr}>
+          <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={submitQr}>
             <div>
               <label className="label">Scan or paste QR payload / member code</label>
               <input
-                className="input font-mono text-sm"
+                className="input font-mono sm:max-w-[420px]"
                 value={qr}
                 onChange={(e) => setQr(e.target.value)}
                 placeholder="RP1|RP-1001|… or RP-1001"
@@ -448,7 +440,7 @@ export function StaffCheckIn() {
               Point a hardware scanner here, or type the member code from their pass.
             </p>
             <button
-              className="btn-primary"
+              className="btn-primary max-sm:w-full"
               disabled={busy || !venueId || !qr.trim()}
               aria-busy={busy}
             >
@@ -456,7 +448,7 @@ export function StaffCheckIn() {
             </button>
           </form>
         ) : (
-          <form className="card p-4 space-y-3" onSubmit={submit}>
+          <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={submit}>
             <div>
               <label className="label">Member</label>
               <select className="input" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
@@ -472,7 +464,7 @@ export function StaffCheckIn() {
               <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Guest +1, etc." />
             </div>
             <button
-              className="btn-primary"
+              className="btn-primary max-sm:w-full"
               disabled={busy || !venueId || !memberId}
               aria-busy={busy}
             >
@@ -708,7 +700,7 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
 
   return (
     <AppShell role={role}>
-      <AppHeader title={admin ? 'Floor ops' : 'Court ops'} subtitle={admin ? 'Check-in · courts · walk-in' : 'Rent · play · extend'} right={<SignOutButton />} />
+      <AppHeader title={admin ? 'Floor ops' : 'Court ops'} right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-3 space-y-3">
         {children}
         {loadError ? <section className="card p-4 text-sm text-red-600" role="alert">{loadError}</section> : null}
@@ -745,10 +737,10 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
                 <div key={s.id} className="list-row flex-wrap items-start">
                   <div className="flex-1 min-w-0 basis-full">
                     <p className="font-bold text-sm">{s.court?.name}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-body text-slate-500">
                       {sessionPlayers(s).join(', ') || 'Guest'} · until {fmtTime(s.end_at)}
                     </p>
-                    <p className="text-xs font-semibold text-brand-800 mt-1">{peso(s.amount)}{!isDemoMode ? ' recorded' : ''}</p>
+                    <p className="text-body font-semibold text-brand-800 mt-1">{peso(s.amount)}{!isDemoMode ? ' recorded' : ''}</p>
                   </div>
                   <div className="flex w-full flex-wrap gap-2">
                     {addSessionId === s.id ? (
@@ -757,7 +749,7 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
                           <label className="label" htmlFor={`add-member-${s.id}`}>Member</label>
                           <select
                             id={`add-member-${s.id}`}
-                            className="input"
+                            className="input sm:max-w-[400px]"
                             required
                             value={addMemberId}
                             disabled={pending.has(s.id)}
@@ -772,11 +764,11 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
                             ))}
                           </select>
                         </div>
-                        <div className="flex gap-2">
-                          <button type="submit" className="btn-primary flex-1" disabled={pending.has(s.id)} aria-busy={pending.get(s.id) === 'add'}>
+                        <div className="action-row">
+                          <button type="submit" className="btn-primary max-sm:w-full" disabled={pending.has(s.id)} aria-busy={pending.get(s.id) === 'add'}>
                             {pending.get(s.id) === 'add' ? 'Saving…' : 'Save member'}
                           </button>
-                          <button type="button" className="btn-secondary flex-1" disabled={pending.has(s.id)} onClick={() => {
+                          <button type="button" className="btn-secondary" disabled={pending.has(s.id)} onClick={() => {
                             setAddSessionId(null)
                             setAddMemberId('')
                           }}>
@@ -814,7 +806,7 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
         ) : null}
 
         {tab === 'rent' ? (
-          <form className="card p-4 space-y-3" onSubmit={rent}>
+          <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={rent}>
             <div>
               <label className="label" htmlFor="rental-court">Court</label>
               <select id="rental-court" className="input" disabled={starting} value={courtId} onChange={(e) => setCourtId(e.target.value)}>
@@ -850,7 +842,7 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
               <label className="label" htmlFor="rental-hours">Hours</label>
               <input
                 id="rental-hours"
-                className="input"
+                className="input sm:max-w-[120px]"
                 type="number"
                 min={1}
                 max={4}
@@ -868,7 +860,7 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
                 <p className="font-bold">Total {peso(price.rate * hours)}</p>
               </div>
             ) : null}
-            <button className="btn-primary" type="submit" disabled={!canRent || starting} aria-busy={starting}>
+            <button className="btn-primary max-sm:w-full" type="submit" disabled={!canRent || starting} aria-busy={starting}>
               {starting ? 'Starting…' : 'Start rental'}
             </button>
           </form>
@@ -886,7 +878,7 @@ export function CourtDesk({ role, venueId, OtherTabs, children }: {
                 aria-busy={pending.get(s.id) === 'extend'}
                 onClick={() => void extend(s.id)}
               >
-                <div className="flex-1">
+                <div className="flex-1 wrap-anywhere">
                   <p className="font-semibold text-sm">{s.court?.name}</p>
                   <p className="text-xs text-slate-400">Ends {fmtTime(s.end_at)}</p>
                 </div>
@@ -938,7 +930,7 @@ function StaffDeskTabs({ tab, venueId, courts, setMsg }: DeskTabProps) {
   return (
     <>
       {tab === 'walkin' ? (
-        <form className="card p-4 space-y-3" onSubmit={walkIn}>
+        <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={walkIn}>
           <div className="flex items-center gap-2 text-brand-800 font-bold">
             <UserPlus size={18} /> Walk-in registration
           </div>
@@ -948,7 +940,7 @@ function StaffDeskTabs({ tab, venueId, courts, setMsg }: DeskTabProps) {
           </div>
           <div>
             <label className="label">Phone</label>
-            <input className="input" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
+            <input className="input sm:max-w-[360px]" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
           </div>
           <div>
             <label className="label">Purpose</label>
@@ -964,7 +956,7 @@ function StaffDeskTabs({ tab, venueId, courts, setMsg }: DeskTabProps) {
               onChange={(e) => setWiAmount(Number(e.target.value))}
             />
           </div>
-          <button className="btn-primary" type="submit" disabled={!venueId}>
+          <button className="btn-primary max-sm:w-full" type="submit" disabled={!venueId}>
             Register walk-in
           </button>
         </form>
@@ -978,7 +970,7 @@ function StaffDeskTabs({ tab, venueId, courts, setMsg }: DeskTabProps) {
               <p className="font-bold text-sm">{c.name}</p>
               {courtTypeLabel(c.court_type) ? <p className="text-xs font-semibold text-slate-600 mt-1">{courtTypeLabel(c.court_type)}</p> : null}
               <p className="text-xs text-slate-400 capitalize mt-1">{c.status}</p>
-              <p className="text-xs font-semibold text-brand-800 mt-1">{peso(c.hourly_rate)}/h</p>
+              <p className="text-body font-semibold text-brand-800 mt-1">{peso(c.hourly_rate)}/h</p>
             </div>
           ))}
         </div>

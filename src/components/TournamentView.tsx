@@ -206,7 +206,7 @@ export function ClubTournamentsPreviewCard({
 
       <Link
         to={`/clubs/${clubSlug}/tournaments`}
-        className="btn-secondary sm:w-auto! sm:px-6"
+        className="btn-secondary"
       >
         <span>{shown.length > 0 ? 'See all tournaments' : 'Open tournaments'}</span>
         <ChevronRight size={16} aria-hidden />
@@ -392,7 +392,7 @@ function TournamentMatchCard({
             {canScoreThis ? (
               <button
                 type="button"
-                className="btn-primary min-h-[52px] flex-1"
+                className="btn-primary"
                 disabled={busyAction}
                 onClick={() => onScore?.(match)}
               >
@@ -403,7 +403,7 @@ function TournamentMatchCard({
             {showCancel && onCancelQueueMatch ? (
               <button
                 type="button"
-                className="btn-secondary min-h-[52px] px-4"
+                className="btn-secondary"
                 disabled={busyAction}
                 onClick={() => void handleCancel()}
               >
@@ -421,7 +421,7 @@ function TournamentMatchCard({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                className="btn-primary min-h-[52px] flex-1"
+                className="btn-primary"
                 disabled={busyAction}
                 onClick={() => void handleUndo()}
               >
@@ -429,7 +429,7 @@ function TournamentMatchCard({
               </button>
               <button
                 type="button"
-                className="btn-secondary min-h-[52px] px-4"
+                className="btn-secondary"
                 disabled={busyAction}
                 onClick={() => { setConfirmUndo(false); setActionError(null) }}
               >
@@ -441,7 +441,7 @@ function TournamentMatchCard({
           <div className="pt-1">
             <button
               type="button"
-              className="btn-secondary min-h-[52px] w-full"
+              className="btn-secondary"
               onClick={() => { setConfirmUndo(true); setActionError(null) }}
             >
               <RotateCcw size={18} aria-hidden />
@@ -554,7 +554,7 @@ export function TournamentLiveView({
       <section role="alert" className={dark ? 'rounded-2xl border border-red-800 bg-slate-900 p-4 text-red-200 space-y-3' : 'notice notice-error space-y-3'}>
         <p className="text-subtitle font-semibold">{error}</p>
         {onRetry ? (
-          <button type="button" onClick={onRetry} className="btn-secondary sm:w-auto! sm:px-5">
+          <button type="button" onClick={onRetry} className="btn-secondary">
             Try again
           </button>
         ) : null}
@@ -736,7 +736,7 @@ export function TournamentLiveView({
                   disabled={drawing}
                   aria-busy={drawing}
                   onClick={() => void handleDraw()}
-                  className="btn-primary min-h-14"
+                  className="btn-primary max-sm:w-full"
                 >
                   <Shuffle size={18} aria-hidden />
                   {drawing ? 'Drawing teams…' : 'Draw next random match'}
@@ -1086,7 +1086,7 @@ export function ScoreTournamentMatchModal({
             disabled={Boolean(submitting)}
             aria-busy={submitting === 'a'}
             onClick={() => void submitWinner('a')}
-            className="btn-primary min-h-14"
+            className="btn-primary"
           >
             <Check size={18} aria-hidden />
             {submitting === 'a' ? 'Saving…' : `${teamALabel} won`}
@@ -1096,7 +1096,7 @@ export function ScoreTournamentMatchModal({
             disabled={Boolean(submitting)}
             aria-busy={submitting === 'b'}
             onClick={() => void submitWinner('b')}
-            className="btn-secondary min-h-14"
+            className="btn-secondary"
           >
             <Check size={18} aria-hidden />
             {submitting === 'b' ? 'Saving…' : `${teamBLabel} won`}

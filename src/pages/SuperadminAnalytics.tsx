@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Building2, Coins, Landmark, MapPin, PhoneCall, ReceiptText, Trophy } from 'lucide-react'
-import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
+import { LoadingShapes, SkeletonBlock } from '../components/Skeleton'
 import {
   BarChart,
   DownloadCsvButton,
   FactList,
+  FigureGrid,
+  FigureGridLoading,
   Meter,
+  PeriodNotice,
   PeriodSwitch,
   Section,
   SortableTable,
@@ -15,9 +18,10 @@ import {
   type Tone,
 } from '../components/dashboard'
 import { api } from '../lib/api'
-import { parsePeriod, rangeLabel, type AnalyticsPeriod, type PlatformAnalytics } from '../lib/analytics'
+import { parsePeriod, rangeLabel, type PlatformAnalytics } from '../lib/analytics'
 import { platformAnalyticsCsv, platformAnalyticsFilename } from '../lib/analyticsCsv'
 import { downloadCsv } from '../lib/csv'
+import { useFeeLoad } from '../lib/useFeeLoad'
 import type { ClubStatus, OwnerCallStatus } from '../types'
 import { peso } from '../types'
 
@@ -39,17 +43,7 @@ function Loading() {
   return (
     <LoadingShapes label="Loading platform analytics…">
       <div className="space-y-4" aria-hidden>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {[0, 1, 2, 3].map((key) => (
-            <div key={key} className="card p-4">
-              <SkeletonLine className="w-3/5" />
-              <div className="mt-2 flex h-9 items-center">
-                <div className="skeleton h-7 w-2/5" />
-              </div>
-              <SkeletonBlock className="mt-3 h-10 w-full" />
-            </div>
-          ))}
-        </div>
+        <FigureGridLoading cards={[true, true, false, false]} chart />
         <SkeletonBlock className="h-64 w-full rounded-[12px]!" />
       </div>
     </LoadingShapes>
@@ -60,28 +54,13 @@ function Loading() {
  * Platform-wide figures over a period. Built only from the audited platform
  * functions, and only from totals: no member, player or contact details.
  */
-export function PlatformAnalyticsView() {
+export function PlatformAnalyticsView({ refreshKey = 0 }: { refreshKey?: number }) {
   const [params, setParams] = useSearchParams()
   const period = parsePeriod(params.get('period'))
-  const [data, setData] = useState<PlatformAnalytics | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const load = useCallback(async (days: AnalyticsPeriod) => {
-    setLoading(true)
-    setError(null)
-    try {
-      setData(await api.platformAnalytics(days))
-    } catch (loadError) {
-      setError(loadError instanceof Error && loadError.message ? loadError.message : 'Could not load platform analytics.')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void load(period)
-  }, [load, period])
+  // Each period is its own read, so a late answer or the old period's figures never show under a new one.
+  const read = useCallback(() => api.platformAnalytics(period), [period])
+  const load = useFeeLoad(read, refreshKey)
+  const { data, loading } = load
 
   return (
     <div className="space-y-5">
@@ -101,20 +80,13 @@ export function PlatformAnalyticsView() {
           rangeText={data ? rangeLabel(data.period) : undefined}
         />
         <DownloadCsvButton
-          disabled={!data}
+          disabled={!data || loading}
           onDownload={() => {
             if (data) downloadCsv(platformAnalyticsFilename(data), platformAnalyticsCsv(data))
           }}
         />
       </div>
-      {error ? (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-800">
-          {error}
-          <button type="button" className="btn-secondary" onClick={() => void load(period)}>
-            Try again
-          </button>
-        </div>
-      ) : null}
+      <PeriodNotice load={load} days={period} />
       {!data ? (
         loading ? <Loading /> : null
       ) : (
@@ -143,9 +115,10 @@ function Figures({ data }: { data: PlatformAnalytics }) {
         </p>
       ) : null}
 
-      <section aria-label="Period figures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <FigureGrid label="Period figures">
         <StatCard
-          label="Commission revenue"
+          label="Platform fees recorded"
+          wide
           value={peso(cur.commission)}
           icon={Landmark}
           tone="ok"
@@ -155,6 +128,7 @@ function Figures({ data }: { data: PlatformAnalytics }) {
         />
         <StatCard
           label="Court charges recorded"
+          wide
           value={peso(cur.gross)}
           icon={Coins}
           current={cur.gross}
@@ -179,7 +153,7 @@ function Figures({ data }: { data: PlatformAnalytics }) {
           previous={prev.requests}
           series={days.map((day) => day.requests)}
         />
-      </section>
+      </FigureGrid>
 
       <Section title="Platform fees per day" icon={Landmark} id="commission-per-day">
         <BarChart label="Platform fees per day" points={points((day) => day.commission)} format={peso} tone="ok" />

@@ -151,6 +151,9 @@ describe('live financial labels', () => {
     liveState.user = { ...liveState.user!, role: 'admin' }
     render(<MemoryRouter><AdminTransactions /></MemoryRouter>)
     expect(await screen.findByText('Court rental')).toBeInTheDocument()
+    // The amount stands alone; that it is only recorded is said on the detail line.
+    expect(screen.getByText('Php 500.00')).toBeInTheDocument()
+    expect(screen.getByText(/· Recorded$/)).toBeInTheDocument()
     expect(screen.getByText('Recorded charges')).toBeInTheDocument()
     expect(screen.queryByText('All revenue')).not.toBeInTheDocument()
   })

@@ -48,9 +48,73 @@ function rankBadgeClass(rank: number, dark: boolean) {
 }
 
 function streakLabel(streak: number) {
-  if (streak >= 2) return `W${streak}`
-  if (streak <= -2) return `L${Math.abs(streak)}`
+  if (streak >= 2) return `${streak} wins in a row`
+  if (streak <= -2) return `${Math.abs(streak)} losses in a row`
   return null
+}
+
+function signed(value: number) {
+  return value > 0 ? `+${value}` : String(value)
+}
+
+/** One player's row in a standings list: rank, photo, name with the record under it, and points on the right. */
+export function StandingDetails({ entry, isMe = false, dark = false }: { entry: LeaderboardEntry; isMe?: boolean; dark?: boolean }) {
+  const streak = streakLabel(entry.streak)
+  return (
+    <>
+      <span className={`play-rank ${rankBadgeClass(entry.rank, dark)}`}>#{entry.rank}</span>
+      <span className="play-avatar">
+        <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="sm" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-x-2">
+          <span className={`min-w-0 text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>{playerLabel(entry)}</span>
+          {isMe ? <span className={`pill ${dark ? 'bg-brand-500 text-white' : 'pill-brand'}`}>You</span> : null}
+        </span>
+        <span className={`flex flex-wrap gap-x-2 text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
+          <span>{entry.wins}W–{entry.losses}L · {entry.win_pct}% · Diff&nbsp;{signed(entry.score_diff)}</span>
+          {streak ? <span className={entry.streak > 0 ? (dark ? 'text-emerald-300' : 'text-ok') : ''}>{streak}</span> : null}
+        </span>
+      </span>
+      <span className={`shrink-0 text-right text-subtitle font-bold tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
+        {entry.points} pts
+      </span>
+    </>
+  )
+}
+
+/** One team in a game: the name gets the room, and both scores line up on the right. */
+export function MatchTeamRow({
+  name,
+  seed,
+  score,
+  won = false,
+  waiting = false,
+  voided = false,
+  dark = false,
+}: {
+  name: string
+  seed?: number | null
+  score?: number | null
+  won?: boolean
+  /** No players yet: waiting on a winner, or a bye. */
+  waiting?: boolean
+  voided?: boolean
+  dark?: boolean
+}) {
+  const quiet = dark ? 'text-slate-300' : 'text-muted'
+  return (
+    <div className={`play-team ${dark ? 'border-slate-800' : 'border-line'}`}>
+      <p className={`min-w-0 flex-1 text-subtitle ${won ? 'font-semibold' : 'font-medium'} ${waiting ? quiet : ''} ${voided ? 'line-through' : ''}`}>
+        {seed != null ? <span className={`font-normal tabular-nums ${quiet}`}>#{seed} </span> : null}
+        {name}
+      </p>
+      {won ? <span className={`pill shrink-0 ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Winner</span> : null}
+      {score != null ? (
+        <span className={`play-score ${won ? 'font-bold' : 'font-medium'}`}>{score}</span>
+      ) : null}
+    </div>
+  )
 }
 
 function LeaderboardLoading({ dark }: { dark: boolean }) {
@@ -58,7 +122,7 @@ function LeaderboardLoading({ dark }: { dark: boolean }) {
     return (
       <LoadingShapes label="Loading leaderboard…" tone="dark">
         <div className="space-y-3" aria-hidden>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="hidden gap-3 lg:grid lg:grid-cols-3">
             {[0, 1, 2].map((key) => (
               <div key={key} className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2">
                 <div className="h-5 w-12 rounded-full bg-slate-800" />
@@ -82,7 +146,7 @@ function LeaderboardLoading({ dark }: { dark: boolean }) {
   return (
     <LoadingShapes label="Loading leaderboard…">
       <div className="space-y-4" aria-hidden>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="hidden gap-3 lg:grid lg:grid-cols-3">
           {[0, 1, 2].map((key) => (
             <SkeletonCard key={key} className="space-y-2">
               <SkeletonBlock className="h-6 w-12 rounded-full!" />
@@ -111,109 +175,64 @@ function MatchCard({
   onAskVoid?: (match: ClubMatch) => void
 }) {
   const isVoided = match.status === 'voided'
-  const teamAWon = match.winner_side === 'a'
   const hasScore = match.score_a != null && match.score_b != null
-  const place = [match.venue_name, match.court_name].filter(Boolean).join(' · ')
+  const details = [
+    fmtDateTime(match.played_at),
+    // A tournament game's own note already opens with the tournament's name.
+    match.tournament_title && match.notes?.startsWith(match.tournament_title) ? null : match.tournament_title,
+    match.format === 'doubles' ? 'Doubles' : 'Singles',
+    [match.venue_name, match.court_name].filter(Boolean).join(', '),
+  ].filter(Boolean).join(' · ')
+  const quiet = dark ? 'text-slate-300' : 'text-muted'
 
   return (
     <article
-      className={`rounded-2xl border p-4 space-y-2.5 ${
+      className={`rounded-2xl border p-3.5 ${
         dark
           ? 'border-slate-800 bg-slate-900 text-white'
           : isVoided
-            ? 'border-slate-200 bg-slate-50 text-slate-700'
+            ? 'border-line bg-slate-50 text-muted'
             : 'border-line bg-white text-ink'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'pill-brand'}`}>
-            {match.format === 'doubles' ? 'Doubles' : 'Singles'}
-          </span>
-          {match.tournament_title ? (
-            <span className={`pill ${dark ? 'bg-slate-800 text-brand-200' : 'bg-slate-100 text-slate-700'}`}>
-              {match.tournament_title}
-            </span>
-          ) : null}
-          {isVoided ? (
-            <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Voided</span>
-          ) : null}
-          {place ? (
-            <span className={`text-caption ${dark ? 'text-slate-400' : 'text-slate-500'}`}>{place}</span>
-          ) : null}
-        </div>
-        <span className={`text-caption ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-          {fmtDateTime(match.played_at)}
-        </span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {isVoided ? (
+          <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Voided</span>
+        ) : null}
+        <p className={`min-w-0 text-body ${quiet}`}>{details}</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center">
-        <div className={`rounded-xl px-3 py-2 border ${
-          teamAWon && !isVoided
-            ? dark ? 'border-emerald-500/60 bg-emerald-950/50' : 'border-emerald-200 bg-emerald-50'
-            : dark ? 'border-slate-800 bg-slate-950/50' : 'border-line bg-slate-50'
-        }`}>
-          <div className="flex items-center justify-between gap-2">
-            <p className={`text-body font-semibold ${isVoided ? 'line-through' : ''}`}>
-              {teamNames(match.team_a)}
-            </p>
-            {teamAWon && !isVoided ? (
-              <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Winner</span>
-            ) : null}
-          </div>
-          {hasScore ? (
-            <p className={`text-title font-bold tabular-nums mt-0.5 ${dark ? 'text-white' : 'text-ink'}`}>
-              {match.score_a}
-            </p>
-          ) : null}
-        </div>
-
-        <span className={`text-center text-caption font-semibold ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-          vs
-        </span>
-
-        <div className={`rounded-xl px-3 py-2 border ${
-          !teamAWon && !isVoided
-            ? dark ? 'border-emerald-500/60 bg-emerald-950/50' : 'border-emerald-200 bg-emerald-50'
-            : dark ? 'border-slate-800 bg-slate-950/50' : 'border-line bg-slate-50'
-        }`}>
-          <div className="flex items-center justify-between gap-2">
-            <p className={`text-body font-semibold ${isVoided ? 'line-through' : ''}`}>
-              {teamNames(match.team_b)}
-            </p>
-            {!teamAWon && !isVoided ? (
-              <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Winner</span>
-            ) : null}
-          </div>
-          {hasScore ? (
-            <p className={`text-title font-bold tabular-nums mt-0.5 ${dark ? 'text-white' : 'text-ink'}`}>
-              {match.score_b}
+      <div className="play-game">
+        <div className="play-teams">
+          <MatchTeamRow
+            name={teamNames(match.team_a)}
+            score={hasScore ? match.score_a : null}
+            won={!isVoided && match.winner_side === 'a'}
+            voided={isVoided}
+            dark={dark}
+          />
+          <MatchTeamRow
+            name={teamNames(match.team_b)}
+            score={hasScore ? match.score_b : null}
+            won={!isVoided && match.winner_side === 'b'}
+            voided={isVoided}
+            dark={dark}
+          />
+          {match.notes ? <p className={`mt-1 text-body ${quiet}`}>{match.notes}</p> : null}
+          {isVoided && match.void_reason ? (
+            <p className={`mt-1 text-body ${dark ? 'text-amber-300' : 'text-amber-900'}`}>
+              Void reason: {match.void_reason}
             </p>
           ) : null}
         </div>
-      </div>
-
-      {match.notes ? (
-        <p className={`text-caption ${dark ? 'text-slate-400' : 'text-slate-600'}`}>{match.notes}</p>
-      ) : null}
-      {isVoided && match.void_reason ? (
-        <p className={`text-caption ${dark ? 'text-amber-300' : 'text-amber-900'}`}>
-          Void reason: {match.void_reason}
-        </p>
-      ) : null}
-
-      {canScore && onAskVoid && !isVoided ? (
-        <div className="pt-1 flex justify-end">
-          <button
-            type="button"
-            className="control-feedback inline-flex min-h-12 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-body font-semibold text-slate-700"
-            onClick={() => onAskVoid(match)}
-          >
-            <Ban size={16} aria-hidden />
+        {canScore && onAskVoid && !isVoided ? (
+          <button type="button" className="btn-compact" onClick={() => onAskVoid(match)}>
+            <Ban size={16} className="shrink-0" aria-hidden />
             Void match
           </button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
+
     </article>
   )
 }
@@ -261,13 +280,13 @@ function PlayerMatchesDialog({
           <div className="flex items-center gap-3 min-w-0">
             <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="md" />
             <div className="min-w-0">
-              <h2 id="player-history-title" className="text-title font-bold text-ink truncate">
+              <h2 id="player-history-title" className="text-title font-bold text-ink">
                 {entry.full_name}
               </h2>
               {entry.nickname ? (
-                <p className="text-body text-slate-600 truncate">Goes by {entry.nickname}</p>
+                <p className="text-body text-muted">Goes by {entry.nickname}</p>
               ) : null}
-              <p className="text-caption text-slate-500 mt-0.5">
+              <p className="text-body text-muted">
                 Rank #{entry.rank} · {entry.points} pts · {entry.wins}W–{entry.losses}L ({entry.win_pct}%)
               </p>
             </div>
@@ -417,7 +436,7 @@ function VoidMatchDialog({
             disabled={busy}
             aria-busy={busy}
             onClick={() => void submit()}
-            className="control-feedback min-h-[54px] rounded-[10px] bg-red-700 px-3 text-body font-semibold text-white"
+            className="btn-primary btn-primary-danger"
           >
             {busy ? 'Voiding…' : 'Confirm void'}
           </button>
@@ -496,7 +515,8 @@ export function LeaderboardView({
     </section>
   ) : (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Top three players">
+      {/* Phones and tablets skip the podium: the same three lead the list right below. */}
+      <div className="hidden gap-3 lg:grid lg:grid-cols-3" role="group" aria-label="Top three players">
         {podium.map((entry, idx) => {
           const streak = streakLabel(entry.streak)
           return (
@@ -515,24 +535,24 @@ export function LeaderboardView({
                 </span>
                 {streak ? (
                   <span className={`pill ${entry.streak > 0 ? (dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok') : (dark ? 'bg-slate-800 text-slate-300' : 'pill-muted')}`}>
-                    <Flame size={14} aria-hidden /> {streak}
+                    <Flame size={14} className="shrink-0" aria-hidden /> {streak}
                   </span>
                 ) : null}
               </div>
               <div className="flex items-center gap-3 min-w-0">
                 <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="md" />
                 <div className="min-w-0">
-                  <p className="text-subtitle font-bold truncate">{playerLabel(entry)}</p>
+                  <p className="text-subtitle font-bold">{playerLabel(entry)}</p>
                   {entry.nickname && entry.nickname !== entry.full_name ? (
-                    <p className={`text-caption truncate ${dark ? 'text-slate-400' : 'text-slate-500'}`}>{entry.full_name}</p>
+                    <p className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>{entry.full_name}</p>
                   ) : null}
                   <p className={`text-body font-semibold mt-0.5 tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
                     {entry.points} pts
                   </p>
                 </div>
               </div>
-              <p className={`text-caption tabular-nums ${dark ? 'text-slate-400' : 'text-slate-600'}`}>
-                {entry.wins}W–{entry.losses}L · {entry.win_pct}% win · Diff {entry.score_diff >= 0 ? `+${entry.score_diff}` : entry.score_diff}
+              <p className={`text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                {entry.wins}W–{entry.losses}L · {entry.win_pct}% win · Diff {signed(entry.score_diff)}
               </p>
             </button>
           )
@@ -544,58 +564,31 @@ export function LeaderboardView({
           <h2 className={`text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>
             Standings ({snapshot?.total_players ?? entries.length})
           </h2>
-          <span className={`text-caption ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
+          <span className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>
             {snapshot?.total_matches ?? 0} {snapshot?.total_matches === 1 ? 'match' : 'matches'}
           </span>
         </div>
         <div className={dark ? 'divide-y divide-slate-800' : 'divide-y divide-line'}>
           {entries.map((entry) => {
-            const streak = streakLabel(entry.streak)
             const isMe = snapshot?.my_member_id != null && entry.member_id === snapshot.my_member_id
             return (
               <button
                 key={entry.member_id}
                 type="button"
                 onClick={() => void openPlayer(entry)}
-                className={`control-feedback w-full text-left px-4 py-3 min-h-[64px] flex items-center gap-3 ${
+                className={`control-feedback play-standing w-full text-left ${
                   isMe ? (dark ? 'bg-slate-800/80' : 'bg-brand-50') : ''
                 }`}
               >
-                <span className={`pill shrink-0 tabular-nums ${rankBadgeClass(entry.rank, dark)}`}>
-                  #{entry.rank}
-                </span>
-                <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <p className={`text-subtitle font-semibold truncate ${dark ? 'text-white' : 'text-ink'}`}>
-                      {playerLabel(entry)}
-                    </p>
-                    {isMe ? (
-                      <span className={`pill shrink-0 ${dark ? 'bg-brand-500 text-white' : 'pill-brand'}`}>You</span>
-                    ) : null}
-                    {streak ? (
-                      <span className={`pill shrink-0 ${entry.streak > 0 ? (dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok') : (dark ? 'bg-slate-800 text-slate-300' : 'pill-muted')}`}>
-                        {streak}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className={`text-caption tabular-nums mt-0.5 ${dark ? 'text-slate-400' : 'text-slate-600'}`}>
-                    {entry.wins}W–{entry.losses}L · {entry.win_pct}% · Diff {entry.score_diff >= 0 ? `+${entry.score_diff}` : entry.score_diff}
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className={`text-subtitle font-bold tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
-                    {entry.points} pts
-                  </p>
-                </div>
+                <StandingDetails entry={entry} isMe={isMe} dark={dark} />
               </button>
             )
           })}
         </div>
       </section>
 
-      <p className={`text-caption px-1 ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-        Scoring: 3 pts per win, 1 pt per game played. Ties break by wins, win %, point diff, and games played.
+      <p className={`text-body px-1 ${dark ? 'text-slate-300' : 'text-muted'}`}>
+        3 points for a win, 1 point for a loss. Ties are decided by wins, then win %, score difference and games played.
       </p>
     </div>
   )
@@ -605,7 +598,7 @@ export function LeaderboardView({
       <p className="text-body">No matches recorded in this view yet.</p>
     </section>
   ) : (
-    <div className="space-y-3" aria-label="Recent games">
+    <div className="space-y-2.5" role="group" aria-label="Recent games">
       {recentMatches.map((match) => (
         <MatchCard
           key={match.id}
@@ -620,7 +613,7 @@ export function LeaderboardView({
 
   return (
     <div className="space-y-4">
-      <section className="flex flex-col gap-2 sm:flex-row sm:gap-3" aria-label="Leaderboard filters">
+      <section className="play-filters" aria-label="Leaderboard filters">
         <div role="group" aria-label="Period" className={filterBar}>
           <button
             type="button"
@@ -673,19 +666,19 @@ export function LeaderboardView({
               <section className="stat-card space-y-2" aria-label="Your standing">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-caption text-brand-100">Your standing</p>
+                    <p className="text-body text-brand-100">Your standing</p>
                     <p className="text-heading-2 font-bold mt-0.5 tabular-nums">
-                      Rank #{snapshot.my_entry.rank} · {snapshot.my_entry.points} pts
+                      Rank #{snapshot.my_entry.rank} · {snapshot.my_entry.points}&nbsp;pts
                     </p>
                     <p className="text-body text-brand-100 mt-1 tabular-nums">
                       {snapshot.my_entry.wins}W–{snapshot.my_entry.losses}L · {snapshot.my_entry.win_pct}% win
-                      {streakLabel(snapshot.my_entry.streak) ? ` · Streak ${streakLabel(snapshot.my_entry.streak)}` : ''}
+                      {streakLabel(snapshot.my_entry.streak) ? ` · ${streakLabel(snapshot.my_entry.streak)}` : ''}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void openPlayer(snapshot.my_entry!)}
-                    className="control-feedback min-h-12 shrink-0 rounded-xl bg-white px-4 text-body font-semibold text-brand-900"
+                    className="control-feedback min-h-12 shrink-0 rounded-[10px] bg-white px-3.5 text-subtitle font-semibold text-brand-900"
                   >
                     My games
                   </button>
@@ -771,6 +764,23 @@ export function ClubLeaderboardPreviewCard({
   index?: number
 }) {
   const topFive = snapshot?.entries.slice(0, 5) ?? []
+  if (topFive.length === 0) {
+    return (
+      <section
+        className="enter-rise card play-empty"
+        style={stagger(index)}
+        aria-labelledby="club-leaderboard-preview-heading"
+      >
+        <div className="min-w-0 flex-1">
+          <h2 id="club-leaderboard-preview-heading" className="text-title font-semibold text-ink">Leaderboard</h2>
+          <p className="text-body text-muted">No matches recorded this month yet.</p>
+        </div>
+        <Link to={`/clubs/${clubSlug}/leaderboard`} className="control-feedback play-quiet" aria-label="Open leaderboard">
+          Open <ChevronRight size={18} aria-hidden />
+        </Link>
+      </section>
+    )
+  }
   return (
     <section
       className="enter-rise card p-4 space-y-3 sm:p-5"
@@ -789,37 +799,19 @@ export function ClubLeaderboardPreviewCard({
         <Trophy size={22} className="shrink-0 text-brand-700 mt-1" aria-hidden />
       </div>
 
-      {topFive.length === 0 ? (
-        <p className="text-subtitle text-muted">
-          No matches recorded this month yet. Check back after the next open play or club match.
-        </p>
-      ) : (
-        <ol className="divide-y divide-line">
-          {topFive.map((entry) => (
-            <li key={entry.member_id} className="flex items-center gap-3 py-2.5">
-              <span className={`pill shrink-0 tabular-nums ${rankBadgeClass(entry.rank, false)}`}>
-                #{entry.rank}
-              </span>
-              <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="sm" />
-              <div className="min-w-0 flex-1">
-                <p className="text-subtitle font-semibold text-ink truncate">{playerLabel(entry)}</p>
-                <p className="text-caption text-muted tabular-nums">
-                  {entry.wins}W–{entry.losses}L · {entry.win_pct}% win
-                </p>
-              </div>
-              <span className="text-subtitle font-bold text-brand-800 shrink-0 tabular-nums">
-                {entry.points} pts
-              </span>
-            </li>
-          ))}
-        </ol>
-      )}
+      <ol className="divide-y divide-line">
+        {topFive.map((entry) => (
+          <li key={entry.member_id} className="flex items-center gap-2.5 py-2">
+            <StandingDetails entry={entry} />
+          </li>
+        ))}
+      </ol>
 
       <Link
         to={`/clubs/${clubSlug}/leaderboard`}
         className="btn-secondary"
       >
-        <span>{topFive.length > 0 ? 'See full leaderboard' : 'Open leaderboard'}</span>
+        <span>See full leaderboard</span>
         <ChevronRight size={16} aria-hidden />
       </Link>
     </section>

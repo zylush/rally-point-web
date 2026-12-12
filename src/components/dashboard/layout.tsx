@@ -19,11 +19,11 @@ export function Section({ title, description, icon: Icon, actions, children, id,
   const headingId = useId()
   return (
     <section id={id} aria-labelledby={headingId} className={`card min-w-0 ${className}`}>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-[14px] py-[10px] sm:px-[18px]">
+        <div className="flex min-w-0 flex-1 basis-[210px] items-center gap-[10px]">
           {Icon ? (
-            <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
-              <Icon className="size-5" />
+            <span aria-hidden="true" className="flex size-[32px] shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+              <Icon className="size-[18px]" />
             </span>
           ) : null}
           <div className="min-w-0">
@@ -35,7 +35,7 @@ export function Section({ title, description, icon: Icon, actions, children, id,
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-      <div className={`p-4 sm:p-5 ${bodyClassName}`}>{children}</div>
+      <div className={`px-[14px] py-[12px] sm:px-[18px] ${bodyClassName}`}>{children}</div>
     </section>
   )
 }
@@ -55,7 +55,7 @@ export function FactList({ facts }: { facts: Fact[] }) {
       {facts.map((fact, index) => (
         <div
           key={`${fact.label}-${index}`}
-          className={`flex min-w-0 items-baseline justify-between gap-4 py-2.5 ${index > 0 ? 'border-t border-line' : ''}`}
+          className={`flex min-w-0 items-baseline justify-between gap-4 py-2 ${index > 0 ? 'border-t border-line' : ''}`}
         >
           <dt className={`min-w-0 ${fact.indent ? 'pl-4 text-muted' : 'text-slate-700'} ${fact.strong ? 'font-semibold text-ink' : ''}`}>
             {fact.label}

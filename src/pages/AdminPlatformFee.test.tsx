@@ -54,15 +54,33 @@ describe('AdminPlatformFee', () => {
     vi.mocked(platformFeeApi.submitPayment).mockClear()
   })
 
-  it('shows what is owed, each week with its status, and the QR placeholder', async () => {
+  it('shows what is owed, each week with its status, and a short notice while there is no account to pay', async () => {
     renderPage()
     expect(await screen.findByText('Weekly bills')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'To pay now' }).parentElement).toHaveTextContent('1 unpaid week')
     expect(screen.getByText('Paid')).toBeInTheDocument()
     expect(screen.getByText('Closed')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: "Brinely's payment QR code is not available yet" })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Pay Brinely' })).toHaveTextContent(/payment account is being set up/i)
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByText(/online bookings only/i)).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Pay this week' })).toHaveLength(1)
+  })
+
+  it('shows the QR large while a week is owed, and behind one row while nothing is', async () => {
+    const ready = { pay_to_method: 'GCash', pay_to_name: 'Brinely', pay_to_account: '0917 000 0000', qr_image_url: 'https://example.test/qr.png', instructions: null, updated_at: null }
+    vi.mocked(platformFeeApi.payTo).mockResolvedValueOnce(ready).mockResolvedValueOnce(ready)
+    const owed = renderPage()
+    const card = within(await screen.findByRole('region', { name: 'Pay Brinely' }))
+    expect(card.getByRole('img', { name: "Brinely's GCash QR code" })).toBeVisible()
+    expect(card.queryByText(/nothing to pay/i)).not.toBeInTheDocument()
+    owed.unmount()
+
+    vi.mocked(platformFeeApi.bills).mockResolvedValue([{ ...unpaid, status: 'paid', is_closed: true }])
+    renderPage()
+    const summary = await screen.findByText('Nothing to pay. See how to pay Brinely')
+    expect(screen.getByAltText("Brinely's GCash QR code")).not.toBeVisible()
+    await userEvent.click(summary)
+    expect(screen.getByAltText("Brinely's GCash QR code")).toBeVisible()
   })
 
   it('sends the payment reference for an unpaid week', async () => {

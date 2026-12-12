@@ -32,7 +32,7 @@ function compare(a: string | number, b: string | number): number {
 
 /**
  * One real table. From tablet width it is a plain table with sortable headers; on a phone each
- * row becomes a small card of "header: value" lines. The labels on a phone are drawn by CSS from
+ * row becomes a small group of "header: value" lines. The labels on a phone are drawn by CSS from
  * `data-label`, so every value is in the page once.
  */
 export function SortableTable<T>({ caption, rows, rowKey, columns, initialSort, empty }: SortableTableProps<T>) {
@@ -97,17 +97,17 @@ export function SortableTable<T>({ caption, rows, rowKey, columns, initialSort, 
             })}
           </tr>
         </thead>
-        <tbody className="max-md:block max-md:space-y-3">
+        <tbody className="max-md:block max-md:-my-2">
           {sorted.map((row) => (
             <tr
               key={rowKey(row)}
-              className="border-b border-line last:border-b-0 max-md:block max-md:rounded-2xl max-md:border max-md:border-line max-md:bg-white max-md:px-4 max-md:py-2 max-md:last:border-b"
+              className="border-b border-line last:border-b-0 max-md:block max-md:py-2"
             >
               {columns.map((column) => (
                 <td
                   key={column.key}
                   data-label={column.header}
-                  className={`px-3 py-3 align-middle tabular-nums text-ink ${column.align === 'right' ? 'md:text-right' : ''} max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-4 max-md:px-0 max-md:py-1.5 max-md:text-right max-md:before:shrink-0 max-md:before:text-left max-md:before:font-semibold max-md:before:text-muted max-md:before:content-[attr(data-label)]`}
+                  className={`px-3 py-3 align-middle tabular-nums text-ink ${column.align === 'right' ? 'md:text-right' : ''} max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-4 max-md:px-0 max-md:py-[3px] max-md:text-right max-md:before:shrink-0 max-md:before:text-left max-md:before:font-semibold max-md:before:text-muted max-md:before:content-[attr(data-label)]`}
                 >
                   {column.render(row)}
                 </td>

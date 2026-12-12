@@ -86,6 +86,56 @@ describe('AdminProfile', () => {
     refreshAccess.mockReset()
   })
 
+  it('jumps to a section and moves the keyboard to its heading', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const jump = within(await screen.findByRole('navigation', { name: 'Jump to section' }))
+    await user.click(jump.getByText('Jump to section'))
+    await user.click(jump.getByRole('button', { name: 'Coaches' }))
+    expect(screen.getByRole('heading', { name: 'Coaches' })).toHaveFocus()
+    // Every entry leads to a heading on the page.
+    for (const button of jump.getAllByRole('button')) {
+      await user.click(button)
+      expect(document.activeElement?.tagName).toBe('H2')
+    }
+  })
+
+  it("opens a coach's sign-in and photo controls, and a payment method's QR code, from their row", async () => {
+    const user = userEvent.setup()
+    const at = '2026-11-15T00:00:00.000Z'
+    vi.mocked(api.adminClubProfile).mockReset().mockResolvedValue({
+      ...loaded,
+      coaches: [{
+        id: 'coach-1', club_id: 'club-1', full_name: 'Ana Reyes', headline: 'Beginners', bio: null, hourly_rate: 500, contact_phone: null,
+        contact_url: null, photo_path: 'p', photo_url: 'https://example.test/ana.webp', is_active: true, position: 0, created_at: at, account_user_id: 'user-9',
+      }],
+      payment_methods: [{
+        id: 'pay-1', club_id: 'club-1', label: 'GCash', account_name: 'Club One', account_number: '0917', qr_path: 'q',
+        qr_url: 'https://example.test/qr.webp', is_active: true, position: 0, created_at: at,
+      }],
+    } as AdminClubProfile)
+    renderPage()
+    const coaches = within(await screen.findByRole('region', { name: 'Coaches' }))
+    expect(coaches.getByText(/Php.500\.00 per hour · Beginners/)).toBeInTheDocument()
+    expect(coaches.queryByRole('button', { name: 'Unlink account' })).not.toBeInTheDocument()
+    await user.click(coaches.getByRole('button', { name: 'Sign-in linked' }))
+    expect(coaches.getByRole('button', { name: 'Unlink account' })).toBeInTheDocument()
+    await user.click(coaches.getByRole('button', { name: 'Change linked account' }))
+    expect(coaches.getByLabelText("Coach's confirmed sign-up email")).toBeRequired()
+    await user.click(coaches.getByRole('button', { name: 'Cancel' }))
+    expect(coaches.getByRole('button', { name: 'Sign-in linked' })).toHaveFocus()
+    await user.click(coaches.getByRole('button', { name: 'Photo' }))
+    expect(coaches.getByLabelText('Change photo')).toBeInTheDocument()
+    expect(coaches.getByRole('button', { name: 'Remove photo' })).toBeInTheDocument()
+
+    const payment = within(screen.getByRole('region', { name: 'How players pay you' }))
+    expect(payment.queryByRole('img', { name: 'GCash QR code' })).not.toBeInTheDocument()
+    await user.click(payment.getByRole('button', { name: 'See QR code' }))
+    expect(payment.getByRole('img', { name: 'GCash QR code' })).toBeInTheDocument()
+    expect(payment.getByLabelText('Change QR code')).toBeInTheDocument()
+    expect(payment.getByRole('button', { name: 'Remove QR code' })).toBeInTheDocument()
+  })
+
   it('moves focus into a form when it opens, and back to its button when it closes', async () => {
     const user = userEvent.setup()
     renderPage()

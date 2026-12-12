@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { Landmark, ReceiptText } from 'lucide-react'
 import { BillLoadNotice, PayToLoadNotice } from '../components/FeeLoadNotice'
 import { Section } from '../components/dashboard'
@@ -9,6 +9,8 @@ import { PLATFORM_FEE_STATUS_LABEL, feeDueLabel, feeWeekLabel, fmtDateTime, peso
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
 type Filter = PlatformFeeBillStatus | ''
+
+const statusPill: Record<PlatformFeeBillStatus, string> = { unpaid: 'pill-warn', payment_sent: 'pill-brand', paid: 'pill-ok', waived: 'pill-muted' }
 
 const filters: { value: Filter; label: string }[] = [
   { value: '', label: 'All' },
@@ -27,13 +29,17 @@ async function readPaymentDetails(): Promise<PlatformFeePayToInput> {
 }
 
 /**
- * The superadmin's weekly platform fee bills: Brinely's pay-to details and QR, payments to
- * approve or reject, and closing or reopening a week. Every action is audited in the database.
+ * The superadmin's weekly platform fee bills: payments to approve or reject, closing or
+ * reopening a week, then Brinely's own pay-to details and QR. Every action is audited in the database.
  */
 export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) {
   const details = useFeeLoad(readPaymentDetails)
   const [draft, setDraft] = useState<PlatformFeePayToInput | null>(null)
   const payTo = draft ?? details.data
+  // What the database holds: the loaded values, then whatever was last saved here.
+  const [lastSaved, setLastSaved] = useState<PlatformFeePayToInput | null>(null)
+  const saved = lastSaved ?? details.data
+  const detailsRef = useRef<HTMLDetailsElement>(null)
   const [filter, setFilter] = useState<Filter>('')
   const readBills = useCallback(() => platformFeeApi.allBills(filter || null), [filter])
   const billLoad = useFeeLoad(readBills, refreshKey)
@@ -46,8 +52,10 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
       await action()
       setNotice({ tone: 'ok', text: success })
       billLoad.retry()
+      return true
     } catch (error) {
       setNotice({ tone: 'error', text: errorText(error, 'That did not work. Please try again.') })
+      return false
     }
   }
 
@@ -59,7 +67,16 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
   async function savePayTo(event: FormEvent) {
     event.preventDefault()
     if (!details.data || !payTo) return
-    await run(() => platformFeeApi.setPayTo(payTo), 'Brinely’s payment details saved.')
+    if (await run(() => platformFeeApi.setPayTo(payTo), 'Brinely’s payment details saved.')) setLastSaved(payTo)
+  }
+
+  const notSetUp = Boolean(saved && !saved.pay_to_account && !saved.qr_image_url)
+  const unsaved = Boolean(draft && saved && (Object.keys(saved) as (keyof PlatformFeePayToInput)[]).some((key) => draft[key] !== saved[key]))
+
+  function openDetails() {
+    if (!detailsRef.current) return
+    detailsRef.current.open = true
+    detailsRef.current.querySelector<HTMLInputElement>('input')?.focus()
   }
 
   const waiting = rows?.filter((row) => row.status === 'payment_sent').length
@@ -72,29 +89,12 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
         </p>
       ) : null}
 
-      <Section title="Brinely's payment details" icon={Landmark} description="Club admins see these on their Platform fee page. Leave the QR empty until the client sends it.">
-        <PayToLoadNotice load={details} />
-        <form className="form-panel form-grid p-4" onSubmit={savePayTo}>
-          {([
-            ['pay_to_method', 'Online payment method', 60],
-            ['pay_to_name', 'Account name', 120],
-            ['pay_to_account', 'Account number', 80],
-            ['qr_image_url', 'QR picture link (https://)', 2048],
-          ] as const).map(([key, label, max]) => (
-            <label key={key} className="label">
-              {label}
-              <input className="input mt-1" disabled={!details.data} value={payTo?.[key] ?? ''} maxLength={max} onChange={(event) => payTo && setDraft({ ...payTo, [key]: event.target.value })} />
-            </label>
-          ))}
-          <label className="label col-span-full">
-            Instructions (optional)
-            <input className="input mt-1" disabled={!details.data} value={payTo?.instructions ?? ''} maxLength={500} onChange={(event) => payTo && setDraft({ ...payTo, instructions: event.target.value })} />
-          </label>
-          <div className="col-span-full">
-            <button type="submit" className="btn-secondary max-sm:w-full" disabled={!details.data}>Save payment details</button>
-          </div>
-        </form>
-      </Section>
+      {notSetUp ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-amber-50 px-4 py-2 text-body text-amber-950">
+          <p className="min-w-0 flex-1 basis-60">Clubs cannot see where to pay yet. Add Brinely’s account or QR.</p>
+          <button type="button" className="btn-compact" onClick={openDetails}>Set up payment</button>
+        </div>
+      ) : null}
 
       <Section
         title="Weekly bills"
@@ -111,24 +111,24 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
       >
         <BillLoadNotice load={billLoad} label="Loading the fee bills…" />
         {!rows ? null : rows.length === 0 ? (
-          <p className="px-4 py-4 text-body text-slate-600 sm:px-5">No bills here yet.</p>
+          <p className="text-body text-slate-600">No bills here yet.</p>
         ) : (
-          <ul className="divide-y divide-line">
+          <ul className="-my-[12px] divide-y divide-line">
             {rows.map((row) => (
-              <li key={row.id} className="space-y-2 px-4 py-4 sm:px-5">
+              <li key={row.id} className="space-y-1.5 py-[12px]">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-body font-semibold text-ink">{row.club_name}</p>
+                    <p className="text-subtitle font-semibold text-ink">{row.club_name}</p>
                     <p className="text-body text-muted">
                       {feeWeekLabel(row.week_start, row.week_end)} · {row.booking_count} online {row.booking_count === 1 ? 'booking' : 'bookings'} · due {feeDueLabel(row.due_on)}
                     </p>
                   </div>
-                  <p className="text-subtitle font-bold tabular-nums text-ink">{peso(row.amount)}</p>
+                  <p className="whitespace-nowrap text-title font-bold tabular-nums text-ink">{peso(row.amount)}</p>
                 </div>
-                <p className="flex flex-wrap gap-2 text-caption font-semibold">
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-800">{PLATFORM_FEE_STATUS_LABEL[row.status]}</span>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-800">{row.is_closed ? 'Closed' : 'Open'}</span>
-                  {row.is_overdue ? <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-red-800">Overdue</span> : null}
+                <p className="flex flex-wrap gap-2">
+                  <span className={`pill ${statusPill[row.status]}`}>{PLATFORM_FEE_STATUS_LABEL[row.status]}</span>
+                  <span className="pill pill-muted">{row.is_closed ? 'Closed' : 'Open'}</span>
+                  {row.is_overdue ? <span className="pill bg-red-100 text-red-900">Overdue</span> : null}
                 </p>
                 {row.payment_reference ? (
                   <p className="text-body wrap-anywhere text-slate-600">
@@ -139,8 +139,8 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                     {row.payment_decision_reason ? `: ${row.payment_decision_reason}` : ''}
                   </p>
                 ) : null}
-                {row.close_reason && row.status === 'waived' ? <p className="text-caption text-slate-600">Closed: {row.close_reason}</p> : null}
-                <div className="flex flex-wrap gap-2">
+                {row.close_reason && row.status === 'waived' ? <p className="text-body text-slate-600">Closed: {row.close_reason}</p> : null}
+                <div className="action-row">
                   {row.status === 'payment_sent' && row.payment_id ? (
                     <>
                       <button type="button" className="btn-primary" onClick={() => void run(() => platformFeeApi.decidePayment(row.payment_id!, true), `${row.club_name}: marked Paid.`)}>
@@ -161,7 +161,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                   {row.is_closed ? (
                     <button
                       type="button"
-                      className="btn-secondary"
+                      className="btn-compact"
                       onClick={() => {
                         const reason = askReason('Why reopen this week? This is recorded in the audit log.')
                         if (reason !== null) void run(() => platformFeeApi.reopenWeek(row.id, reason), 'Week reopened.')
@@ -172,7 +172,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                   ) : (
                     <button
                       type="button"
-                      className="btn-secondary"
+                      className="btn-compact"
                       onClick={() => {
                         const reason = askReason('Close this week with nothing more owed? Give the reason (recorded in the audit log).')
                         if (reason !== null) void run(() => platformFeeApi.closeWeek(row.id, reason), 'Week closed. Nothing more is owed on it.')
@@ -186,6 +186,45 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
             ))}
           </ul>
         )}
+      </Section>
+
+      <Section title="Brinely's payment details" icon={Landmark} description="Club admins see these on their Platform fee page.">
+        {/* Outside the closed part, so a failed load is never hidden. */}
+        <PayToLoadNotice load={details} />
+        {saved && !notSetUp ? (
+          <p className="text-body text-slate-700 wrap-anywhere">
+            {[saved.pay_to_method, saved.pay_to_name, saved.pay_to_account].filter(Boolean).join(' · ') || 'QR picture only'}
+            {saved.qr_image_url ? '' : ' · No QR picture yet'}
+          </p>
+        ) : null}
+        <details ref={detailsRef}>
+          <summary className="disclosure-summary text-body font-semibold text-brand-800">
+            <span>{!saved ? 'Payment details' : notSetUp ? 'Set up payment details' : 'Change payment details'}</span>
+            {unsaved ? <span className="pill pill-warn">Not saved yet</span> : null}
+          </summary>
+          {/* Always on the page, open or closed, so closing it never loses what was typed. */}
+          <form className="form-panel form-grid" onSubmit={savePayTo}>
+            {([
+              ['pay_to_method', 'Online payment method', 60],
+              ['pay_to_name', 'Account name', 120],
+              ['pay_to_account', 'Account number', 80],
+              ['qr_image_url', 'QR picture link (https://)', 2048],
+            ] as const).map(([key, label, max]) => (
+              <label key={key} className="label mb-0">
+                {label}
+                <input className="input mt-1" disabled={!details.data} value={payTo?.[key] ?? ''} maxLength={max} onChange={(event) => payTo && setDraft({ ...payTo, [key]: event.target.value })} />
+              </label>
+            ))}
+            <label className="label col-span-full mb-0">
+              Instructions (optional)
+              <input className="input mt-1" disabled={!details.data} value={payTo?.instructions ?? ''} maxLength={500} onChange={(event) => payTo && setDraft({ ...payTo, instructions: event.target.value })} />
+            </label>
+            <p className="col-span-full text-body text-muted">Leave the QR link empty until you have the picture.</p>
+            <div className="col-span-full">
+              <button type="submit" className="btn-primary max-sm:w-full" disabled={!details.data}>Save payment details</button>
+            </div>
+          </form>
+        </details>
       </Section>
     </div>
   )

@@ -3,17 +3,21 @@ import { Camera, ImagePlus } from 'lucide-react'
 import type { CourtPhoto } from '../types'
 import { MAX_COURT_PHOTOS } from '../types'
 import { PHOTO_ACCEPT } from '../lib/photos'
+import { linkStyle } from './adminProfileShared'
 
-/** A file picker that looks like a big secondary button. */
+/** A file picker that looks like a secondary button, or like a text action. */
 export function PickPhotos({
   label,
   multiple,
   disabled,
+  asLink = false,
   onPick,
 }: {
   label: string
   multiple?: boolean
   disabled?: boolean
+  /** A plain text action, for a row that has other text actions. */
+  asLink?: boolean
   onPick: (files: File[]) => void
 }) {
   const id = useId()
@@ -27,9 +31,9 @@ export function PickPhotos({
       <input id={id} type="file" accept={PHOTO_ACCEPT} multiple={multiple} disabled={disabled} className="sr-only peer" onChange={change} />
       <label
         htmlFor={id}
-        className={`btn-secondary peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-brand-600 ${disabled ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}
+        className={`${asLink ? linkStyle : 'btn-secondary'} peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-brand-600 ${disabled ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}
       >
-        <ImagePlus size={18} aria-hidden /> {label}
+        {asLink ? null : <ImagePlus size={18} aria-hidden />} {label}
       </label>
     </span>
   )
@@ -57,12 +61,11 @@ export function CourtPhotosEditor({
   const room = MAX_COURT_PHOTOS - photos.length
   return (
     <div className="space-y-2" aria-label={`Photos of ${courtName}`} role="group">
-      <p className="text-xs text-slate-500">
-        {photos.length} of {MAX_COURT_PHOTOS} photos. Photos show on your public club page as soon as they are added.
-        The first photo is the main one.
+      <p className="text-body text-muted">
+        {photos.length} of {MAX_COURT_PHOTOS} photos. They show on your club page at once; the first is the main one.
       </p>
       {photos.length ? (
-        <ul className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
           {photos.map((photo, index) => (
             <li key={photo.id} className="overflow-hidden rounded-xl border border-slate-200">
               <div className="relative">
@@ -97,13 +100,13 @@ export function CourtPhotosEditor({
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-slate-600">No photos yet. Players see a sample picture until you add one.</p>
+        <p className="text-body text-slate-600">No photos yet. Players see a sample picture until you add one.</p>
       )}
-      {progress ? <p className="text-sm font-semibold text-brand-800" role="status">{progress}</p> : null}
+      {progress ? <p className="text-body font-semibold text-brand-800" role="status">{progress}</p> : null}
       {room > 0 ? (
         <PickPhotos label={photos.length ? 'Add more photos' : 'Add photos'} multiple disabled={busy} onPick={(files) => onAdd(files.slice(0, room))} />
       ) : (
-        <p className="text-sm text-slate-600">This court has the most photos allowed. Remove one to add another.</p>
+        <p className="text-body text-slate-600">This court has the most photos allowed. Remove one to add another.</p>
       )}
     </div>
   )
@@ -124,14 +127,17 @@ export function VenueCoverEditor({
   onRemove: () => void
 }) {
   return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-bold text-slate-700 flex items-center gap-1"><Camera size={16} aria-hidden /> Cover photo</h3>
+    <div className={cover ? 'space-y-2' : 'flex flex-wrap items-center justify-between gap-x-4 gap-y-2'}>
+      <div className="min-w-0 flex-1 basis-60">
+        <h3 className="flex items-center gap-1 text-body font-semibold text-ink"><Camera size={16} aria-hidden /> Cover photo</h3>
+        {cover ? null : (
+          <p className="text-body text-slate-600">No cover photo yet. A good one shows the whole place, like the entrance or all courts.</p>
+        )}
+        {busy ? <p className="text-body font-semibold text-brand-800" role="status">Saving the cover photo…</p> : null}
+      </div>
       {cover ? (
-        <img src={cover.url} alt={`Cover photo of ${venueName}`} className="aspect-[16/9] w-full rounded-xl border border-slate-200 object-cover" loading="lazy" />
-      ) : (
-        <p className="text-sm text-slate-600">No cover photo yet. A good one shows the whole place, like the entrance or all courts.</p>
-      )}
-      {busy ? <p className="text-sm font-semibold text-brand-800" role="status">Saving the cover photo…</p> : null}
+        <img src={cover.url} alt={`Cover photo of ${venueName}`} className="aspect-[16/9] w-full max-w-[360px] rounded-xl border border-slate-200 object-cover" loading="lazy" />
+      ) : null}
       <div className="action-row">
         <PickPhotos label={cover ? 'Change cover photo' : 'Add cover photo'} disabled={busy} onPick={(files) => onSet(files[0])} />
         {cover ? (

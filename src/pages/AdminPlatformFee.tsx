@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { BellRing, CalendarClock, Landmark, QrCode, ReceiptText } from 'lucide-react'
+import { BellRing, CalendarClock, Info, Landmark, ReceiptText } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { BackButton } from '../components/BackButton'
 import { BillLoadNotice, PayToLoadNotice } from '../components/FeeLoadNotice'
@@ -17,10 +17,10 @@ import { PLATFORM_FEE_STATUS_LABEL, WEEKDAY_LABEL, feeDueLabel, feeWeekLabel, fm
 type Notice = { tone: 'ok' | 'error'; text: string } | null
 
 const statusStyle: Record<PlatformFeeBill['status'], string> = {
-  unpaid: 'bg-amber-100 text-amber-900',
-  payment_sent: 'bg-sky-100 text-sky-900',
-  paid: 'bg-emerald-100 text-emerald-900',
-  waived: 'bg-slate-200 text-slate-800',
+  unpaid: 'pill-warn',
+  payment_sent: 'pill-brand',
+  paid: 'pill-ok',
+  waived: 'pill-muted',
 }
 
 /** Notices about the platform fee, from the admin's own in-app messages. */
@@ -30,7 +30,7 @@ function isFeeNotice(notification: Pick<Notification, 'title'>) {
 
 /**
  * The club admin's Platform fee page: each week's bill (online bookings only, due Saturday),
- * Brinely's payment details and QR (a placeholder until the client gives it), sending the
+ * Brinely's payment details and QR (a short notice until they are set up), sending the
  * payment reference, the reminder day and time, and recent notices.
  */
 export function AdminPlatformFee() {
@@ -79,61 +79,61 @@ export function AdminPlatformFee() {
         <BillLoadNotice load={billLoad} label="Loading the platform fee…" />
         {bills ? (
           <>
-            <section aria-labelledby="fee-owed" className="card p-4 sm:p-5">
+            <section aria-labelledby="fee-owed" className="card px-[14px] py-[12px] sm:px-[18px]">
               <h2 id="fee-owed" className="text-body font-semibold text-slate-600">To pay now</h2>
-              <p className="mt-1 text-heading-2 font-bold tabular-nums text-ink">{peso(owedTotal)}</p>
+              <p className="whitespace-nowrap text-heading-2 font-bold tabular-nums text-ink">{peso(owedTotal)}</p>
               <p className="text-body text-slate-600">
                 {owed.length === 0
                   ? 'Nothing to pay right now.'
                   : `${owed.length} unpaid ${owed.length === 1 ? 'week' : 'weeks'}. Bills are due every Saturday.`}
               </p>
               {week && !weekError ? (
-                <p className="mt-2 text-body text-muted">
+                <p className="mt-1 text-body text-muted">
                   This week so far ({feeWeekLabel(week.week_start, week.week_end)}): {peso(week.amount)} from{' '}
                   {week.booking_count} online {week.booking_count === 1 ? 'booking' : 'bookings'}. Billed after Sunday, due{' '}
                   {feeDueLabel(week.due_on)}.
                 </p>
               ) : null}
-              <p className="mt-2 text-caption text-muted">
+              <p className="mt-1 text-body text-muted">
                 The platform fee covers online bookings only. Desk walk-ins carry no fee.
               </p>
             </section>
 
             <Section title="Weekly bills" icon={ReceiptText} description="Each week runs Monday to Sunday and is due the Saturday after.">
               {bills.length === 0 ? (
-                <p className="px-4 py-4 text-body text-slate-600 sm:px-5">No bills yet. The first one appears after a week with online bookings ends.</p>
+                <p className="text-body text-slate-600">No bills yet. The first one appears after a week with online bookings ends.</p>
               ) : (
-                <ul className="divide-y divide-line">
+                <ul className="-my-[12px] divide-y divide-line">
                   {bills.map((bill) => (
-                    <li key={bill.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                      <div className="min-w-0">
-                        <p className="text-body font-semibold text-ink">{feeWeekLabel(bill.week_start, bill.week_end)}</p>
+                    <li key={bill.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-[12px]">
+                      <div className="min-w-0 flex-1 basis-60">
+                        <p className="text-subtitle font-semibold text-ink">{feeWeekLabel(bill.week_start, bill.week_end)}</p>
                         <p className="text-body text-muted">
                           {bill.booking_count} online {bill.booking_count === 1 ? 'booking' : 'bookings'} · due {feeDueLabel(bill.due_on)}
                         </p>
                         <p className="mt-1 flex flex-wrap items-center gap-2">
-                          <span className={`rounded-full px-2.5 py-0.5 text-caption font-semibold ${statusStyle[bill.status]}`}>
+                          <span className={`pill ${statusStyle[bill.status]}`}>
                             {PLATFORM_FEE_STATUS_LABEL[bill.status]}
                           </span>
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-caption font-semibold text-slate-700">
+                          <span className="pill pill-muted">
                             {bill.is_closed ? 'Closed' : 'Open'}
                           </span>
                           {bill.is_overdue ? (
-                            <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-caption font-semibold text-red-800">Overdue</span>
+                            <span className="pill bg-red-100 text-red-900">Overdue</span>
                           ) : null}
                         </p>
                         {bill.payment_status === 'rejected' && bill.status === 'unpaid' ? (
-                          <p className="mt-1 text-caption text-red-800">Not approved: {bill.payment_decision_reason}</p>
+                          <p className="mt-1 text-body font-semibold text-red-800">Not approved: {bill.payment_decision_reason}</p>
                         ) : null}
                         {bill.status === 'payment_sent' && bill.payment_reference ? (
                           <p className="mt-1 text-body wrap-anywhere text-muted">Reference {bill.payment_reference} sent. Brinely will check it.</p>
                         ) : null}
                         {bill.status === 'waived' && bill.close_reason ? (
-                          <p className="mt-1 text-caption text-muted">{bill.close_reason}</p>
+                          <p className="mt-1 text-body text-muted">{bill.close_reason}</p>
                         ) : null}
                       </div>
-                      <div className="flex flex-wrap items-center gap-3 sm:flex-col sm:items-end">
-                        <p className="text-subtitle font-bold tabular-nums text-ink">{peso(bill.amount)}</p>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <p className="whitespace-nowrap text-title font-bold tabular-nums text-ink">{peso(bill.amount)}</p>
                         {bill.status === 'unpaid' && !bill.is_closed ? (
                           <button type="button" className="btn-primary" onClick={() => setPaying(bill)}>
                             Pay this week
@@ -148,7 +148,7 @@ export function AdminPlatformFee() {
           </>
         ) : null}
 
-        {payTo.loading || payTo.error ? <PayToLoadNotice load={payTo} /> : <PayToCard payTo={payTo.data ?? null} />}
+        {payTo.loading || payTo.error ? <PayToLoadNotice load={payTo} /> : <PayToCard payTo={payTo.data ?? null} nothingOwed={bills !== undefined && owed.length === 0} />}
 
         {reminder !== undefined ? (
           <ReminderCard
@@ -168,11 +168,11 @@ export function AdminPlatformFee() {
 
         {notices.length ? (
           <Section title="Recent notices" icon={BellRing} description="We also email these to the club's admins.">
-            <ul className="divide-y divide-line">
+            <ul className="-my-2 divide-y divide-line">
               {notices.map((item) => (
-                <li key={item.id} className="px-4 py-3 sm:px-5">
+                <li key={item.id} className="py-2">
                   <p className="text-body font-semibold text-ink">{item.title}</p>
-                  <p className="text-caption text-slate-600">{item.body}</p>
+                  <p className="text-body text-slate-600">{item.body}</p>
                   <p className="text-body text-muted">{fmtDateTime(item.created_at)}</p>
                 </li>
               ))}
@@ -207,37 +207,49 @@ function payToReady(payTo: PlatformFeePayTo | null) {
   return Boolean(payTo && (payTo.pay_to_account || payTo.qr_image_url))
 }
 
-/** Brinely's account and QR, or a clear placeholder until the client provides them. */
-function PayToCard({ payTo }: { payTo: PlatformFeePayTo | null }) {
+/**
+ * Brinely's account and QR. A short notice stands in for them while the account is not set up, and
+ * while nothing is owed they wait behind one row. With a bill to pay, the QR shows at scanning size.
+ */
+function PayToCard({ payTo, nothingOwed }: { payTo: PlatformFeePayTo | null; nothingOwed: boolean }) {
+  if (!payToReady(payTo)) {
+    return (
+      <section aria-label="Pay Brinely" className="card flex items-center gap-3 px-[14px] py-[12px] text-body text-slate-700 sm:px-[18px]">
+        <Info size={20} className="shrink-0 text-brand-700" aria-hidden />
+        <p>Brinely's payment account is being set up. You can still see your bills here; we will let you know when you can pay.</p>
+      </section>
+    )
+  }
+  if (nothingOwed) {
+    return (
+      <section aria-label="Pay Brinely" className="card px-[14px] sm:px-[18px]">
+        <details>
+          <summary className="disclosure-summary text-body font-semibold text-ink">Nothing to pay. See how to pay Brinely</summary>
+          <PayToDetails payTo={payTo!} />
+        </details>
+      </section>
+    )
+  }
   return (
     <Section title="Pay Brinely" icon={Landmark} description="Send the exact bill amount, then enter the reference number.">
-      <div className="flex flex-col gap-4 px-4 py-4 sm:flex-row sm:items-start sm:px-5">
-        {payTo?.qr_image_url ? (
-          <img src={payTo.qr_image_url} alt={`Brinely's ${payTo.pay_to_method ?? 'payment'} QR code`} className="size-48 shrink-0 rounded-xl border border-line bg-white object-contain" />
-        ) : (
-          <div role="img" aria-label="Brinely's payment QR code is not available yet" className="grid size-48 shrink-0 place-items-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center text-caption text-muted">
-            <span>
-              <QrCode className="mx-auto mb-2 size-10 text-slate-400" aria-hidden />
-              Brinely's QR code will appear here soon.
-            </span>
-          </div>
-        )}
-        <div className="min-w-0 space-y-1 text-body">
-          {payToReady(payTo) ? (
-            <>
-              {payTo?.pay_to_method ? <p><span className="text-muted">Pay with: </span><b>{payTo.pay_to_method}</b></p> : null}
-              {payTo?.pay_to_name ? <p><span className="text-muted">Account name: </span><b>{payTo.pay_to_name}</b></p> : null}
-              {payTo?.pay_to_account ? <p><span className="text-muted">Account number: </span><b className="tabular-nums">{payTo.pay_to_account}</b></p> : null}
-              {payTo?.instructions ? <p className="text-slate-600">{payTo.instructions}</p> : null}
-            </>
-          ) : (
-            <p className="text-slate-600">
-              Brinely's payment account is being set up. You can still see your bills here; we will let you know when you can pay.
-            </p>
-          )}
-        </div>
-      </div>
+      <PayToDetails payTo={payTo!} />
     </Section>
+  )
+}
+
+function PayToDetails({ payTo }: { payTo: PlatformFeePayTo }) {
+  return (
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+      {payTo.qr_image_url ? (
+        <img src={payTo.qr_image_url} alt={`Brinely's ${payTo.pay_to_method ?? 'payment'} QR code`} className="size-52 shrink-0 rounded-xl border border-line bg-white object-contain max-sm:self-center" />
+      ) : null}
+      <div className="min-w-0 space-y-1 text-subtitle wrap-anywhere">
+        {payTo.pay_to_method ? <p><span className="text-muted">Pay with: </span><b>{payTo.pay_to_method}</b></p> : null}
+        {payTo.pay_to_name ? <p><span className="text-muted">Account name: </span><b>{payTo.pay_to_name}</b></p> : null}
+        {payTo.pay_to_account ? <p><span className="text-muted">Account number: </span><b className="tabular-nums">{payTo.pay_to_account}</b></p> : null}
+        {payTo.instructions ? <p className="text-body text-slate-600">{payTo.instructions}</p> : null}
+      </div>
+    </div>
   )
 }
 
@@ -262,7 +274,7 @@ function ReminderCard({
 
   return (
     <Section title="My payment reminder" icon={CalendarClock} description="Pick when we should remind you each week while a bill is unpaid. We tell you in the app and by email.">
-      <form className="form-panel form-grid p-4" onSubmit={submit}>
+      <form className="form-panel form-grid" onSubmit={submit}>
         <label className="label">
           Day
           <select className="input mt-1" value={weekday} onChange={(event) => setWeekday(event.target.value)}>

@@ -89,6 +89,8 @@ export interface DemoDB {
   supportSessions?: DemoSupportSession[]
   /** Optional so browser data saved before court photos existed still loads. */
   photos?: DemoPhoto[]
+  /** Each club's logo as a data link, by club id (mirrors the club_logos table). Optional so older browser data still loads. */
+  clubLogos?: Record<string, string>
   /**
    * The club business profile (mirrors the club_business_profile tables). Optional so
    * older browser data still loads. Pictures are data links in photo_url, qr_url and url.

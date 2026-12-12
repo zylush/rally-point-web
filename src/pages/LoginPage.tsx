@@ -126,6 +126,7 @@ type LoginPageProps =
       joinClub?: PublicClub
       dialog?: false
       clubName?: never
+      clubLogoUrl?: never
       clubSlug?: never
       bookingSummary?: never
       onClose?: never
@@ -135,6 +136,8 @@ type LoginPageProps =
       dialog: true
       /** Shown at the top of the dialog, so people see which club they are booking with. */
       clubName?: string
+      /** The club's logo for the dialog badge; initials show without one. */
+      clubLogoUrl?: string | null
       /** The club slug for the Privacy Notice link inside the booking dialog. */
       clubSlug?: string
       /** The booking being made, shown under the title, e.g. "Court A · Nov 25 · 6–7 AM · Php 500.00". */
@@ -153,6 +156,7 @@ type LoginPageProps =
 export default function LoginPage({
   joinClub,
   clubName,
+  clubLogoUrl,
   clubSlug,
   bookingSummary,
   dialog = false,
@@ -849,7 +853,7 @@ export default function LoginPage({
             <div className="flex min-w-0 items-center gap-3">
               {/* The club's own badge: the bRineLy mark here would read as the club's logo. */}
               {dialogClub ? (
-                <ClubBadge name={dialogClub} size="large" />
+                <ClubBadge name={dialogClub} size="large" logoUrl={clubLogoUrl} />
               ) : (
                 <BrinelyLogo variant="mark" title="" className="h-11 w-11 shrink-0 object-contain" />
               )}

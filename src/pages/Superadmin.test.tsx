@@ -19,6 +19,12 @@ vi.mock('../context/AuthContext', () => ({
   }),
 }))
 
+// jsdom cannot draw images, so the cropping step is replaced; its checks are tested in clubLogo.test.ts.
+vi.mock('../lib/clubLogo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/clubLogo')>()),
+  prepareClubLogoDataUrl: vi.fn(async () => 'data:image/webp;base64,TEST'),
+}))
+
 function renderSection(section: 'overview' | 'clubs' | 'ledger' | 'requests', path = '/') {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -142,6 +148,25 @@ describe('SuperadminPage', () => {
     await waitFor(() => expect(clubRow('Rally Point Davao')).toHaveTextContent('Php 40.00'))
     expect(demoStore.platformClubs().find((club) => club.name === 'Rally Point Davao')?.booking_fee).toBe(40)
     expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.booking_fee', details: { from: 25, to: 40 } })
+  })
+
+  it("uploads and removes a club's logo, and the change is audited", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderSection('clubs')
+    const davao = await openClub(user, 'Rally Point Davao')
+    expect(davao.querySelector('img')).toBeNull()
+
+    await user.upload(within(davao).getByLabelText('Upload logo'), new File(['x'], 'logo.png', { type: 'image/png' }))
+    expect(await screen.findByText('Rally Point Davao logo saved.')).toBeInTheDocument()
+    expect(demoStore.clubLogoLinks()).toEqual({ 'rally-point-davao': 'data:image/webp;base64,TEST' })
+    await waitFor(() => expect(screen.getByRole('article', { name: 'Rally Point Davao' }).querySelector('img')).not.toBeNull())
+    expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.logo_set', details: { cleared: false } })
+
+    await user.click(within(screen.getByRole('article', { name: 'Rally Point Davao' })).getByRole('button', { name: 'Remove logo' }))
+    expect(await screen.findByText('Rally Point Davao logo removed.')).toBeInTheDocument()
+    expect(demoStore.clubLogoLinks()).toEqual({})
+    expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.logo_set', details: { cleared: true } })
   })
 
   it('never offers to suspend the default sign-up club', async () => {

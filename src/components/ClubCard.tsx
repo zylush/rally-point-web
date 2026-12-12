@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { LoadingShapes } from './Skeleton'
 import { ClubImage } from './ClubImage'
+import { ClubBadge } from './Shell'
 import { clubGrid, courtTypeCounts, plural, rateLines } from '../lib/clubFormat'
 import type { PublicClubListing } from '../types'
 
@@ -19,7 +20,10 @@ export function ClubCard({ club, lazy = true }: { club: PublicClubListing; lazy?
         lazy={lazy}
       />
       <span className="flex flex-1 flex-col gap-0.5 p-4">
-        <span className="text-title font-semibold text-ink">{club.name}</span>
+        <span className="flex items-center gap-2">
+          {club.logo_url ? <ClubBadge name={club.name} logoUrl={club.logo_url} /> : null}
+          <span className="min-w-0 text-title font-semibold text-ink">{club.name}</span>
+        </span>
         {club.address?.trim() ? <span className="text-body text-muted">{club.address.trim()}</span> : null}
         {club.cities.length ? <span className="text-body text-muted">{club.cities.join(' · ')}</span> : null}
         <span className="text-body text-muted">
@@ -58,7 +62,10 @@ export function FeaturedClubCard({ club }: { club: PublicClubListing }) {
           lazy={false}
         />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-title font-semibold text-ink">{club.name}</h2>
+          <div className="flex items-center gap-2">
+            {club.logo_url ? <ClubBadge name={club.name} logoUrl={club.logo_url} /> : null}
+            <h2 className="min-w-0 text-title font-semibold text-ink">{club.name}</h2>
+          </div>
           {club.address?.trim() ? <p className="text-body text-muted">{club.address.trim()}</p> : null}
           {club.cities.length ? <p className="text-body text-muted">{club.cities.join(' · ')}</p> : null}
           <p className="text-body text-muted">

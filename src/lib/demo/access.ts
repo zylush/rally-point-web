@@ -37,7 +37,10 @@ export function myClubsFor(db: DemoDB, userId: string): MyClub[] {
   for (const club of db.clubs) {
     if (!club.is_active) continue
     const role = clubRoleFor(db, userId, club.id)
-    if (role) clubs.push({ club_id: club.id, slug: club.slug, name: club.name, role })
+    if (role) {
+      const logo = db.clubLogos?.[club.id]
+      clubs.push({ club_id: club.id, slug: club.slug, name: club.name, role, ...(logo ? { logo_url: logo } : {}) })
+    }
   }
   return clubs.sort((a, b) => a.name.localeCompare(b.name) || a.club_id.localeCompare(b.club_id))
 }

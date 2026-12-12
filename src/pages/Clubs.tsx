@@ -503,7 +503,7 @@ export function ClubDetailPage() {
   ) : null
 
   return (
-    <Frame title={club.name} subtitle={placeLine(club) || undefined} back={back}>
+    <Frame title={club.name} subtitle={placeLine(club) || undefined} back={back} logoUrl={club.logo_url}>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-x-8">
         <div className="space-y-4 lg:col-start-1">

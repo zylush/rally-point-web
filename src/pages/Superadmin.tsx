@@ -18,7 +18,8 @@ import {
   TriangleAlert,
   Users,
 } from 'lucide-react'
-import { AppHeader, AppShell, LoadingBlock, SignOutButton } from '../components/Shell'
+import { AppHeader, AppShell, ClubBadge, LoadingBlock, SignOutButton } from '../components/Shell'
+import { PickPhotos } from './AdminPhotos'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
 import { AttentionList, Section, SortableTable, StatCard, UpdatedStamp } from '../components/dashboard'
 import { PlatformAnalyticsView } from './SuperadminAnalytics'
@@ -102,15 +103,17 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
 
   const load = useCallback(async () => {
     try {
-      const [clubRows, ledgerRows, actionRows, sessionRows, requestRows, recentFigures] = await Promise.all([
+      const [clubRows, ledgerRows, actionRows, sessionRows, requestRows, recentFigures, logoLinks] = await Promise.all([
         api.platformClubs(),
         api.platformLedger(ledgerClub || null, 200),
         api.platformRecentActions(20),
         api.mySupportSessions(),
         api.platformOwnerCallRequests().catch(() => null),
         section === 'overview' ? Promise.resolve().then(() => api.platformAnalytics(30)).catch(() => null) : Promise.resolve(null),
+        // Logos are extra: the club list still shows, with initials, if they cannot load.
+        Promise.resolve().then(() => api.clubLogoLinks()).catch(() => ({} as Record<string, string>)),
       ])
-      setClubs(clubRows)
+      setClubs(clubRows.map((club) => ({ ...club, logo_url: logoLinks[club.slug] ?? null })))
       setLedger(ledgerRows)
       setActions(actionRows)
       setSupportSessions(sessionRows)
@@ -1075,6 +1078,29 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
           ))}
         </div>
       </header>
+
+      <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+        <ClubBadge name={club.name} size="large" logoUrl={club.logo_url} />
+        <p className="min-w-0 flex-1 basis-40 text-body font-semibold text-slate-800">Club logo</p>
+        <div className="flex flex-wrap gap-2">
+          <PickPhotos
+            label="Upload logo"
+            disabled={busy}
+            onPick={(files) => void act(() => api.platformSetClubLogo(club.club_id, files[0]), `${club.name} logo saved.`)}
+          />
+          <button
+            type="button"
+            className="btn-secondary text-sm"
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm(`Remove the logo of ${club.name}? Players will see its initials instead.`)) return
+              void act(() => api.platformSetClubLogo(club.club_id, null), `${club.name} logo removed.`)
+            }}
+          >
+            Remove logo
+          </button>
+        </div>
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
         <form

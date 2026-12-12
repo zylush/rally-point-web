@@ -1,4 +1,5 @@
 import { demoStore } from './demoStore'
+import { CLUB_LOGO_BUCKET, clubLogoUrl, prepareClubLogo, prepareClubLogoDataUrl } from './clubLogo'
 import { isDemoMode, supabase } from './supabase'
 import { paymentConfig } from './payments'
 import type {
@@ -198,6 +199,49 @@ async function deletePhotoFile(path: string | null | undefined): Promise<boolean
 async function deleteReplacedPicture(old: unknown, kept: string | null = null): Promise<PictureCleanup> {
   const path = typeof old === 'string' && old !== kept ? old : null
   return { fileLeftBehind: !(await deletePhotoFile(path)) }
+}
+
+/**
+ * Each active club's logo link by slug. Logos are extra, like covers: when they cannot load the
+ * screens still show, with the initials badge.
+ */
+async function clubLogoLinks(): Promise<Map<string, string>> {
+  try {
+    const { data, error } = await supabase!.rpc('list_club_logos')
+    if (error) return new Map()
+    return new Map(((data ?? []) as { slug: string; logo_path: string | null }[])
+      .filter((row) => row.logo_path)
+      .map((row) => [row.slug, clubLogoUrl(row.logo_path!)]))
+  } catch {
+    return new Map()
+  }
+}
+
+/** Uploads a prepared logo into `<club id>/`, never overwriting a file; returns the stored path. */
+async function storeClubLogo(clubId: string, file: File): Promise<string> {
+  const prepared = await prepareClubLogo(file)
+  const path = `${clubId}/${crypto.randomUUID()}.${prepared.ext}`
+  const { error } = await supabase!.storage.from(CLUB_LOGO_BUCKET).upload(path, prepared.blob, {
+    contentType: prepared.type,
+    cacheControl: '31536000',
+    upsert: false,
+  })
+  if (error) throw new Error(`The logo could not be uploaded: ${error.message}`)
+  return path
+}
+
+/** Deletes a stored logo file; true when it is gone (or there was none). */
+async function deleteClubLogoFile(path: string | null | undefined): Promise<boolean> {
+  if (!path) return true
+  const bucket = supabase!.storage.from(CLUB_LOGO_BUCKET)
+  try {
+    const { data, error } = await bucket.remove([path])
+    if (!error && (data ?? []).some((file) => file.name === path)) return true
+    const { data: stillThere } = await bucket.exists(path)
+    return !stillThere
+  } catch {
+    return false
+  }
 }
 
 /** Uploads a prepared photo to `path`, never overwriting a file; returns the path. */
@@ -1606,6 +1650,41 @@ export const api = {
     return deleteReplacedPicture(data)
   },
 
+  /** The signed-in admin's club logo link, or null when the club has none (the initials badge shows). */
+  async clubLogo(): Promise<string | null> {
+    if (isDemoMode) return demoStore.clubLogo()
+    const { data, error } = await supabase!.rpc('admin_get_club_logo')
+    if (error) throw error
+    return typeof data === 'string' && data ? clubLogoUrl(data) : null
+  },
+
+  /**
+   * Sets the active club's logo: the picture is cropped square and shrunk in the browser, uploaded
+   * into the club's folder, then recorded. The replaced file is deleted afterwards.
+   */
+  async setClubLogo(file: File): Promise<{ url: string } & PictureCleanup> {
+    if (isDemoMode) return { url: demoStore.setClubLogo(await prepareClubLogoDataUrl(file)), fileLeftBehind: false }
+    const path = await storeClubLogo(requireActiveClubId(), file)
+    const { data, error } = await supabase!.rpc('admin_set_club_logo', { p_path: path })
+    if (error) {
+      await deleteClubLogoFile(path)
+      throw error
+    }
+    const old = typeof data === 'string' && data !== path ? data : null
+    return { url: clubLogoUrl(path), fileLeftBehind: !(await deleteClubLogoFile(old)) }
+  },
+
+  /** Removes the active club's logo; the initials badge shows again. */
+  async removeClubLogo(): Promise<PictureCleanup> {
+    if (isDemoMode) {
+      demoStore.removeClubLogo()
+      return { fileLeftBehind: false }
+    }
+    const { data, error } = await supabase!.rpc('admin_set_club_logo', { p_path: null })
+    if (error) throw error
+    return { fileLeftBehind: !(await deleteClubLogoFile(typeof data === 'string' ? data : null)) }
+  },
+
   /** Adds a photo to the club's gallery. The photo is shrunk in the browser first. */
   async addClubPhoto(file: File, caption: string | null): Promise<ClubGalleryPhoto> {
     if (isDemoMode) return demoStore.addClubPhoto(await shrinkPhotoToDataUrl(file), caption)
@@ -1970,7 +2049,14 @@ export const api = {
       if (isDemoMode) return demoStore.myClubs(userId)
       const { data, error } = await supabase!.rpc('list_my_clubs')
       if (error) throw error
-      return ((data ?? []) as MyClub[]).map((club) => ({ club_id: club.club_id, slug: club.slug, name: club.name, role: club.role }))
+      const logos = await clubLogoLinks()
+      return ((data ?? []) as MyClub[]).map((club) => ({
+        club_id: club.club_id,
+        slug: club.slug,
+        name: club.name,
+        role: club.role,
+        logo_url: logos.get(club.slug) ?? null,
+      }))
     },
 
     async platformAccess(userId: string): Promise<'superadmin' | null> {
@@ -1985,7 +2071,8 @@ export const api = {
       const { data, error } = await supabase!.rpc('get_public_club', { p_slug: slug })
       if (error) throw error
       const row = Array.isArray(data) ? data[0] : data
-      return row ? { id: row.id, slug: row.slug, name: row.name } : null
+      if (!row) return null
+      return { id: row.id, slug: row.slug, name: row.name, logo_url: (await clubLogoLinks()).get(row.slug) ?? null }
     },
 
     async joinClub(userId: string, slug: string): Promise<string> {
@@ -2000,7 +2087,7 @@ export const api = {
     /** Every club taking bookings, for the public "Find a court" list. */
     async listPublicClubs(): Promise<PublicClubListing[]> {
       if (isDemoMode) return demoStore.publicClubs()
-      const [{ data, error }, covers, courtTypes] = await Promise.all([
+      const [{ data, error }, covers, courtTypes, logos] = await Promise.all([
         supabase!.rpc('list_public_clubs'),
         // Photos are extra: the list still shows, with sample pictures, if they cannot load.
         Promise.resolve(supabase!.rpc('list_public_club_covers')).then(
@@ -2014,6 +2101,7 @@ export const api = {
             : (rows ?? []) as { slug: string; indoor_courts: number | string | null; outdoor_courts: number | string | null }[],
           () => [],
         ),
+        clubLogoLinks(),
       ])
       if (error) throw error
       const coverBySlug = new Map(covers.map((row) => [row.slug, row.cover_photo]))
@@ -2025,6 +2113,7 @@ export const api = {
       return ((data ?? []) as PublicClubListing[]).map((row) => ({
         ...row,
         cover_photo: coverBySlug.get(row.slug) ? photoUrl(coverBySlug.get(row.slug)!) : null,
+        logo_url: logos.get(row.slug) ?? null,
         indoor_courts: count(typesBySlug.get(row.slug)?.indoor_courts),
         outdoor_courts: count(typesBySlug.get(row.slug)?.outdoor_courts),
         venue_count: Number(row.venue_count),
@@ -2043,6 +2132,7 @@ export const api = {
       const detail = data as PublicClubDetail
       return {
         ...detail,
+        logo_url: (await clubLogoLinks()).get(detail.slug) ?? null,
         venues: detail.venues.map((venue) => ({
           ...venue,
           cover_photo: venue.cover_photo ? photoUrl(venue.cover_photo) : null,
@@ -2168,6 +2258,25 @@ export const api = {
     },
 
     // ---- Platform superadmin (every call is checked and audited in the database) ----
+
+    /** Logo links of the active clubs by slug, for the platform club list. Empty when they cannot load. */
+    async clubLogoLinks(): Promise<Record<string, string>> {
+      if (isDemoMode) return demoStore.clubLogoLinks()
+      return Object.fromEntries(await clubLogoLinks())
+    },
+
+    /** Sets (or, with a null file, removes) any club's logo. Platform accounts only; the change is audited. */
+    async platformSetClubLogo(clubId: string, file: File | null): Promise<{ url: string | null } & PictureCleanup> {
+      if (isDemoMode) return { url: demoStore.platformSetClubLogo(clubId, file ? await prepareClubLogoDataUrl(file) : null), fileLeftBehind: false }
+      const path = file ? await storeClubLogo(clubId, file) : null
+      const { data, error } = await supabase!.rpc('platform_set_club_logo', { p_club_id: clubId, p_path: path })
+      if (error) {
+        await deleteClubLogoFile(path)
+        throw error
+      }
+      const old = typeof data === 'string' && data !== path ? data : null
+      return { url: path ? clubLogoUrl(path) : null, fileLeftBehind: !(await deleteClubLogoFile(old)) }
+    },
 
     async platformClubs(): Promise<PlatformClub[]> {
       if (isDemoMode) return demoStore.platformClubs()

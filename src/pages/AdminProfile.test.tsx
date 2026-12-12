@@ -6,6 +6,8 @@ import type { AdminClubProfile, ClubAddon } from '../types'
 import { emptyClubProfile } from '../lib/clubProfile'
 import { AdminProfile } from './AdminProfile'
 
+const refreshAccess = vi.hoisted(() => vi.fn())
+
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
     user: { id: 'admin-1', email: 'admin@example.com', full_name: 'Ada Admin', role: 'admin', created_at: '2026-09-01T00:00:00.000Z' },
@@ -13,6 +15,7 @@ vi.mock('../context/AuthContext', () => ({
     clubs: [],
     switchClub: vi.fn(),
     signOut: vi.fn(),
+    refresh: refreshAccess,
   }),
 }))
 
@@ -32,6 +35,9 @@ vi.mock('../lib/api', () => ({
     removeClubPhoto: vi.fn(),
     unusedClubPictures: vi.fn(),
     deleteUnusedClubPictures: vi.fn(),
+    clubLogo: vi.fn(),
+    setClubLogo: vi.fn(),
+    removeClubLogo: vi.fn(),
   },
 }))
 
@@ -74,6 +80,10 @@ describe('AdminProfile', () => {
     vi.mocked(api.addClubPhoto).mockReset()
     vi.mocked(api.unusedClubPictures).mockReset().mockResolvedValue([])
     vi.mocked(api.deleteUnusedClubPictures).mockReset()
+    vi.mocked(api.clubLogo).mockReset().mockResolvedValue(null)
+    vi.mocked(api.setClubLogo).mockReset()
+    vi.mocked(api.removeClubLogo).mockReset()
+    refreshAccess.mockReset()
   })
 
   it('moves focus into a form when it opens, and back to its button when it closes', async () => {
@@ -307,5 +317,58 @@ describe('AdminProfile', () => {
     expect(await screen.findByText(/The business profile could not be loaded/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByLabelText('About your club')).toHaveValue('Six indoor courts.')
+  })
+
+  describe('club logo', () => {
+    it('shows the initials badge when the club has no logo, then saves a picked logo', async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.setClubLogo).mockResolvedValue({ url: 'https://example.test/logo.webp', fileLeftBehind: false })
+      renderPage()
+      const card = within(await screen.findByRole('region', { name: 'Club logo' }))
+      expect(await card.findByText('No logo yet. Players see your initials.')).toBeInTheDocument()
+      expect(card.queryByRole('button', { name: 'Remove logo' })).not.toBeInTheDocument()
+
+      const file = new File(['x'], 'logo.png', { type: 'image/png' })
+      await user.upload(card.getByLabelText('Upload logo'), file)
+
+      await waitFor(() => expect(api.setClubLogo).toHaveBeenCalledWith(file))
+      expect(await screen.findByText(/Logo saved/)).toBeInTheDocument()
+      expect(card.getByLabelText('Change logo')).toBeInTheDocument()
+      expect(card.getByRole('button', { name: 'Remove logo' })).toBeInTheDocument()
+      // The header badge reads the club list, which is reloaded.
+      expect(refreshAccess).toHaveBeenCalled()
+    })
+
+    it('shows the saved logo and removes it after a confirmation', async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.clubLogo).mockResolvedValue('https://example.test/logo.webp')
+      vi.mocked(api.removeClubLogo).mockResolvedValue({ fileLeftBehind: true })
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+      renderPage()
+      const card = within(await screen.findByRole('region', { name: 'Club logo' }))
+      expect(await card.findByText('This is how your logo looks in the app.')).toBeInTheDocument()
+
+      await user.click(card.getByRole('button', { name: 'Remove logo' }))
+      expect(api.removeClubLogo).not.toHaveBeenCalled()
+      await user.click(card.getByRole('button', { name: 'Remove logo' }))
+
+      await waitFor(() => expect(api.removeClubLogo).toHaveBeenCalledTimes(1))
+      expect(await screen.findByText(/Logo removed/)).toHaveTextContent('could not be deleted')
+      expect(await card.findByText('No logo yet. Players see your initials.')).toBeInTheDocument()
+      confirm.mockRestore()
+    })
+
+    it('says why a logo was refused and keeps the one it has', async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.clubLogo).mockResolvedValue('https://example.test/logo.webp')
+      vi.mocked(api.setClubLogo).mockRejectedValue(new Error('This picture is too small. Choose one at least 128 pixels wide and tall.'))
+      renderPage()
+      const card = within(await screen.findByRole('region', { name: 'Club logo' }))
+      await card.findByText('This is how your logo looks in the app.')
+      await user.upload(card.getByLabelText('Change logo'), new File(['x'], 'tiny.png', { type: 'image/png' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('too small')
+      expect(card.getByText('This is how your logo looks in the app.')).toBeInTheDocument()
+      expect(refreshAccess).not.toHaveBeenCalled()
+    })
   })
 })

@@ -1,9 +1,9 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MyClub, Role } from '../types'
-import { AppHeader, AppShell, BottomNav, ClubSwitcher, SideNav, SignOutButton } from './Shell'
+import { AppHeader, AppShell, BottomNav, ClubBadge, ClubSwitcher, SideNav, SignOutButton } from './Shell'
 
 const auth = vi.hoisted(() => ({
   clubs: [] as MyClub[],
@@ -349,5 +349,40 @@ describe('Log out confirmation', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(logout).toHaveFocus()
     expect(auth.signOut).not.toHaveBeenCalled()
+  })
+})
+
+describe('ClubBadge', () => {
+  it('shows the initials when the club has no logo', () => {
+    const { container } = render(<ClubBadge name="Rally Point Gensan" />)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container).toHaveTextContent('RG')
+  })
+
+  it('shows the logo in the same box, and is decorative because the name always sits beside it', () => {
+    const { container } = render(<ClubBadge name="Rally Point Gensan" size="large" logoUrl="https://cdn.example/logo.webp" />)
+    const image = container.querySelector('img')!
+    expect(image).toHaveAttribute('src', 'https://cdn.example/logo.webp')
+    expect(image).toHaveAttribute('alt', '')
+    expect(image).toHaveClass('w-11', 'h-11')
+    expect(container).not.toHaveTextContent('RG')
+  })
+
+  it('goes back to the initials when the logo cannot load', () => {
+    const { container } = render(<ClubBadge name="Rally Point Gensan" logoUrl="https://cdn.example/gone.webp" />)
+    fireEvent.error(container.querySelector('img')!)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container).toHaveTextContent('RG')
+  })
+
+  it('is what the app header shows for the active club', () => {
+    auth.role = 'admin'
+    auth.activeClub = { ...gensan, role: 'admin', logo_url: 'https://cdn.example/gensan.webp' }
+    const { container } = render(
+      <MemoryRouter>
+        <AppShell role="admin"><AppHeader title="Home" /></AppShell>
+      </MemoryRouter>,
+    )
+    expect(container.querySelector('img[src="https://cdn.example/gensan.webp"]')).not.toBeNull()
   })
 })

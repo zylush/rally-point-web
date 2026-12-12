@@ -150,6 +150,22 @@ describe('Find a court', () => {
     expect(screen.getByText('No clubs match. Try another name or city.')).toBeInTheDocument()
   })
 
+  it('shows a club logo on its card, the featured card and its club page, and nothing extra without one', async () => {
+    const logo = 'https://cdn.example/club-logos/gensan.webp'
+    vi.mocked(api.listPublicClubs).mockResolvedValue([clubs[0], { ...clubs[1], logo_url: logo }])
+    vi.mocked(api.publicClubDetail).mockResolvedValue({ ...davao, slug: 'rally-point-gensan', name: 'Rally Point Gensan', logo_url: logo })
+    const { container, unmount } = renderAt('/clubs')
+    await screen.findByRole('link', { name: /Rally Point Davao/ })
+    // Gensan has a logo (on its featured card and its list card); Davao has none, so no image and no extra badge.
+    await waitFor(() => expect(container.querySelectorAll(`img[src="${logo}"]`)).toHaveLength(2))
+    expect(within(screen.getByRole('link', { name: /Rally Point Davao/ })).queryByText('RD')).not.toBeInTheDocument()
+    unmount()
+
+    const page = renderAt('/clubs/rally-point-gensan')
+    await screen.findByRole('heading', { name: 'Rally Point Gensan' })
+    expect(page.container.querySelector(`img[src="${logo}"]`)).not.toBeNull()
+  })
+
   it("shows a club's venues and courts with member rates and out-of-service courts", async () => {
     renderAt('/clubs/rally-point-davao')
 

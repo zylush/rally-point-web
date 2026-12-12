@@ -13,6 +13,7 @@ import { AddonsCard } from './AdminProfileAddons'
 import { CoachesCard } from './AdminProfileCoaches'
 import { SaveButton, SectionTitle, TextArea, TextField } from './AdminProfileFields'
 import { GalleryCard } from './AdminProfileGallery'
+import { LogoCard } from './AdminProfileLogo'
 import { PaymentCard } from './AdminProfilePayment'
 import { UnusedPicturesCard } from './AdminProfileUnused'
 import { linkStyle, sentence, type Notice, type Run } from './adminProfileShared'
@@ -255,8 +256,9 @@ export function AdminProfile() {
             />
             <AddonsCard index={3} addons={data.addons} busy={busy} run={run} />
             <CoachesCard index={4} coaches={data.coaches} busy={busy} run={run} />
-            <GalleryCard index={5} gallery={data.gallery} busy={busy} run={run} />
-            <UnusedPicturesCard index={6} busy={busy} run={run} />
+            <LogoCard index={5} busy={busy} run={run} />
+            <GalleryCard index={6} gallery={data.gallery} busy={busy} run={run} />
+            <UnusedPicturesCard index={7} busy={busy} run={run} />
           </>
         )}
       </main>

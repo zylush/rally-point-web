@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Maximize2, RefreshCw } from 'lucide-react'
 import { LeaderboardView } from '../components/LeaderboardView'
 import { TournamentLiveView } from '../components/TournamentView'
-import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
+import { AppHeader, AppShell, ClubBadge, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
@@ -337,19 +337,22 @@ export function ScheduleBoard({
     <div className={tv ? 'min-h-screen bg-slate-950 text-white p-4 md:p-6' : 'safe-bottom px-4 pt-4 space-y-3'}>
       {tv ? (
         <header className="flex flex-wrap items-end justify-between gap-3 mb-4">
-          <div>
-            <p className="text-brand-200 text-xs font-semibold">
-              {club?.name ?? 'bRineLy'}
-              {tvVenueId ? ` · ${venues.find((venue) => venue.id === tvVenueId)?.name ?? ''}` : ''} · Live board
-            </p>
-            <h1 className="text-3xl md:text-4xl font-black mt-1">
-              {new Date(dateYmd + 'T12:00:00+08:00').toLocaleDateString('en-US', {
-                weekday: 'long',
-                month: 'long',
-                day: 'numeric',
-                timeZone: APP_TIME_ZONE,
-              })}
-            </h1>
+          <div className="flex items-center gap-3 md:gap-4">
+            {club?.logo_url ? <ClubBadge name={club.name} size="large" logoUrl={club.logo_url} /> : null}
+            <div>
+              <p className="text-brand-200 text-xs font-semibold">
+                {club?.name ?? 'bRineLy'}
+                {tvVenueId ? ` · ${venues.find((venue) => venue.id === tvVenueId)?.name ?? ''}` : ''} · Live board
+              </p>
+              <h1 className="text-3xl md:text-4xl font-black mt-1">
+                {new Date(dateYmd + 'T12:00:00+08:00').toLocaleDateString('en-US', {
+                  weekday: 'long',
+                  month: 'long',
+                  day: 'numeric',
+                  timeZone: APP_TIME_ZONE,
+                })}
+              </h1>
+            </div>
           </div>
           <div className="text-right">
             <p className="text-4xl md:text-5xl font-black tabular-nums">

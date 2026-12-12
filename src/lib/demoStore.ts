@@ -21,6 +21,7 @@ import { platformOperations } from './demo/platform'
 import { platformFeeOperations } from './demo/platformFees'
 import { manageBookingOperations } from './demo/manageBookings'
 import { hasOpenOwnerInvite, ownerOperations } from './demo/owners'
+import { clubLogoOperations } from './demo/clubLogo'
 import { demoCourtPhotos, demoVenueCover, photoOperations } from './demo/photos'
 import { clubProfileOperations, publicClubProfileFor } from './demo/clubProfile'
 import { coachingOperations } from './demo/coaching'
@@ -168,8 +169,11 @@ export const demoStore = {
   },
   /** Name and link of an active club, for join links and public boards. */
   publicClub(slug: string): PublicClub | null {
-    const club = activeClubBySlug(load(), slug)
-    return club ? { id: club.id, slug: club.slug, name: club.name } : null
+    const db = load()
+    const club = activeClubBySlug(db, slug)
+    if (!club) return null
+    const logo = db.clubLogos?.[club.id]
+    return { id: club.id, slug: club.slug, name: club.name, ...(logo ? { logo_url: logo } : {}) }
   },
   /** Mirrors public.get_public_club_booking_fee: flat service fee added to online bookings for an active club. */
   publicClubBookingFee(slug?: string | null): number {
@@ -220,6 +224,7 @@ export const demoStore = {
         return {
           slug: club.slug,
           name: club.name,
+          ...(db.clubLogos?.[club.id] ? { logo_url: db.clubLogos[club.id] } : {}),
           city: account?.city ?? null,
           address: account?.address ?? null,
           cities: [...new Set(cities)].sort(),
@@ -259,6 +264,7 @@ export const demoStore = {
     return {
       slug: club.slug,
       name: club.name,
+      ...(db.clubLogos?.[club.id] ? { logo_url: db.clubLogos[club.id] } : {}),
       city: account?.city ?? null,
       address: account?.address ?? null,
       venues: db.venues
@@ -490,6 +496,7 @@ export const demoStore = {
   ...manageBookingOperations,
   ...ownerOperations,
   ...photoOperations,
+  ...clubLogoOperations,
   ...clubProfileOperations,
   ...coachingOperations,
   ...analyticsOperations,

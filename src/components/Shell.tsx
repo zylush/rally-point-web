@@ -60,15 +60,28 @@ function ClubMark({ size }: { size: 'small' | 'large' }) {
   const { activeClub } = useAuth()
   const box = size === 'large' ? 'w-11 h-11' : 'w-8 h-8'
   if (!activeClub) return <BrinelyLogo variant="mark" className={`${box} object-contain`} />
-  return <ClubBadge name={activeClub.name} size={size} />
+  return <ClubBadge name={activeClub.name} size={size} logoUrl={activeClub.logo_url} />
 }
 
 /**
- * A club's initials badge, for any club by name (the sign-in dialog shows the club being
- * booked, which need not be the active one). Decorative: the club's name is always shown beside it.
+ * A club's badge, for any club by name (the sign-in dialog shows the club being booked, which need
+ * not be the active one): its uploaded logo, or initials when it has none or the logo cannot load.
+ * Decorative: the club's name is always shown beside it.
  */
-export function ClubBadge({ name, size = 'small' }: { name: string; size?: 'small' | 'large' }) {
+export function ClubBadge({ name, size = 'small', logoUrl }: { name: string; size?: 'small' | 'large'; logoUrl?: string | null }) {
   const box = size === 'large' ? 'w-11 h-11' : 'w-8 h-8'
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (logoUrl && failedUrl !== logoUrl) {
+    return (
+      <img
+        src={logoUrl}
+        alt=""
+        aria-hidden
+        onError={() => setFailedUrl(logoUrl)}
+        className={`${box} shrink-0 rounded-xl border border-line bg-white object-cover`}
+      />
+    )
+  }
   const words = name.split(/\s+/).filter(Boolean)
   const initials = `${words[0]?.[0] ?? ''}${words.length > 1 ? words[words.length - 1][0] : ''}`.toUpperCase()
   return (

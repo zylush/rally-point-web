@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { CourtSymbolsBackdrop } from './CourtSymbolsBackdrop'
-import { AppHeader, AppShell, SignOutButton } from './Shell'
+import { AppHeader, AppShell, ClubBadge, SignOutButton } from './Shell'
 import { SiteFooter } from './SiteFooter'
 import { SiteHeader } from './SiteHeader'
 
@@ -23,6 +23,7 @@ export function PublicFrame({
   heading = 'page',
   width = 'wide',
   back,
+  logoUrl,
   children,
 }: {
   title: string
@@ -31,6 +32,8 @@ export function PublicFrame({
   heading?: 'page' | 'none'
   width?: 'wide' | 'narrow'
   back?: ReactNode
+  /** A club's logo, shown beside the heading (a club page). Nothing shows without one. */
+  logoUrl?: string | null
   children: ReactNode
 }) {
   const { user } = useAuth()
@@ -59,8 +62,13 @@ export function PublicFrame({
           {heading === 'page' ? (
             <div className="pb-2">
               {back ? <div className="-mt-2 mb-1">{back}</div> : null}
-              <h1 className="text-heading-1 font-semibold text-ink">{title}</h1>
-              {subtitle ? <p className="mt-1 text-subtitle text-muted">{subtitle}</p> : null}
+              <div className="flex items-center gap-3">
+                {logoUrl ? <ClubBadge name={title} size="large" logoUrl={logoUrl} /> : null}
+                <div className="min-w-0">
+                  <h1 className="text-heading-1 font-semibold text-ink">{title}</h1>
+                  {subtitle ? <p className="mt-1 text-subtitle text-muted">{subtitle}</p> : null}
+                </div>
+              </div>
             </div>
           ) : back ? (
             <div>{back}</div>

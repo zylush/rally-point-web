@@ -85,10 +85,15 @@ export interface MyClub {
   slug: string
   name: string
   role: ClubRole
+  /** Public link to the club's logo; empty shows the initials badge. */
+  logo_url?: string | null
 }
 
 /** The only club fields shown before sign-in (join links, public TV board). */
-export type PublicClub = Pick<Club, 'id' | 'slug' | 'name'>
+export type PublicClub = Pick<Club, 'id' | 'slug' | 'name'> & {
+  /** Public link to the club's logo; empty shows the initials badge. */
+  logo_url?: string | null
+}
 
 export type ClubStatus = 'provisioning' | 'active' | 'suspended'
 
@@ -121,6 +126,8 @@ export interface PlatformClub {
   club_id: string
   slug: string
   name: string
+  /** The club's logo link; merged in from the logo list, which has active clubs only, so a club in setup shows none. */
+  logo_url?: string | null
   status: ClubStatus
   /** Retired percentage fee, kept at 0 since the flat booking fee. */
   commission_rate: number
@@ -403,6 +410,8 @@ export interface PublicClubListing {
   min_member_rate: number | null
   /** Photo for the club card (a location cover or a court photo); null shows a sample picture. */
   cover_photo?: string | null
+  /** Public link to the club's logo, when it has uploaded one. */
+  logo_url?: string | null
   /** In-service indoor and outdoor courts at active locations; courts with no type are in neither. */
   indoor_courts: number
   outdoor_courts: number
@@ -412,6 +421,8 @@ export interface PublicClubListing {
 export interface PublicClubDetail {
   slug: string
   name: string
+  /** Public link to the club's logo, when it has uploaded one. */
+  logo_url?: string | null
   city: string | null
   address: string | null
   venues: {

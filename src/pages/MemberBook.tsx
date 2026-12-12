@@ -579,6 +579,7 @@ export function MemberBook() {
   }, [routeClubSlug, days])
   const [dateYmd, setDateYmd] = useState(() => savedIntent?.dateYmd ?? days[0].ymd)
   const [clubName, setClubName] = useState<string | null>(null)
+  const [clubLogo, setClubLogo] = useState<string | null>(null)
   const [clubBookingFee, setClubBookingFee] = useState<number>(DEFAULT_BOOKING_FEE)
   const [venues, setVenues] = useState<Venue[]>([])
   // A club page can open this screen on one of its venues and courts.
@@ -749,6 +750,7 @@ export function MemberBook() {
               return
             }
             setClubName(detail.name)
+            setClubLogo(detail.logo_url ?? null)
             setClubBookingFee(fee)
             const publicVenues: Venue[] = detail.venues.map((v) => ({
               id: v.id,
@@ -1418,6 +1420,7 @@ export function MemberBook() {
           dialog
           bookingSummary={loginSummary}
           clubName={clubName ?? activeClub?.name}
+          clubLogoUrl={clubLogo ?? (!clubName || clubName === activeClub?.name ? activeClub?.logo_url : null)}
           clubSlug={routeClubSlug ?? activeClub?.slug}
           onClose={() => {
             setAuthDialogOpen(false)

@@ -616,9 +616,9 @@ describe('api live club context', () => {
   })
 
   it('loads the person\'s clubs, platform access and public club lookups through trusted RPCs', async () => {
-    expect(await api.myClubs('user-live')).toEqual([{ club_id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }])
+    expect(await api.myClubs('user-live')).toEqual([{ club_id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin', logo_url: null }])
     expect(await api.platformAccess('user-live')).toBe('superadmin')
-    expect(await api.publicClub('rally-point-gensan')).toEqual({ id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan' })
+    expect(await api.publicClub('rally-point-gensan')).toEqual({ id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan', logo_url: null })
     expect(await api.joinClub('user-live', 'rally-point-davao')).toBe('club-joined')
     expect(live.calls).toContainEqual({ table: 'rpc', op: 'get_public_club', args: [{ p_slug: 'rally-point-gensan' }] })
     expect(live.calls).toContainEqual({ table: 'rpc', op: 'join_club', args: [{ p_slug: 'rally-point-davao' }] })

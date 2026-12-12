@@ -86,4 +86,9 @@ export const releaseApprovals = Object.freeze({
   // staging passed (all checks, isolation 55/55, local build matches c5f7d40b695d791f5970949aafd06eb7)
   // and this manifest was shown: "yes".
   'lapsed-holds-20261212': '063289db7791dd33cf30c292cb846a5e7b9e1ef873c3258f28651e901cae00ad',
+  // Featured clubs (one migration). Owner, 2026-12-12, after the capture
+  // (staging-backup-20261212-featured-r1), the restore check and the dry run on a restored copy of
+  // staging passed (all checks, isolation 55/55, local build matches 25ca389b11e2645a7283643f98d81ea0)
+  // and this manifest was shown: "yes".
+  'featured-clubs-20261212': '1ad27312197bcdfd0307f571e9fe5244f8f041046f83c02436c9883eddccf8f1',
 })

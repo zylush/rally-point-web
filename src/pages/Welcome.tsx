@@ -6,10 +6,9 @@ import { ClubCard, ClubCardsLoading } from '../components/ClubCard'
 import { OwnersStrip } from '../components/OwnersStrip'
 import { Photo } from '../components/Photo'
 import { api } from '../lib/api'
-import { clubGrid, shortClubGrid } from '../lib/clubFormat'
+import { byFeaturedThenName, clubGrid, shortClubGrid } from '../lib/clubFormat'
 import { stagger } from '../lib/motion'
 import { HERO_PHOTO, stockSrc, stockSrcSet } from '../lib/stockPhotos'
-import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
 import { BOOKING_HOLD_MINUTES } from '../types'
 import type { PublicClubListing } from '../types'
 
@@ -25,20 +24,13 @@ const steps = [
   { title: 'The club confirms', body: 'Staff check the payment, and your booking shows as Booked.' },
 ]
 
-/** The default club first, then the rest by name. */
-function byDefaultThenName(a: PublicClubListing, b: PublicClubListing) {
-  if (a.slug === DEFAULT_CLUB_SLUG && b.slug !== DEFAULT_CLUB_SLUG) return -1
-  if (b.slug === DEFAULT_CLUB_SLUG && a.slug !== DEFAULT_CLUB_SLUG) return 1
-  return a.name.localeCompare(b.name)
-}
-
 /** The visitor's landing page: search for a court, how booking works, a few clubs, and a pointer for owners. */
 export function WelcomePage() {
   return (
     <PublicFrame title={TITLE} heading="none">
       <Hero />
       <HowBookingWorks />
-      <FeaturedClubs />
+      <HomeClubs />
     </PublicFrame>
   )
 }
@@ -125,7 +117,8 @@ function HowBookingWorks() {
   )
 }
 
-function FeaturedClubs() {
+/** Three clubs: the superadmin's featured ones first, then the default club, then by name. */
+function HomeClubs() {
   const headingId = useId()
   const [clubs, setClubs] = useState<PublicClubListing[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -136,7 +129,7 @@ function FeaturedClubs() {
     api
       .listPublicClubs()
       .then((rows) => {
-        if (!cancelled) setClubs(rows.slice().sort(byDefaultThenName).slice(0, 3))
+        if (!cancelled) setClubs(rows.slice().sort(byFeaturedThenName).slice(0, 3))
       })
       .catch(() => {
         if (!cancelled) setFailed(true)

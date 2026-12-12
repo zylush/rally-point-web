@@ -22,6 +22,7 @@ import { platformFeeOperations } from './demo/platformFees'
 import { manageBookingOperations } from './demo/manageBookings'
 import { hasOpenOwnerInvite, ownerOperations } from './demo/owners'
 import { clubLogoOperations } from './demo/clubLogo'
+import { featuredClubOperations, featuredPlace } from './demo/featuredClubs'
 import { demoCourtPhotos, demoVenueCover, photoOperations } from './demo/photos'
 import { clubProfileOperations, publicClubProfileFor } from './demo/clubProfile'
 import { coachingOperations } from './demo/coaching'
@@ -225,6 +226,7 @@ export const demoStore = {
           slug: club.slug,
           name: club.name,
           ...(db.clubLogos?.[club.id] ? { logo_url: db.clubLogos[club.id] } : {}),
+          featured_place: featuredPlace(db, club.id),
           city: account?.city ?? null,
           address: account?.address ?? null,
           cities: [...new Set(cities)].sort(),
@@ -497,6 +499,7 @@ export const demoStore = {
   ...ownerOperations,
   ...photoOperations,
   ...clubLogoOperations,
+  ...featuredClubOperations,
   ...clubProfileOperations,
   ...coachingOperations,
   ...analyticsOperations,

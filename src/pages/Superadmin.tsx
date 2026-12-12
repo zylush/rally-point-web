@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { SuperadminBookings } from './SuperadminBookings'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  ArrowDown,
+  ArrowUp,
   Building2,
   ChevronDown,
   Clock3,
@@ -14,6 +16,7 @@ import {
   ReceiptText,
   RefreshCw,
   Search,
+  Star,
   TrendingUp,
   TriangleAlert,
   Users,
@@ -26,7 +29,7 @@ import { PlatformAnalyticsView } from './SuperadminAnalytics'
 import { SuperadminFeeBills } from './SuperadminFeeBills'
 import type { PlatformAnalytics } from '../lib/analytics'
 import { api, summarizePlatform } from '../lib/api'
-import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
+import { DEFAULT_CLUB_SLUG, MAX_FEATURED_CLUBS } from '../lib/tenant'
 import { callDayLabel, ownerCallTimeLabel } from '../lib/ownerRequests'
 import type {
   ClubOwnerInvite,
@@ -86,6 +89,8 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
   const [ledger, setLedger] = useState<PlatformCommission[]>([])
   const [actions, setActions] = useState<PlatformAction[]>([])
   const [supportSessions, setSupportSessions] = useState<SupportSession[]>([])
+  // Featured club ids in order. Null when they could not load; the rest of the portal still works.
+  const [featured, setFeatured] = useState<string[] | null>(null)
   const [ledgerClub, setLedgerClub] = useState('')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -103,7 +108,7 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
 
   const load = useCallback(async () => {
     try {
-      const [clubRows, ledgerRows, actionRows, sessionRows, requestRows, recentFigures, logoLinks] = await Promise.all([
+      const [clubRows, ledgerRows, actionRows, sessionRows, requestRows, recentFigures, logoLinks, featuredIds] = await Promise.all([
         api.platformClubs(),
         api.platformLedger(ledgerClub || null, 200),
         api.platformRecentActions(20),
@@ -112,8 +117,10 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
         section === 'overview' ? Promise.resolve().then(() => api.platformAnalytics(30)).catch(() => null) : Promise.resolve(null),
         // Logos are extra: the club list still shows, with initials, if they cannot load.
         Promise.resolve().then(() => api.clubLogoLinks()).catch(() => ({} as Record<string, string>)),
+        Promise.resolve().then(() => api.platformFeaturedClubs()).catch(() => null),
       ])
       setClubs(clubRows.map((club) => ({ ...club, logo_url: logoLinks[club.slug] ?? null })))
+      setFeatured(featuredIds)
       setLedger(ledgerRows)
       setActions(actionRows)
       setSupportSessions(sessionRows)
@@ -215,6 +222,7 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
         ) : section === 'clubs' ? (
           <ClubDirectory
             clubs={clubs}
+            featured={featured}
             openSession={supportSessions.find((session) => session.is_open) ?? null}
             createdSlug={createdSlug}
             onSetUp={() => setSetupDraft(emptyDraft())}
@@ -516,6 +524,12 @@ function describeAction(action: PlatformAction) {
       return `Added an admin to ${club}`
     case 'club.admin_revoke':
       return `Removed an admin from ${club}`
+    case 'club.feature':
+      return `Featured ${club}`
+    case 'club.unfeature':
+      return `Removed ${club} from the featured clubs`
+    case 'club.feature_move':
+      return `Moved ${club} to number ${to} in the featured clubs`
     case 'club.owner_invite':
       return `Invited the owner of ${club}`
     case 'club.owner_invite_cancel':
@@ -609,12 +623,15 @@ function isClubFilter(value: string | null): value is ClubFilter {
  */
 function ClubDirectory({
   clubs,
+  featured,
   openSession,
   createdSlug,
   onSetUp,
   run,
 }: {
   clubs: PlatformClub[]
+  /** Featured club ids in order; null when they could not load. */
+  featured: string[] | null
   openSession: SupportSession | null
   /** The link name of a club just set up here, opened so its admin can be added at once. */
   createdSlug: string | null
@@ -705,6 +722,8 @@ function ClubDirectory({
           <Plus size={18} aria-hidden /> Set up a club
         </button>
       </div>
+
+      <FeaturedClubsPanel clubs={clubs} featured={featured} run={run} />
 
       <section className="card min-w-0" aria-label="All clubs">
         <div className="space-y-3 border-b border-line p-4">
@@ -811,6 +830,7 @@ function ClubDirectory({
                 <ClubRow
                   key={club.club_id}
                   club={club}
+                  featured={featured}
                   expanded={expandedId === club.club_id}
                   supportSession={openSession?.club_id === club.club_id ? openSession : null}
                   onToggle={(row) => toggle(club.club_id, row)}
@@ -838,6 +858,108 @@ function ClubDirectory({
         ) : null}
       </section>
     </div>
+  )
+}
+
+/**
+ * The clubs players see first on Find a court and the home page, in order. Clubs are added from
+ * their own row in the list below; here they are put in order or taken out.
+ */
+function FeaturedClubsPanel({ clubs, featured, run }: { clubs: PlatformClub[]; featured: string[] | null; run: Run }) {
+  const [busy, setBusy] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const rows = (featured ?? []).map((id) => clubs.find((club) => club.club_id === id)).filter((club): club is PlatformClub => !!club)
+
+  // The buttons stay focusable while one works, so keyboard users keep their place in the list.
+  async function act(action: () => Promise<void>, success: string) {
+    if (busy) return false
+    setBusy(true)
+    const ok = (await run(action, success)) === null
+    setBusy(false)
+    return ok
+  }
+
+  return (
+    <section className="card space-y-3 p-4" aria-labelledby="featured-clubs-heading">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="featured-clubs-heading" ref={headingRef} tabIndex={-1} className="text-title font-semibold text-ink">
+          Featured clubs
+        </h2>
+        {featured ? (
+          <p className="text-status font-semibold text-muted">
+            {rows.length} of {MAX_FEATURED_CLUBS}
+          </p>
+        ) : null}
+      </div>
+      {featured === null ? (
+        <p className="text-body text-slate-700">Could not load the featured clubs. Press Refresh to try again.</p>
+      ) : (
+        <>
+          <p className="text-body text-slate-600">
+            Players see these first on Find a court and the home page. To add one, open a club below and press Feature this club.
+          </p>
+          {rows.length === 0 ? (
+            <p className="text-body font-semibold text-slate-700">No featured clubs. Players see only the full list.</p>
+          ) : (
+            <ol className="divide-y divide-line rounded-xl border border-line">
+              {rows.map((club, index) => {
+                const first = index === 0
+                const last = index === rows.length - 1
+                return (
+                  <li key={club.club_id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+                    <span className="w-5 shrink-0 text-right text-body font-semibold tabular-nums text-muted">{index + 1}</span>
+                    <span className="min-w-0 flex-1 basis-40">
+                      <span className="block text-body font-semibold text-ink">{club.name}</span>
+                      {club.status !== 'active' ? (
+                        <span className="block text-status text-amber-800">Hidden from players while {statusLabel[club.status].toLowerCase()}</span>
+                      ) : club.venue_count === 0 ? (
+                        <span className="block text-status text-amber-800">Hidden from players until it has a location</span>
+                      ) : null}
+                    </span>
+                    <span className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-compact min-w-12 px-3"
+                        aria-label={`Move ${club.name} up`}
+                        aria-disabled={first || busy}
+                        onClick={() => {
+                          if (!first) void act(() => api.moveFeaturedClub(club.club_id, true), `${club.name} moved up.`)
+                        }}
+                      >
+                        <ArrowUp size={18} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-compact min-w-12 px-3"
+                        aria-label={`Move ${club.name} down`}
+                        aria-disabled={last || busy}
+                        onClick={() => {
+                          if (!last) void act(() => api.moveFeaturedClub(club.club_id, false), `${club.name} moved down.`)
+                        }}
+                      >
+                        <ArrowDown size={18} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-compact"
+                        aria-label={`Remove ${club.name} from featured`}
+                        aria-disabled={busy}
+                        onClick={async () => {
+                          const ok = await act(() => api.setClubFeatured(club.club_id, false), `${club.name} is no longer featured.`)
+                          if (ok) headingRef.current?.focus()
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -893,12 +1015,14 @@ const clubRowGrid =
 
 function ClubRow({
   club,
+  featured,
   expanded,
   supportSession,
   onToggle,
   run,
 }: {
   club: PlatformClub
+  featured: string[] | null
   expanded: boolean
   supportSession: SupportSession | null
   onToggle: (row: HTMLElement) => void
@@ -974,14 +1098,24 @@ function ClubRow({
       </button>
       {expanded ? (
         <div id={detailId} className="border-t border-line bg-canvas px-4 pb-4 pt-3 sm:px-5">
-          <ClubCard club={club} supportSession={supportSession} run={run} />
+          <ClubCard club={club} featured={featured} supportSession={supportSession} run={run} />
         </div>
       ) : null}
     </li>
   )
 }
 
-function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSession: SupportSession | null; run: Run }) {
+function ClubCard({
+  club,
+  featured,
+  supportSession,
+  run,
+}: {
+  club: PlatformClub
+  featured: string[] | null
+  supportSession: SupportSession | null
+  run: Run
+}) {
   const [showSupport, setShowSupport] = useState(false)
   const [fee, setFee] = useState(String(club.booking_fee))
   // A reload can bring a fee another superadmin saved; show it instead of the old value.
@@ -997,6 +1131,9 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
   // A club in setup with no admin opens its admin section, since adding one is the next step.
   const [adminsStartOpen] = useState(() => club.status === 'provisioning' && club.admin_count === 0)
   const isDefault = club.slug === DEFAULT_CLUB_SLUG
+  const featuredPlace = featured ? featured.indexOf(club.club_id) + 1 : 0
+  const isFeatured = featuredPlace > 0
+  const featuredFull = !isFeatured && (featured?.length ?? 0) >= MAX_FEATURED_CLUBS
 
   const loadAdmins = useCallback(async () => {
     const [adminRows, inviteRows] = await Promise.all([
@@ -1101,6 +1238,40 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
           </button>
         </div>
       </div>
+
+      {featured ? (
+        <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+          <p className="min-w-0 flex-1 basis-60 text-body text-slate-600">
+            <span className="block font-semibold text-slate-800">Featured club</span>
+            {isFeatured
+              ? `Featured, number ${featuredPlace} of ${featured.length}.`
+              : club.status !== 'active'
+                ? 'Activate this club before featuring it.'
+                : featuredFull
+                  ? `${MAX_FEATURED_CLUBS} clubs are featured already. Remove one first.`
+                  : 'Not featured. Players see it in the full list.'}
+          </p>
+          {isFeatured ? (
+            <button
+              type="button"
+              className="btn-compact"
+              disabled={busy}
+              onClick={() => void act(() => api.setClubFeatured(club.club_id, false), `${club.name} is no longer featured.`)}
+            >
+              Remove from featured
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-compact"
+              disabled={busy || featuredFull || club.status !== 'active'}
+              onClick={() => void act(() => api.setClubFeatured(club.club_id, true), `${club.name} is now featured.`)}
+            >
+              <Star size={18} aria-hidden /> Feature this club
+            </button>
+          )}
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
         <form

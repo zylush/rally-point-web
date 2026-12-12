@@ -119,6 +119,22 @@ describe('Landing page', () => {
     expect(within(section).getByRole('link', { name: 'See all clubs' })).toHaveAttribute('href', '/clubs')
   })
 
+  it('puts the featured clubs first, in the chosen order', async () => {
+    vi.mocked(api.listPublicClubs).mockResolvedValue(
+      clubs.map((club) => ({ ...club, featured_place: club.slug === 'zamboanga-smash' ? 1 : club.slug === 'davao-paddle' ? 2 : null })),
+    )
+    renderWelcome()
+
+    const section = screen.getByRole('heading', { level: 2, name: 'Clubs on bRineLy' }).closest('section')!
+    await within(section).findByText('Zamboanga Smash')
+    const cards = within(section).getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/clubs/'))
+    expect(cards.map((card) => card.getAttribute('href'))).toEqual([
+      '/clubs/zamboanga-smash',
+      '/clubs/davao-paddle',
+      '/clubs/rally-point-gensan',
+    ])
+  })
+
   it('shows a loading status while clubs load', () => {
     vi.mocked(api.listPublicClubs).mockReturnValue(new Promise(() => {}))
     renderWelcome()

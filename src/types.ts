@@ -412,6 +412,8 @@ export interface PublicClubListing {
   cover_photo?: string | null
   /** Public link to the club's logo, when it has uploaded one. */
   logo_url?: string | null
+  /** Place among the clubs the platform superadmin features (1 is first); empty when not featured. */
+  featured_place?: number | null
   /** In-service indoor and outdoor courts at active locations; courts with no type are in neither. */
   indoor_courts: number
   outdoor_courts: number

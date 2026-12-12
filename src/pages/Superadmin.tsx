@@ -186,6 +186,9 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
       />
 
       <main className="safe-bottom app-content-rail space-y-4 px-4 pt-4">
+        {section === 'overview' ? (
+          <Link to="/superadmin/bookings" className="btn-secondary md:hidden!">Bookings</Link>
+        ) : null}
         {notice ? (
           <p
             role={notice.tone === 'error' ? 'alert' : 'status'}

@@ -86,6 +86,7 @@ describe('BottomNav', () => {
 
       expect(nav).toHaveClass('bottom-nav')
       expect(nav.firstElementChild).toHaveClass(`grid-cols-${expectedLinks.length}`)
+      expect(links.length).toBeLessThanOrEqual(6)
       expect(links).toHaveLength(expectedLinks.length)
       expectedLinks.forEach(([label, href], index) => {
         expect(links[index]).toHaveAccessibleName(label)
@@ -123,6 +124,22 @@ describe('BottomNav', () => {
         .getAllByRole('link')
         .filter((link) => link.hasAttribute('aria-current')),
     ).toHaveLength(1)
+  })
+})
+
+describe('SideNav', () => {
+  it('links staff to the bookings desk and member directory', () => {
+    render(<MemoryRouter><SideNav role="staff" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Bookings and payments' })).toHaveAttribute('href', '/staff/bookings')
+    expect(screen.getByRole('link', { name: 'Members' })).toHaveAttribute('href', '/staff/members')
+    expect(screen.queryByRole('link', { name: 'Bookings' })).not.toBeInTheDocument()
+  })
+
+  it.each(['admin', 'superadmin'] as const)('keeps the %s sidebar on its own booking routes', (role) => {
+    render(<MemoryRouter><SideNav role={role} /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Bookings' })).toHaveAttribute('href', `/${role}/bookings`)
+    expect(screen.queryByRole('link', { name: 'Bookings and payments' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument()
   })
 })
 

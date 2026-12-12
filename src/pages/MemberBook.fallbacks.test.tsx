@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Booking, CheckoutPaymentMethod, Court, Member, MyClub, Profile, PublicClubDetail, TimeSlot } from '../types'
 import { ymdLocal } from '../types'
 import { MemberBook } from './MemberBook'
@@ -602,7 +602,145 @@ describe('picking a time', () => {
   })
 })
 
+describe('checking a payment after the hold timer ends', () => {
+  beforeEach(async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    authState.user = memberUser
+    const today = ymdLocal(new Date())
+    apiMock.createBooking.mockResolvedValue({ ...held, start_at: `${today}T12:00:00+08:00`, end_at: `${today}T13:00:00+08:00` })
+    apiMock.myBooking.mockRejectedValue(new Error('offline'))
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderOwnClub()
+    await openCheckout(user)
+    await user.type(screen.getByRole('textbox'), REFERENCE)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60000) })
+  })
+
+  afterEach(() => { vi.useRealTimers() })
+
+  it('keeps the court and reference, hides payment actions and can leave safely', async () => {
+    expect(screen.getByRole('alert')).toHaveTextContent(/do not pay again/i)
+    expect(screen.getByText(/Court B/)).toBeInTheDocument()
+    expect(screen.getByText(REFERENCE)).toBeInTheDocument()
+    expect(screen.queryByText(/released|how to pay|change time|I.ve paid/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Back to your bookings/i }))
+    expect(screen.getByText('Your bookings')).toHaveFocus()
+    expect(screen.getByText(/Court B · /)).toBeInTheDocument()
+    expect(screen.getByText('Payment status unknown')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^12:00 PM/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/released|^continue to pay$/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue to payment' })).toBeDisabled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check status' })) })
+    expect(screen.getByText(REFERENCE)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/do not pay again/i)
+    expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+    expect(apiMock.submitBookingPayment).not.toHaveBeenCalled()
+  })
+
+  it('shares a slow check when the player leaves and comes straight back', async () => {
+    let finish!: (booking: Booking) => void
+    apiMock.myBooking.mockReturnValue(new Promise<Booking>((resolve) => { finish = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to your bookings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check status' }))
+    expect(apiMock.myBooking).toHaveBeenCalledTimes(2)
+    await act(async () => finish({ ...held, status: 'confirmed' }))
+    expect(screen.getByText('Booking confirmed')).toBeInTheDocument()
+    expect(apiMock.sendBookingConfirmationEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['sent', sent(), 'Waiting for the club to confirm'],
+    ['confirmed', { ...held, status: 'confirmed' }, 'Booking confirmed'],
+    ['expired', held, 'those hours were released'],
+    ['cancelled', { ...held, status: 'cancelled' }, 'those hours were released'],
+  ] as const)('checks again and shows the %s booking outcome', async (_, latest, result) => {
+    apiMock.myBooking.mockResolvedValue(latest)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check again' })) })
+    if (result === 'those hours were released') {
+      expect(screen.getByRole('alert')).toHaveTextContent(result)
+      expect(apiMock.releaseBookingHold).toHaveBeenCalledWith(held.id)
+    } else {
+      expect(screen.getByRole('heading', { name: result })).toHaveFocus()
+      expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+    }
+  })
+
+  it('retries online, on return to the tab and on a timer without overlapping checks', async () => {
+    expect(apiMock.myBooking).toHaveBeenCalledTimes(1)
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    expect(apiMock.myBooking).toHaveBeenCalledTimes(2)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(apiMock.myBooking).toHaveBeenCalledTimes(3)
+    apiMock.myBooking.mockReturnValueOnce(new Promise(() => {}))
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(apiMock.myBooking).toHaveBeenCalledTimes(4)
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeDisabled()
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(30000)
+    })
+    expect(apiMock.myBooking).toHaveBeenCalledTimes(4)
+    expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+  })
+})
+
 describe('checkout', () => {
+  it('stops retrying a lost submission on unmount and ignores a late result', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      authState.user = memberUser
+      apiMock.submitBookingPayment.mockRejectedValue(new Error('offline'))
+      apiMock.myBooking.mockRejectedValueOnce(new Error('offline'))
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const { unmount } = renderOwnClub()
+      await openCheckout(user)
+      await sendReference(user)
+      expect(await screen.findByRole('alert')).toHaveTextContent(/do not pay again/i)
+      let finish!: (booking: Booking) => void
+      apiMock.myBooking.mockReturnValueOnce(new Promise<Booking>((resolve) => { finish = resolve }))
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+      unmount()
+      finish({ ...held, status: 'cancelled' })
+      await vi.advanceTimersByTimeAsync(60000)
+      window.dispatchEvent(new Event('online'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(apiMock.myBooking).toHaveBeenCalledTimes(2)
+      expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not assume a missing booking means that payment failed', async () => {
+    authState.user = memberUser
+    apiMock.submitBookingPayment.mockRejectedValue(new Error('offline'))
+    apiMock.myBooking.mockResolvedValue(null)
+    const user = userEvent.setup()
+    renderOwnClub()
+    await openCheckout(user)
+    await sendReference(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not find this booking/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/do not pay again/i)
+    expect(screen.queryByText(/released|I.ve paid/i)).not.toBeInTheDocument()
+    expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+  })
+
+  it('keeps a duplicate reference refusal editable even if the follow-up check fails', async () => {
+    authState.user = memberUser
+    const refusal = 'This reference number was already used for another booking'
+    apiMock.submitBookingPayment.mockRejectedValue(new Error(refusal))
+    apiMock.myBooking.mockRejectedValue(new Error('offline'))
+    const user = userEvent.setup()
+    renderOwnClub()
+    await openCheckout(user)
+    await sendReference(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent(refusal)
+    expect(screen.getByRole('textbox')).toHaveValue(REFERENCE)
+    expect(screen.getByRole('button', { name: /I.ve paid/ })).toBeEnabled()
+  })
+
   it('shows the number to send to large, with a Copy number button', async () => {
     authState.user = memberUser
     const user = userEvent.setup()

@@ -540,12 +540,15 @@ describe('member booking and pass pages', () => {
     expect(screen.getByText('Checkout')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Change time/ })).toBeEnabled()
 
-    // When the booking cannot be checked either, the error still shows.
+    // A lost reply blocks another submission until the club shows an unpaid hold.
     apiMock.submitBookingPayment.mockRejectedValueOnce(new Error('Could not reach bRineLy. Check your connection and try again.'))
     apiMock.myBooking.mockRejectedValueOnce(new Error('offline'))
     await user.click(screen.getByRole('button', { name: /I.ve paid/ }))
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not reach bRineLy.'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/do not pay again/i))
+    expect(screen.queryByRole('button', { name: /I.ve paid/ })).not.toBeInTheDocument()
     expect(screen.getByText('Checkout')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(await screen.findByLabelText('GCash reference number')).toHaveValue(REFERENCE)
 
     // A reference the club refused as written is the player's to fix, so nothing else is asked.
     apiMock.myBooking.mockClear()
@@ -1098,7 +1101,8 @@ describe('member booking and pass pages', () => {
       await user.click(screen.getByRole('button', { name: /Continue/ }))
       await user.type(await screen.findByLabelText('GCash reference number'), REFERENCE)
       await user.click(screen.getByRole('button', { name: /I.ve paid/ }))
-      expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach bRineLy.')
+      expect(await screen.findByRole('alert')).toHaveTextContent(/do not pay again/i)
+      expect(screen.queryByRole('button', { name: /Change time/ })).not.toBeInTheDocument()
 
       // When the 15 minutes run out, the club has the payment after all.
       apiMock.myBooking.mockResolvedValue(sentBooking())
@@ -1112,7 +1116,7 @@ describe('member booking and pass pages', () => {
     }
   })
 
-  it('still lets the hours go when the time runs out and the booking cannot be checked', async () => {
+  it('keeps checkout when the time runs out and the booking cannot be checked', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
@@ -1123,8 +1127,11 @@ describe('member booking and pass pages', () => {
       await screen.findByText('Time left to pay')
 
       await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60000) })
-      expect(await screen.findByRole('alert')).toHaveTextContent('Your 15 minutes to pay ran out')
-      expect(apiMock.releaseBookingHold).toHaveBeenCalledWith(booking.id)
+      expect(await screen.findByRole('alert')).toHaveTextContent(/could not check your payment/i)
+      expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled()
+      expect(screen.queryByText(/released/i)).not.toBeInTheDocument()
+      expect(apiMock.myBooking).toHaveBeenCalledWith(booking.id)
+      expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

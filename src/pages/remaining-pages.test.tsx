@@ -315,6 +315,22 @@ describe('admin pages', () => {
     expect(screen.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
   })
 
+  it('counts every payment to check, with the overdue ones, and never a 0 it did not load', async () => {
+    const waiting = Array.from({ length: 101 }, (_, i) => ({ ...sentBooking(), id: `sent-${i}`, confirm_by: i < 3 ? '2026-01-01T00:00:00.000Z' : '2099-01-01T00:00:00.000Z' }))
+    apiMock.paymentsToConfirm.mockResolvedValue(waiting)
+    const view = render(<MemoryRouter><AdminHome /></MemoryRouter>)
+    expect(await screen.findByText('101 online payments to check')).toBeInTheDocument()
+    expect(screen.getByText('3 waiting longer than they should')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Payments to check.*101/ })).toBeInTheDocument()
+    view.unmount()
+
+    apiMock.paymentsToConfirm.mockRejectedValue(new Error('Offline'))
+    render(<MemoryRouter><AdminHome /></MemoryRouter>)
+    expect(await screen.findByRole('link', { name: /Payments to check\s*—/ })).toBeInTheDocument()
+    expect(screen.queryByText('Nothing needs you right now.')).not.toBeInTheDocument()
+    expect(screen.getByText('Payments to check could not load')).toBeInTheDocument()
+  })
+
   it('searches members and routes to the new-member form', async () => {
     const user = userEvent.setup()
     render(
@@ -490,13 +506,44 @@ describe('admin pages', () => {
     await user.click(screen.getByRole('button', { name: 'Register' }))
     expect(apiMock.createWalkIn).toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Check-in' }))
-    await user.clear(screen.getByPlaceholderText('Note'))
-    await user.type(screen.getByPlaceholderText('Note'), 'Ready to play')
+    await user.selectOptions(screen.getByLabelText('Member'), member.id)
+    await user.type(screen.getByLabelText('Note (optional)'), 'Ready to play')
     await user.click(screen.getByRole('button', { name: 'Confirm check-in' }))
     expect(apiMock.checkIn).toHaveBeenCalledWith(member.id, 'user_admin', 'Ready to play', venue.id)
     await user.click(screen.getByRole('button', { name: 'Playing' }))
     await user.click(screen.getByRole('button', { name: 'End' }))
     expect(apiMock.endSession).toHaveBeenCalled()
+  })
+
+  it('checks in only the member the desk picked, once, and keeps the note when it fails', async () => {
+    const user = userEvent.setup()
+    const save = deferred<never>()
+    apiMock.checkIn.mockReturnValueOnce(save.promise)
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await screen.findByText('Currently playing')
+    await user.click(screen.getByRole('button', { name: 'Check-in' }))
+    const pick = screen.getByLabelText('Member')
+    const confirm = screen.getByRole('button', { name: 'Confirm check-in' })
+    expect(pick).toHaveValue('')
+    expect(confirm).toBeDisabled()
+
+    await user.selectOptions(pick, member.id)
+    await user.type(screen.getByLabelText('Note (optional)'), 'Ready to play')
+    await user.dblClick(confirm)
+    expect(apiMock.checkIn).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Checking in…' })).toBeDisabled()
+
+    await act(async () => save.reject(new Error('Network is offline.')))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network is offline.')
+    expect(screen.getByLabelText('Note (optional)')).toHaveValue('Ready to play')
+    expect(pick).toHaveValue(member.id)
+
+    await user.click(screen.getByRole('button', { name: 'Confirm check-in' }))
+    expect(await screen.findByText('Checked in')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // The next person starts with nothing picked.
+    expect(pick).toHaveValue('')
+    expect(screen.getByLabelText('Note (optional)')).toHaveValue('')
   })
 
   it('shows why a floor walk-in was refused, keeps what was typed, and records nothing', async () => {
@@ -1458,7 +1505,7 @@ describe('schedule and booking desk pages', () => {
 
     await user.click(screen.getByRole('button', { name: 'Payment received' }))
     expect(apiMock.confirmBookingPayment).toHaveBeenCalledWith(booking.id)
-    expect(await screen.findByText('No payments waiting.')).toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'Payments to confirm' })).findByText('0 waiting')).toBeInTheDocument()
     await waitFor(() => expect(apiMock.listBookings).toHaveBeenCalledTimes(2))
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Venue' }), secondVenue.id)

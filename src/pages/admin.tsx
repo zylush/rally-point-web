@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Pencil, Plus, Search, UserPlus } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
@@ -328,8 +328,13 @@ export function AdminOps() {
 
 function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
   const { user } = useAuth()
-  const [selectedMemberId, setCheckMemberId] = useState('')
-  const checkMemberId = selectedMemberId || members.find((m) => m.status === 'active')?.id || ''
+  const [checkMemberId, setCheckMemberId] = useState('')
+  const activeMembers = members.filter((m) => m.status === 'active')
+  // A pick that is no longer on the list (another venue, a member put on hold) does not count.
+  const checkMember = activeMembers.find((m) => m.id === checkMemberId)
+  const [checkError, setCheckError] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const checkingRef = useRef(false)
   const [checkNote, setCheckNote] = useState('')
   const [wiName, setWiName] = useState('')
   const [wiPhone, setWiPhone] = useState('')
@@ -356,10 +361,22 @@ function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
 
   async function checkIn(e: FormEvent) {
     e.preventDefault()
-    if (venueId) await api.checkIn(checkMemberId, user?.id, checkNote || undefined, venueId)
-    else await api.checkIn(checkMemberId, user?.id, checkNote || undefined)
-    setMsg({ text: 'Checked in' })
-    setCheckNote('')
+    if (!checkMember || checkingRef.current) return
+    checkingRef.current = true
+    setChecking(true)
+    setCheckError(null)
+    try {
+      if (venueId) await api.checkIn(checkMember.id, user?.id, checkNote || undefined, venueId)
+      else await api.checkIn(checkMember.id, user?.id, checkNote || undefined)
+      setMsg({ text: 'Checked in' })
+      setCheckMemberId('')
+      setCheckNote('')
+    } catch (err) {
+      setCheckError(err instanceof Error && err.message ? err.message : 'Could not check in. Check your connection and try again.')
+    } finally {
+      checkingRef.current = false
+      setChecking(false)
+    }
   }
 
   return (
@@ -381,18 +398,24 @@ function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
 
       {tab === 'checkin' ? (
         <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={checkIn}>
-          <select className="input" value={checkMemberId} onChange={(e) => setCheckMemberId(e.target.value)}>
-            {members
-              .filter((m) => m.status === 'active')
-              .map((m) => (
+          <div>
+            <label className="label" htmlFor="admin-checkin-member">Member</label>
+            <select id="admin-checkin-member" className="input" required disabled={checking} value={checkMember?.id ?? ''} onChange={(e) => setCheckMemberId(e.target.value)}>
+              <option value="">Choose a member</option>
+              {activeMembers.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.full_name} ({m.member_code})
                 </option>
               ))}
-          </select>
-          <input className="input" placeholder="Note" value={checkNote} onChange={(e) => setCheckNote(e.target.value)} />
-          <button className="btn-primary max-sm:w-full" type="submit">
-            Confirm check-in
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="admin-checkin-note">Note (optional)</label>
+            <input id="admin-checkin-note" className="input" disabled={checking} value={checkNote} onChange={(e) => setCheckNote(e.target.value)} />
+          </div>
+          {checkError ? <p role="alert" className="text-sm font-semibold text-red-700">{checkError}</p> : null}
+          <button className="btn-primary max-sm:w-full" type="submit" disabled={!checkMember || checking} aria-busy={checking}>
+            {checking ? 'Checking in…' : 'Confirm check-in'}
           </button>
         </form>
       ) : null}

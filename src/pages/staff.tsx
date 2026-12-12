@@ -176,7 +176,7 @@ export function StaffHome() {
             Bookings and payments
             {waiting !== null ? (
               <span role="status" className="text-body">
-                {waiting === 100 ? '100+' : waiting} online {waiting === 1 ? 'payment' : 'payments'} waiting
+                {waiting} online {waiting === 1 ? 'payment' : 'payments'} waiting
               </span>
             ) : null}
           </Link>

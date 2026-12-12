@@ -280,6 +280,11 @@ body {
   border: 1px solid var(--color-field);
 }
 
+/* The main button of a choice that takes something away: cancelling, rejecting. */
+.btn-primary-danger {
+  background: var(--color-danger);
+}
+
 .btn-compact-danger {
   color: var(--color-danger);
   border-color: #f87171;
@@ -673,6 +678,10 @@ button {
   .btn-compact:not(:disabled):not(.btn-compact-danger):hover {
     background-color: var(--color-brand-50);
     border-color: var(--color-brand-400);
+  }
+
+  .btn-primary-danger:not(:disabled):hover {
+    background-color: #991b1b;
   }
 
   .btn-compact-danger:not(:disabled):hover {

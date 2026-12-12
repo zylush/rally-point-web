@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { CheckCircle2, Loader2, RefreshCw, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Loader2, XCircle } from 'lucide-react'
+import { QueueHeader } from './QueueHeader'
 import { LoadingShapes, SkeletonLine } from './Skeleton'
 import { MemberAvatar } from './MemberIdentity'
 import { api } from '../lib/api'
@@ -111,7 +112,7 @@ function DecidedRequests() {
 
 /**
  * Players asking the active club for a membership. Staff and admins approve one once the
- * player has paid at the desk or by the club's own GCash (the app takes no payment): they
+ * player has paid at the desk or by online payment to the club (the app takes no payment): they
  * choose the plan and enter the amount received, which starts or extends the membership
  * 30 days. Or they decline it with a reason the player sees.
  */
@@ -274,50 +275,55 @@ export function MembershipRequests({ staffId }: { staffId?: string }) {
     )
   }
 
+  const compact = !rows?.length
+  const decidedToggle = {
+    'aria-expanded': showDecided,
+    'aria-controls': 'membership-requests-decided',
+    onClick: () => setShowDecided((value) => !value),
+  }
+
   return (
-    <section className="enter-rise card p-4 space-y-3" aria-labelledby="membership-requests-title">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 ref={heading} id="membership-requests-title" tabIndex={-1} className="text-title font-extrabold text-slate-900 outline-none">
-            Membership requests
-          </h2>
-          {rows && rows.length > 0 ? <p className="text-sm font-semibold text-slate-700">{rows.length} waiting</p> : null}
-        </div>
-        <button
-          type="button"
-          onClick={() => void load(true)}
-          disabled={refreshing}
-          aria-busy={refreshing}
-          className="btn-compact shrink-0"
-        >
-          <RefreshCw size={16} aria-hidden className={refreshing ? 'animate-spin' : undefined} />
-          {refreshing ? 'Refreshing…' : 'Refresh'}
-        </button>
-      </div>
-      <p className="text-sm text-slate-600">
-        Approve once the player has paid you at the desk or by the club&apos;s GCash. Approving adds 30 days and turns on the member rate.
-      </p>
+    <section className={`enter-rise card px-4 ${compact ? 'py-2' : 'py-4'}`} aria-labelledby="membership-requests-title">
+      <QueueHeader
+        id="membership-requests-title"
+        title="Membership requests"
+        headingRef={heading}
+        count={rows ? rows.length : null}
+        failed={loadError != null}
+        loadingLabel="Loading membership requests…"
+        compact={compact}
+        refreshing={refreshing}
+        onRefresh={() => void load(true)}
+      >
+        {compact ? (
+          <button type="button" className="btn-compact" {...decidedToggle}>
+            <span className="max-sm:sr-only">{showDecided ? 'Hide recently decided' : 'Show recently decided'}</span>
+            <ChevronDown size={18} aria-hidden className={showDecided ? 'rotate-180' : undefined} />
+          </button>
+        ) : null}
+      </QueueHeader>
+      {rows?.length ? (
+        <p className="mt-2 max-w-[70ch] text-sm text-slate-600">
+          Approve once the player has paid you at the desk or by online payment. Approving adds 30 days and turns on the member rate.
+        </p>
+      ) : null}
 
       <div role="status" aria-live="polite">
         {decision ? (
-          <p className="rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm font-semibold text-brand-900">{decision}</p>
+          <p className="my-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm font-semibold text-brand-900">{decision}</p>
         ) : null}
       </div>
 
       {goneNotice ? (
-        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{goneNotice}</p>
+        <p role="alert" className="my-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{goneNotice}</p>
       ) : null}
 
       {loadError ? (
-        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{loadError}</p>
+        <p role="alert" className="my-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{loadError}</p>
       ) : null}
 
-      {rows == null ? (
-        loadError ? null : <RequestsLoading />
-      ) : rows.length === 0 ? (
-        <p className="rounded-xl bg-slate-50 p-3 text-body text-slate-700">No membership requests waiting.</p>
-      ) : (
-        <ul className="space-y-3">
+      {rows?.length ? (
+        <ul className="mt-3 space-y-3">
           {rows.map((r) => {
             const titleId = `mreq-${r.id}-title`
             const amountId = `mreq-${r.id}-amount`
@@ -443,7 +449,7 @@ export function MembershipRequests({ staffId }: { staffId?: string }) {
                         type="submit"
                         disabled={isBusy || !staffId}
                         aria-busy={isBusy}
-                        className="inline-flex min-h-[52px] max-sm:w-full sm:min-h-[48px] sm:min-w-[144px] items-center justify-center gap-2 rounded-2xl bg-red-700 px-4 text-base font-extrabold text-white disabled:opacity-60"
+                        className="btn-primary btn-primary-danger max-sm:w-full"
                       >
                         {isBusy ? (
                           <>
@@ -482,20 +488,25 @@ export function MembershipRequests({ staffId }: { staffId?: string }) {
             )
           })}
         </ul>
-      )}
+      ) : null}
 
-      <div className="border-t border-slate-200 pt-3">
-        <button
-          type="button"
-          className="inline-flex min-h-12 items-center px-1 text-body font-bold text-brand-800 underline underline-offset-4"
-          aria-expanded={showDecided}
-          aria-controls="membership-requests-decided"
-          onClick={() => setShowDecided((value) => !value)}
-        >
-          {showDecided ? 'Hide recently decided' : 'Show recently decided'}
-        </button>
-        <div id="membership-requests-decided" className={showDecided ? 'mt-2' : undefined}>
-          {showDecided ? <DecidedRequests key={decidedVersion} /> : null}
+      <div className={compact ? undefined : 'mt-3 border-t border-slate-200 pt-3'}>
+        {compact ? null : (
+          <button
+            type="button"
+            className="inline-flex min-h-12 items-center px-1 text-body font-bold text-brand-800 underline underline-offset-4"
+            {...decidedToggle}
+          >
+            {showDecided ? 'Hide recently decided' : 'Show recently decided'}
+          </button>
+        )}
+        <div id="membership-requests-decided" className={showDecided ? 'my-2' : undefined}>
+          {showDecided ? (
+            <>
+              <h3 className="mb-2 text-body font-bold text-slate-700 sm:sr-only">Recently decided</h3>
+              <DecidedRequests key={decidedVersion} />
+            </>
+          ) : null}
         </div>
       </div>
     </section>

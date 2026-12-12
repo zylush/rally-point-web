@@ -99,6 +99,15 @@ describe('StaffHome', () => {
     expect(home.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
   })
 
+  it.each([100, 101])('shows the exact count for %i waiting payments', async (count) => {
+    vi.mocked(api.paymentsToConfirm).mockResolvedValue(Array.from({ length: count }, (_, i) => ({
+      id: `booking-${i}`, court_id: 'court_a', member_id: mia.id, status: 'pending_payment' as const,
+      start_at: '2026-08-12T18:00:00Z', end_at: '2026-08-12T19:00:00Z', hours: 1, amount: 500, created_at: '2026-08-12T17:00:00Z',
+    })))
+    render(<MemoryRouter><StaffHome /></MemoryRouter>)
+    expect(await screen.findByText(`${count} online payments waiting`)).toBeInTheDocument()
+  })
+
   it('keeps the payments link without a false zero when the count fails', async () => {
     vi.mocked(api.paymentsToConfirm).mockRejectedValue(new Error('Timed out'))
     vi.mocked(api.coachMyProfiles).mockRejectedValue(new Error('Offline'))

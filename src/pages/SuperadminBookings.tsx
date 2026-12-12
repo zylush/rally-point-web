@@ -32,7 +32,7 @@ export function SuperadminBookings() {
     <div className="space-y-3">
       <section className="card p-3">
         <label className="label" htmlFor="superadmin-bookings-club">Club</label>
-        <select id="superadmin-bookings-club" className="input" value={clubId} onChange={(e) => setClubId(e.target.value)}>
+        <select id="superadmin-bookings-club" className="input sm:max-w-[400px]" value={clubId} onChange={(e) => setClubId(e.target.value)}>
           {clubs.map((club) => <option key={club.club_id} value={club.club_id}>{club.name}</option>)}
         </select>
       </section>

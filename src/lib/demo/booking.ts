@@ -3,6 +3,7 @@ import {
   BOOKING_HOLD_MINUTES, BOOKING_WINDOW_DAYS, clubConfirmDeadline, DEFAULT_BOOKING_FEE, MAX_PAYMENTS_WAITING,
   courtRateFor, fmtDateTime, localRangeISO, timeSlot, venueHours, ymdLocal,
 } from '../../types'
+import { byPaymentDeadline } from '../paymentDeadline'
 import { makePaymentRef } from '../payments'
 import { activeClubId, clubRoleFor } from './access'
 import { hydrateBooking, isSlotFree, todayISO, uid } from './common'
@@ -326,14 +327,14 @@ export const bookingOperations = {
     if (!b) return null
     return ownBooking(db, bookingId) || canWorkDesk(db, b) ? hydrateBooking(db, b) : null
   },
-  /** Payments players have sent that the club has not checked yet, oldest first. */
+  /** Payments players have sent that the club has not checked yet, the one to answer first at the top. */
   paymentsToConfirm(venueId?: string): Booking[] {
     const db = load()
     const clubId = activeClubId(db)
     return db.bookings
       .filter((b) => b.club_id === clubId && b.status === 'pending_payment' && !!b.payment_submitted_at
         && (!venueId || b.venue_id === venueId))
-      .sort((a, b) => (a.payment_submitted_at ?? '').localeCompare(b.payment_submitted_at ?? ''))
+      .sort(byPaymentDeadline)
       .map((b) => hydrateBooking(db, b))
   },
   /** Mirrors staff_confirm_booking_payment: the club found the player's GCash payment, so the hours are booked. */

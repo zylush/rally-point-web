@@ -15,11 +15,11 @@ type DeskRole = 'staff' | 'admin'
 type VenueSelection = { role: DeskRole; venues: Venue[]; venueId: string; requestId: number }
 type BookingResult = { role: DeskRole; venueId: string; requestId: number; rows: Booking[]; error: string | null }
 
-/** Shaped like the booking list: a `p-2` card of rows with court and member, time and amount. */
+/** Shaped like the booking list: rows with court and member, time and amount. */
 function BookingsLoading() {
   return (
     <LoadingShapes label="Loading bookings…">
-      <div className="card p-2" aria-hidden>
+      <div aria-hidden>
         {[0, 1, 2, 3].map((key) => (
           <div key={key} className="list-row px-2">
             <div className="min-w-0 flex-1">
@@ -38,7 +38,7 @@ function BookingsLoading() {
 function deskStatusWord(b: Booking) {
   if (b.status === 'pending_payment') {
     const state = checkoutState(b)
-    if (state === 'awaiting_confirmation') return 'GCash payment sent: check it above'
+    if (state === 'awaiting_confirmation') return 'Online payment sent: check it above'
     if (state === 'released') return 'Time to pay ran out'
     return b.hold_expires_at ? 'Held while the player pays' : 'Unpaid'
   }
@@ -61,6 +61,8 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
   const loading = !error && (!currentSelection || (venueId !== '' && !currentResult))
   const rows = currentResult?.rows ?? []
   const clubId = getActiveClubId()
+  const venueName = currentSelection?.venues.find((venue) => venue.id === venueId)?.name
+  const historyTitle = `Booking history${venueName ? ` · ${venueName}` : ''}`
 
   useEffect(() => {
     let active = true
@@ -92,18 +94,57 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
     return () => { active = false }
   }, [role, venueId, requestId])
 
+  const history = loading ? (
+    <BookingsLoading />
+  ) : rows.length === 0 ? (
+    <p className="py-2 text-sm text-slate-600">No online bookings yet.</p>
+  ) : (
+    <div>
+      {rows.map((b) => {
+        const fees = bookingFeeBreakdown(b)
+        return (
+        <div key={b.id} className="list-row px-2">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-sm truncate">
+              {b.court?.name ?? 'Court'} · {b.member?.full_name ?? 'Member'}
+            </p>
+            <p className="text-xs text-slate-400">
+              {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)} ·{' '}
+              <span className={b.status === 'confirmed' ? 'font-semibold text-brand-800' : undefined}>
+                {b.status === 'confirmed'
+                  ? `Booked · ${b.hours} ${b.hours === 1 ? 'hour' : 'hours'} (no refund)`
+                  : `${deskStatusWord(b)} · ${b.hours}h`}
+              </span>
+              {b.payment_method ? ` · ${b.payment_method}` : ''}
+            </p>
+            {fees.serviceFee > 0 ? (
+              <p className="mt-0.5 text-caption tabular-nums text-slate-600">
+                Club receives {peso(fees.courtFee)} · Service fee {peso(fees.serviceFee)}
+              </p>
+            ) : null}
+            {b.payment_ref ? (
+              <p className="text-[10px] font-mono text-slate-400 mt-0.5">{b.payment_ref}</p>
+            ) : null}
+          </div>
+          <p className="font-bold text-sm whitespace-nowrap">{peso(b.amount)}{!isDemoMode ? ' recorded' : ''}</p>
+        </div>
+        )
+      })}
+    </div>
+  )
+
   return (
     <AppShell role={role as Role}>
       <AppHeader
         title="Online bookings"
-        subtitle="Confirm GCash payments and memberships, and see player bookings"
+        subtitle="Confirm online payments and memberships, and see player bookings"
         right={<SignOutButton />}
       />
       <main className="safe-bottom px-4 pt-4 space-y-3">
         {currentSelection && currentSelection.venues.length > 1 ? (
           <section className="enter-rise card p-3">
             <label className="label" htmlFor="bookings-venue">Venue</label>
-            <select id="bookings-venue" className="input" value={venueId} onChange={(event) => {
+            <select id="bookings-venue" className="input sm:max-w-[400px]" value={venueId} onChange={(event) => {
               const nextVenueId = event.target.value
               setSelection((current) => current?.role === role && current.venues.some((venue) => venue.id === nextVenueId)
                 ? { ...current, venueId: nextVenueId, requestId: current.requestId + 1 } : current)
@@ -123,45 +164,19 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
         {/* Club-wide, not per venue: players ask the club for a membership, and the desk approves once they have paid. */}
         <MembershipRequests staffId={user?.id} />
         {/* Admins only: phone bookings, mark paid, change and cancel (the database checks the role). */}
-        {role === 'admin' && clubId ? <ManageBookings clubId={clubId} mode="admin" /> : null}
-        {loading ? (
-          <BookingsLoading />
-        ) : error ? (
-          <section className="enter-rise card p-4 text-sm text-red-600">{error}</section>
-        ) : rows.length === 0 ? (
-          <section className="enter-rise card p-4 text-sm text-slate-500">No online bookings yet.</section>
+        {role === 'admin' && clubId ? <ManageBookings clubId={clubId} mode="admin" reloadKey={requestId} /> : null}
+        {error ? (
+          <section role="alert" className="enter-rise card p-4 text-sm text-red-700">{error}</section>
+        ) : role === 'admin' ? (
+          // Closed at first: admins work from "Manage bookings" above, which lists the same bookings.
+          <details className="enter-rise card px-4">
+            <summary className="disclosure-summary"><h2 className="text-subtitle font-extrabold">{historyTitle}</h2></summary>
+            {history}
+          </details>
         ) : (
-          <section className="enter-rise card p-2">
-            {rows.map((b) => {
-              const fees = bookingFeeBreakdown(b)
-              return (
-              <div key={b.id} className="list-row px-2">
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-sm truncate">
-                    {b.court?.name ?? 'Court'} · {b.member?.full_name ?? 'Member'}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    {fmtDateTime(b.start_at)} – {fmtTime(b.end_at)} ·{' '}
-                    <span className={b.status === 'confirmed' ? 'font-semibold text-brand-800' : undefined}>
-                      {b.status === 'confirmed'
-                        ? `Booked · ${b.hours} ${b.hours === 1 ? 'hour' : 'hours'} (no refund)`
-                        : `${deskStatusWord(b)} · ${b.hours}h`}
-                    </span>
-                    {b.payment_method ? ` · ${b.payment_method}` : ''}
-                  </p>
-                  {fees.serviceFee > 0 ? (
-                    <p className="mt-0.5 text-caption tabular-nums text-slate-600">
-                      Club receives {peso(fees.courtFee)} · Service fee {peso(fees.serviceFee)}
-                    </p>
-                  ) : null}
-                  {b.payment_ref ? (
-                    <p className="text-[10px] font-mono text-slate-400 mt-0.5">{b.payment_ref}</p>
-                  ) : null}
-                </div>
-                <p className="font-bold text-sm whitespace-nowrap">{peso(b.amount)}{!isDemoMode ? ' recorded' : ''}</p>
-              </div>
-              )
-            })}
+          <section className="enter-rise card px-4 py-3" aria-labelledby="booking-history-title">
+            <h2 id="booking-history-title" className="text-title font-extrabold">{historyTitle}</h2>
+            {history}
           </section>
         )}
       </main>

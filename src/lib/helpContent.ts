@@ -1,30 +1,31 @@
+import { BOOKING_HOLD_MINUTES, CONFIRM_PAYMENT_HOURS } from '../types'
 import type { Role } from '../types'
 
 export const helpFaqs = [
   {
     question: 'How do I book a court?',
     answer:
-      'Open Book from the menu, choose a date, court, and time, then complete payment. Your booking is confirmed after payment.',
+      `Open Find a court, choose a club and pick your court and hours. Your hours are held for ${BOOKING_HOLD_MINUTES} minutes while you pay the club and send the payment reference number. The club has up to ${CONFIRM_PAYMENT_HOURS} hours, and never past your court time, to check it. Then your booking shows as Booked. Bookings are non-refundable.`,
   },
   {
     question: 'How do I check in?',
     answer:
-      'Show your My QR code to staff when you arrive. Staff can also look you up by member ID.',
+      'Open My QR in your account menu and show the code to staff when you arrive. Each code works only at its own club. Staff can also look you up by your ID number.',
   },
   {
     question: 'Can I cancel or change a booking?',
     answer:
-      'Bookings made on bRineLy are final: they cannot be cancelled or refunded. If something comes up, contact the club as soon as possible.',
+      'You cannot cancel or change a booking yourself, and bookings are non-refundable. If something comes up, contact the club as soon as possible.',
   },
   {
     question: 'How do I renew my membership?',
     answer:
-      'Open Account and choose Renew membership (or Become a member) for your club. Pay at the front desk or by the club\'s GCash, and staff will confirm it.',
+      'Open Account and choose Renew membership (or Become a member) for your club. Pay the club at the front desk or by online payment, and staff will confirm it.',
   },
   {
     question: 'What are the club hours?',
     answer:
-      'Courts can be booked any time, 24 hours a day, every day (Philippine time). A booking ends by midnight. Availability can change during events and maintenance.',
+      'Each location sets its own opening hours. Open Find a court and choose the club to see them, in Philippine time. Check them before you book.',
   },
 ] as const
 
@@ -32,7 +33,7 @@ type HelpAction = { label: string; to: string }
 
 // Members get the same answers as the login page, plus a link where one helps.
 const memberActions: Partial<Record<(typeof helpFaqs)[number]['question'], HelpAction>> = {
-  'How do I book a court?': { label: 'Go to Book', to: '/member/book' },
+  'How do I book a court?': { label: 'Find a court', to: '/clubs' },
   'How do I check in?': { label: 'Open My QR', to: '/member/pass' },
   'How do I renew my membership?': { label: 'Open Account', to: '/member' },
 }

@@ -16,10 +16,14 @@ import { fmtDateTime, qrPayload } from '../types'
 function PassLoading() {
   return (
     <LoadingShapes label="Loading your QR codes…">
-      <div className="card p-6 flex flex-col items-center space-y-3" aria-hidden>
-        <SkeletonLine className="w-36" />
-        <SkeletonLine size="heading" className="w-3/5" />
-        <SkeletonLine size="subtitle" className="w-28" />
+      <div className="card mx-auto flex max-w-[460px] flex-col items-center gap-3 p-4" aria-hidden>
+        <div className="flex w-full items-center gap-3">
+          <SkeletonBlock className="h-14 w-14 shrink-0 rounded-2xl!" />
+          <div className="flex-1 space-y-2">
+            <SkeletonLine size="subtitle" className="w-3/5" />
+            <SkeletonLine className="w-28" />
+          </div>
+        </div>
         <SkeletonBlock className="h-[226px] w-[226px] rounded-2xl!" />
         <SkeletonLine size="caption" className="w-4/5" />
       </div>
@@ -149,21 +153,23 @@ function PassCard({ pass, labelledBy }: { pass: Pass; labelledBy?: string }) {
       id="pass-panel"
       role={labelledBy ? 'tabpanel' : undefined}
       aria-labelledby={labelledBy}
-      className="enter-rise card p-6 flex flex-col items-center text-center space-y-3"
+      className="enter-rise card mx-auto flex max-w-[460px] flex-col items-center gap-3 p-4"
     >
-      <p className="text-subtitle font-bold text-brand-800">{pass.club_name}</p>
-      <MemberAvatar name={pass.full_name} photoUrl={user?.photo_path ? memberPhotoUrl(user.photo_path) : null} size="lg" />
-      <div>
-        <p className="font-extrabold text-2xl break-words">{pass.full_name}</p>
-        {user?.nickname ? <p className="text-body text-slate-700">“{user.nickname}”</p> : null}
+      {/* Who it is in one compact block, so the code below shows without scrolling on a phone. */}
+      <div className="flex w-full items-center gap-3">
+        <MemberAvatar name={pass.full_name} photoUrl={user?.photo_path ? memberPhotoUrl(user.photo_path) : null} />
+        <div className="min-w-0 flex-1">
+          <p className="text-title font-semibold break-words">{pass.full_name}</p>
+          {user?.nickname ? <p className="text-body text-muted">“{user.nickname}”</p> : null}
+          <p className="font-mono text-subtitle font-semibold text-brand-800">{pass.member_code}</p>
+        </div>
       </div>
-      <p className="font-mono text-base text-brand-800 font-bold">{pass.member_code}</p>
       <span className={`pill ${passToneClass[status.tone]}`}>{status.label}</span>
       {pending ? <p className="text-body text-amber-900">Membership request waiting for staff</p> : null}
-      <div className="rounded-2xl border border-slate-100 bg-white p-3 inline-flex items-center justify-center shadow-xs">
+      <div className="rounded-2xl border border-line bg-white p-3 inline-flex items-center justify-center">
         <QRCodeSVG role="img" value={payload} size={200} level="M" aria-label={`Check-in QR code for ${pass.club_name}`} />
       </div>
-      <p className="text-base text-slate-600">Works only at {pass.club_name}. Staff can scan it, or type your ID number.</p>
+      <p className="text-center text-subtitle text-muted">Works only at {pass.club_name}. Staff can scan it, or type your ID number.</p>
     </section>
   )
 }

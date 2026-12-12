@@ -6,22 +6,25 @@ import { ClubCard, ClubCardsLoading } from '../components/ClubCard'
 import { OwnersStrip } from '../components/OwnersStrip'
 import { Photo } from '../components/Photo'
 import { api } from '../lib/api'
-import { byFeaturedThenName, clubGrid, shortClubGrid } from '../lib/clubFormat'
+import { byFeaturedThenName, clubGrid } from '../lib/clubFormat'
 import { stagger } from '../lib/motion'
 import { HERO_PHOTO, stockSrc, stockSrcSet } from '../lib/stockPhotos'
-import { BOOKING_HOLD_MINUTES } from '../types'
+import { BOOKING_HOLD_MINUTES, CONFIRM_PAYMENT_HOURS } from '../types'
 import type { PublicClubListing } from '../types'
 
-const TITLE = 'Pay the court directly online.'
+const TITLE = 'Find a pickleball court'
 const textLink = 'text-link inline-flex min-h-12 items-center text-subtitle'
 
 const steps = [
-  { title: 'Pick a club and a time', body: 'See free hours for today and the next 7 days.' },
+  { title: 'Pick a club and a time', body: 'See free hours for the next 7 days, including today.' },
   {
-    title: 'Pay the club by GCash',
-    body: `Scan the club's own QR code and type the reference. Your hours are held for ${BOOKING_HOLD_MINUTES} minutes.`,
+    title: 'Pay the club online',
+    body: `Your hours are held for ${BOOKING_HOLD_MINUTES} minutes. Use the club's own payment details, then send your reference number.`,
   },
-  { title: 'The club confirms', body: 'Staff check the payment, and your booking shows as Booked.' },
+  {
+    title: 'The club confirms',
+    body: `The club has up to ${CONFIRM_PAYMENT_HOURS} hours to check your payment. Then your booking shows as Booked.`,
+  },
 ]
 
 /** The visitor's landing page: search for a court, how booking works, a few clubs, and a pointer for owners. */
@@ -47,24 +50,23 @@ function Hero() {
   }
 
   return (
-    // The text column is a little wider than the photo, so at 1024px "Book a pickleball" still fits
-    // on one line beside the mark instead of breaking into three ragged lines.
-    <section className="grid grid-cols-1 items-center gap-6 lg:grid-cols-[1.15fr_1fr] lg:gap-10">
-      <div className="min-w-0 space-y-4">
+    // Phones and tablets: the heading and search first, then a low photo. Desktop: side by side.
+    <section className="grid grid-cols-1 items-center gap-4 lg:grid-cols-[1.15fr_1fr] lg:gap-10">
+      <div className="min-w-0 space-y-3">
         {/* The moving mark lives here only; the header keeps the still one so other pages stay calm.
             Mark and heading are one lockup: the mark is about one line of the heading tall and centred
             on its first line. Decorative (empty alt) and outside the h1, so the heading is what a screen
             reader meets first. */}
-        <div className="flex items-start gap-3 lg:gap-4">
-          <BrinelyLogo variant="animated" title="" className="h-10 w-auto shrink-0 lg:h-14" />
-          <h1 className="min-w-0 text-display font-semibold text-ink lg:text-display-lg">{TITLE}</h1>
+        <div className="flex items-start gap-3">
+          <BrinelyLogo variant="animated" title="" className="h-[36px] w-auto shrink-0 lg:mt-1 lg:h-[40px]" />
+          <h1 className="landing-title min-w-0">{TITLE}</h1>
         </div>
         <p className="max-w-xl text-subtitle text-muted">
-          See free hours at the clubs listed on bRineLy, book by the hour, and pay the court directly online.
+          See free hours, book a court and pay the club directly online.
         </p>
         <form role="search" onSubmit={search} className="max-w-xl space-y-2">
           <label className="label" htmlFor={searchId}>Search</label>
-          <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="flex flex-col gap-2 sm:flex-row">
             <input
               id={searchId}
               type="search"
@@ -89,7 +91,7 @@ function Hero() {
         sizes="(min-width: 1024px) 50vw, 100vw"
         alt={HERO_PHOTO.alt}
         priority
-        className="order-first aspect-[16/10] w-full rounded-[12px] lg:order-last"
+        className="h-[168px] w-full rounded-[12px] sm:h-[220px] lg:aspect-[16/10] lg:h-auto"
       />
     </section>
   )
@@ -98,17 +100,17 @@ function Hero() {
 function HowBookingWorks() {
   const headingId = useId()
   return (
-    <section aria-labelledby={headingId} className="space-y-4 pt-8">
-      <h2 id={headingId} className="text-heading-2 font-semibold text-ink">How booking works</h2>
-      <ol className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+    <section aria-labelledby={headingId} className="space-y-3 pt-3">
+      <h2 id={headingId} className="text-heading-3 font-semibold text-ink">How booking works</h2>
+      <ol className="card grid grid-cols-1 divide-y divide-line lg:grid-cols-3 lg:divide-x lg:divide-y-0">
         {steps.map((step, index) => (
-          <li key={step.title} className="card flex gap-4 p-5">
-            <span className="text-heading-2 font-semibold text-brand-700" aria-hidden>
+          <li key={step.title} className="flex gap-3 p-[14px]">
+            <span className="text-heading-3 font-semibold text-brand-700" aria-hidden>
               {index + 1}
             </span>
             <div className="min-w-0">
-              <h3 className="text-title font-semibold text-ink">{step.title}</h3>
-              <p className="mt-1 text-body text-muted">{step.body}</p>
+              <h3 className="text-subtitle font-semibold text-ink">{step.title}</h3>
+              <p className="text-body text-muted">{step.body}</p>
             </div>
           </li>
         ))}
@@ -139,7 +141,6 @@ function HomeClubs() {
     }
   }, [attempt])
 
-  const short = clubs ? shortClubGrid(clubs.length) : null
   const clubItems = (clubs ?? []).map((club, index) => (
     <li key={club.slug} className="enter-rise" style={stagger(index)}>
       <ClubCard club={club} />
@@ -154,9 +155,9 @@ function HomeClubs() {
 
   return (
     <>
-      <section aria-labelledby={headingId} className="space-y-4 pt-8">
+      <section aria-labelledby={headingId} className="space-y-2 pt-3">
         <div className="flex flex-wrap items-center justify-between gap-x-4">
-          <h2 id={headingId} className="text-heading-2 font-semibold text-ink">Clubs on bRineLy</h2>
+          <h2 id={headingId} className="text-heading-3 font-semibold text-ink">Clubs on bRineLy</h2>
           <Link to="/clubs" className={textLink}>
             See all clubs
           </Link>
@@ -172,21 +173,13 @@ function HomeClubs() {
           <ClubCardsLoading count={3} />
         ) : clubs.length === 0 ? (
           <p className="text-body text-muted">No clubs are listed yet.</p>
-        ) : short ? (
-          <div className={clubGrid}>
-            <ul className={short.list}>{clubItems}</ul>
-            <OwnersStrip className={short.tile} />
-          </div>
         ) : (
-          <ul className={clubGrid}>{clubItems}</ul>
+          <ul className={clubs.length < 3 ? 'grid grid-cols-1 gap-4 sm:grid-cols-2' : clubGrid}>{clubItems}</ul>
         )}
       </section>
-      {/* One or two clubs share their row with the owners tile; otherwise it closes the page. */}
-      {short ? null : (
-        <div className="pt-6">
-          <OwnersStrip />
-        </div>
-      )}
+      <div className="pt-3">
+        <OwnersStrip />
+      </div>
     </>
   )
 }

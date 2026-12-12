@@ -445,7 +445,7 @@ export default function LoginPage({
   const Heading = dialog ? 'h3' : 'h1'
   const headingClass = dialog
     ? 'text-heading-3 font-semibold text-ink'
-    : 'text-heading-1 font-semibold text-ink'
+    : 'text-[26px]/[33px] font-semibold text-ink'
   const formHeading =
     mode === 'join'
       ? 'Create your player account'
@@ -478,7 +478,7 @@ export default function LoginPage({
       : `${mode === 'join' ? 'Sign up' : 'Log in'} to book${dialogClub ? ` at ${dialogClub}` : ''}`
 
   const modeButtons = (
-    <div className="mb-5 text-tabs text-tabs-fill" role="group" aria-label="Log in or sign up">
+    <div className="mb-4 text-tabs text-tabs-fill" role="group" aria-label="Log in or sign up">
       <button
         type="button"
         className="min-h-12"
@@ -809,7 +809,7 @@ export default function LoginPage({
           Already have an account?{' '}
           <button
             type="button"
-            className="text-link inline-flex min-h-12 cursor-pointer items-center"
+            className="text-link inline-flex min-h-12 min-w-12 cursor-pointer items-center justify-center"
             onClick={() => switchMode('login')}
           >
             Log in
@@ -892,14 +892,15 @@ export default function LoginPage({
   return (
     <PublicFrame title={mode === 'join' ? 'Sign up' : 'Log in'} accountLinks="none" heading="none">
       <div className="grid gap-6 lg:grid-cols-2 lg:gap-12">
-        <div className="lg:sticky lg:top-20 lg:self-start">
+        {/* Desktop only: phones and tablets start with the form. Lazy, so they never download it. */}
+        <div className="hidden lg:sticky lg:top-20 lg:block lg:self-start">
           <Photo
             src={stockSrc(LOGIN_PHOTO, 'small')}
             srcSet={stockSrcSet(LOGIN_PHOTO)}
-            sizes="(min-width: 1024px) 50vw, 100vw"
+            sizes="50vw"
             alt={LOGIN_PHOTO.alt}
-            priority
-            className="aspect-[16/7] w-full rounded-[12px] lg:aspect-auto lg:h-[min(44rem,calc(100dvh-7rem))]"
+            lazy
+            className="h-[min(44rem,calc(100dvh-7rem))] w-full rounded-[12px]"
           />
         </div>
 
@@ -908,7 +909,7 @@ export default function LoginPage({
           {codeEmail ? codeStep : formStep}
 
           {demo ? (
-            <section className="mt-8 border-t border-line pt-5" aria-labelledby="demo-logins-title">
+            <section className="mt-5 border-t border-line pt-4" aria-labelledby="demo-logins-title">
               <h2 id="demo-logins-title" className="text-title font-semibold text-ink">
                 Quick demo logins
               </h2>
@@ -938,17 +939,17 @@ export default function LoginPage({
             </p>
           )}
 
-          <section className="mt-8 border-t border-line pt-5" aria-labelledby="login-faq-title">
+          <section className="mt-5 border-t border-line pt-4" aria-labelledby="login-faq-title">
             <h2 id="login-faq-title" className="text-title font-semibold text-ink">
               Quick questions
             </h2>
             <div className="mt-1 divide-y divide-line">
               {helpFaqs.slice(0, 3).map(({ question, answer }) => (
                 <details key={question}>
-                  <summary className="flex min-h-12 cursor-pointer items-center py-1 text-subtitle font-semibold text-ink">
+                  <summary className="disclosure-summary text-subtitle font-semibold text-ink">
                     {question}
                   </summary>
-                  <p className="pb-3 text-body text-muted">{answer}</p>
+                  <p className="text-body text-muted">{answer}</p>
                 </details>
               ))}
             </div>

@@ -12,7 +12,7 @@ import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
 import { isDemoMode } from '../lib/supabase'
 import type { MemberPass, Transaction } from '../types'
-import { fmtDate, peso } from '../types'
+import { fmtDate, peso, ymdLocal } from '../types'
 
 const FULL_NAME_MAX = 80
 const NICKNAME_MAX = 30
@@ -29,7 +29,7 @@ function AccountLoading() {
       <div className="space-y-4" aria-hidden>
         <SkeletonCard>
           <div className="flex items-center gap-4">
-            <SkeletonBlock className="h-24 w-24 shrink-0 rounded-3xl!" />
+            <SkeletonBlock className="h-14 w-14 shrink-0 rounded-2xl!" />
             <div className="flex-1 space-y-2">
               <SkeletonLine size="heading" className="w-3/5" />
               <SkeletonLine className="w-2/5" />
@@ -116,6 +116,7 @@ export function MemberAccount() {
     }
   }
 
+  const recorded = (t: Transaction) => !isDemoMode || t.verification_status === 'unverified'
   const greetingName = user?.nickname || user?.full_name.split(' ')[0] || 'there'
 
   return (
@@ -136,7 +137,7 @@ export function MemberAccount() {
               <h2 id="my-clubs-heading" className="text-title font-semibold px-1">My clubs</h2>
               {passes.length === 0 ? (
                 <div className="card p-4 space-y-3">
-                  <p className="text-body text-slate-600">You have not joined a club yet. Book a court at a club to join it as a player.</p>
+                  <p className="text-subtitle text-muted">You have not joined a club yet. Book a court at a club to join it as a player.</p>
                   <Link to="/clubs" className="btn-secondary">Find a court <ChevronRight size={16} aria-hidden /></Link>
                 </div>
               ) : (
@@ -154,35 +155,33 @@ export function MemberAccount() {
               )}
             </section>
 
-            <nav className="card divide-y divide-slate-100" aria-label="More for you">
-              <AccountRow to="/member/leaderboard" icon={<Trophy size={22} />} title="Leaderboard" detail="Club rankings, points and match results" />
-              <AccountRow to="/member/tournaments" icon={<Shuffle size={22} />} title="Tournaments" detail="Live brackets, random queues and results" />
-              <AccountRow to="/member/notifications" icon={<Bell size={22} />} title="Messages" detail="Bookings & reminders" badge={unread || undefined} />
-              <AccountRow to="/member/transactions" icon={<Receipt size={22} />} title={isDemoMode ? 'Payments' : 'Charges'} detail={isDemoMode ? 'Everything you paid' : 'Recorded charges'} />
-              <AccountRow to="/clubs" icon={<MapPin size={22} />} title="Find a court" detail="Browse clubs and book at any of them" />
-              <AccountRow to="/member/coaches" icon={<GraduationCap size={22} />} title="Book a coach" detail="Choose a lesson time with a coach at your club" />
-              <AccountRow to="/coach" icon={<UserRoundCog size={22} />} title="Coach tools" detail="For coaches whose account is linked by a club admin" />
+            <nav className="card divide-y divide-line" aria-label="More for you">
+              <AccountRow to="/member/leaderboard" icon={<Trophy size={20} />} title="Leaderboard" detail="Club rankings and results" />
+              <AccountRow to="/member/tournaments" icon={<Shuffle size={20} />} title="Tournaments" detail="Brackets and results" />
+              <AccountRow to="/member/notifications" icon={<Bell size={20} />} title="Notifications" detail="Bookings and reminders" badge={unread || undefined} />
+              <AccountRow to="/member/transactions" icon={<Receipt size={20} />} title="Transactions" detail={isDemoMode ? 'Everything you paid' : 'Charges your clubs recorded'} />
+              <AccountRow to="/clubs" icon={<MapPin size={20} />} title="Find a court" detail="Clubs you can book online" />
+              <AccountRow to="/member/coaches" icon={<GraduationCap size={20} />} title="Book a coach" detail="Lesson times at your club" />
+              <AccountRow to="/coach" icon={<UserRoundCog size={20} />} title="Coach tools" detail="For coaches linked by a club" />
             </nav>
 
             <section className="enter-rise card p-4" style={stagger(2)}>
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between">
                 <h2 className="text-subtitle font-semibold">{isDemoMode ? 'Recent payments' : 'Recent charges'}</h2>
-                <Link to="/member/transactions" className="control-feedback text-body font-semibold text-brand-800 min-h-12 px-2 inline-flex items-center">
+                <Link to="/member/transactions" className="quiet-action">
                   See all
                 </Link>
               </div>
               {txs.length === 0 ? (
-                <p className="text-body font-normal text-slate-600 py-3">{isDemoMode ? 'No payments yet.' : 'No charges recorded yet.'}</p>
+                <p className="text-subtitle text-muted py-2">{isDemoMode ? 'No payments yet.' : 'No charges recorded yet.'}</p>
               ) : (
                 txs.map((t) => (
                   <div key={t.id} className="list-row">
                     <div className="flex-1 min-w-0">
-                      <p className="text-subtitle font-semibold truncate">{t.description}</p>
-                      <p className="text-body font-normal text-slate-500">{fmtDate(t.created_at)}</p>
+                      <p className="text-subtitle font-semibold wrap-anywhere">{t.description}</p>
+                      <p className="text-body text-muted">{recorded(t) ? 'Recorded ' : ''}{fmtDate(t.created_at)}</p>
                     </div>
-                    <p className="text-subtitle font-bold whitespace-nowrap">
-                      {peso(t.amount)}{!isDemoMode || t.verification_status === 'unverified' ? ' recorded' : ''}
-                    </p>
+                    <p className="shrink-0 text-subtitle font-semibold tabular-nums">{peso(t.amount)}</p>
                   </div>
                 ))
               )}
@@ -190,9 +189,8 @@ export function MemberAccount() {
           </>
         )}
 
-        <section className="border-t border-slate-200 pt-4">
-          <p className="text-body text-slate-600 mb-2">Finished for now?</p>
-          <SignOutAction className="control-feedback min-h-14 max-w-full rounded-2xl border-2 border-red-200 bg-white px-4 text-subtitle font-semibold text-red-800 inline-flex items-center justify-center gap-2">
+        <section className="border-t border-line pt-4">
+          <SignOutAction className="btn-compact btn-compact-danger">
             Log out
           </SignOutAction>
         </section>
@@ -255,13 +253,13 @@ function ProfileCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToa
   }
 
   return (
-    <section className="enter-rise card p-4 space-y-4" aria-label="Your profile">
+    <section className="enter-rise card p-4 space-y-3" aria-label="Your profile">
       <div className="flex items-center gap-4">
-        <MemberAvatar name={user.full_name} photoUrl={user.photo_path ? memberPhotoUrl(user.photo_path) : null} size="lg" />
+        <MemberAvatar name={user.full_name} photoUrl={user.photo_path ? memberPhotoUrl(user.photo_path) : null} />
         <div className="min-w-0">
-          <p className="text-title font-bold break-words">{user.full_name}</p>
-          {user.nickname ? <p className="text-body text-slate-700">Goes by <span className="font-semibold">{user.nickname}</span></p> : null}
-          <p className="text-body font-normal text-slate-500 truncate">{user.email}</p>
+          <p className="text-title font-semibold break-words">{user.full_name}</p>
+          {user.nickname ? <p className="text-body text-muted">Goes by <span className="font-semibold">{user.nickname}</span></p> : null}
+          <p className="text-body text-muted wrap-anywhere">{user.email}</p>
         </div>
       </div>
 
@@ -278,7 +276,7 @@ function ProfileCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToa
               aria-describedby="account-full-name-hint"
               onChange={(event) => setFullName(event.target.value)}
             />
-            <p id="account-full-name-hint" className="text-caption text-slate-500 mt-1">Your clubs see this name on your member card.</p>
+            <p id="account-full-name-hint" className="text-body text-muted mt-1">Your clubs see this name on your member card.</p>
           </div>
           <div>
             <label className="label" htmlFor="account-nickname">Nickname (optional)</label>
@@ -291,11 +289,11 @@ function ProfileCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToa
               aria-describedby="account-nickname-hint"
               onChange={(event) => setNickname(event.target.value)}
             />
-            <p id="account-nickname-hint" className="text-caption text-slate-500 mt-1">What you like to be called in the app.</p>
+            <p id="account-nickname-hint" className="text-body text-muted mt-1">What you like to be called in the app.</p>
           </div>
           <div className="action-row">
+            <button type="submit" className="btn-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
             <button type="button" className="btn-secondary" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
-            <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
           </div>
         </form>
       ) : (
@@ -314,6 +312,16 @@ function ProfileCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToa
       {error ? <p className="text-body text-red-700" role="alert">{error}</p> : null}
     </section>
   )
+}
+
+/** Days before the expiry date when Renew becomes the main button (the admin dashboard's "ending soon"). */
+const RENEW_SOON_DAYS = 7
+
+/** The membership has ended, or ends within RENEW_SOON_DAYS, in Philippine time. */
+function renewalDue(pass: MemberPass, now = new Date()) {
+  if (!pass.membership_type) return false
+  if (!pass.is_active_member) return true
+  return !!pass.expiry_date && pass.expiry_date.slice(0, 10) <= ymdLocal(new Date(now.getTime() + RENEW_SOON_DAYS * 86400000))
 }
 
 /** One club: membership state, the request in progress, and what the member can do next. */
@@ -335,14 +343,18 @@ function ClubMembershipCard({
   const status = passStatus(pass)
   const pending = pass.request?.status === 'pending'
   const declined = pass.request?.status === 'declined' ? pass.request : null
+  const due = renewalDue(pass)
+  // An active member needs the code most; asking to renew stays small until the membership is ending.
+  const qrFirst = pass.is_active_member && (!due || pending)
+  const askClass = due ? 'btn-primary' : pass.is_active_member ? 'quiet-action' : 'btn-secondary'
   const askLabel = pass.membership_type ? 'Renew membership' : 'Become a member'
   return (
     <article className="enter-rise card p-4 space-y-3" style={stagger(index + 1)} aria-label={pass.club_name}>
       <div className="flex flex-col items-start gap-2 min-[440px]:flex-row min-[440px]:justify-between min-[440px]:gap-3">
         <div className="min-w-0">
           <h3 className="text-subtitle font-semibold break-words">{pass.club_name}</h3>
-          <p className="text-body text-slate-600">{status.detail}</p>
-          <p className="text-caption font-mono text-slate-500 mt-1">ID {pass.member_code}</p>
+          <p className="text-body text-muted">{status.detail}</p>
+          <p className="text-body font-mono text-muted">ID {pass.member_code}</p>
         </div>
         <span className={`pill ${passToneClass[status.tone]} shrink-0`}>{status.label}</span>
       </div>
@@ -350,7 +362,7 @@ function ClubMembershipCard({
       {pending ? (
         <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-body text-amber-950" role="status">
           <p className="font-semibold">Membership request sent {fmtDate(pass.request!.requested_at)}</p>
-          <p className="mt-1">Pay {pass.club_name} at the front desk or by the club's GCash. Staff will confirm your membership.</p>
+          <p className="mt-1">Pay {pass.club_name} at the front desk or by online payment. Staff will confirm your membership.</p>
         </div>
       ) : declined ? (
         <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 text-body text-slate-800">
@@ -360,15 +372,16 @@ function ClubMembershipCard({
       ) : null}
 
       <div className="action-row">
-        <Link to={`/member/pass?club=${encodeURIComponent(pass.club_id)}`} className="btn-secondary">
-          <QrCode size={18} aria-hidden /> Show my QR
+        <Link to={`/member/pass?club=${encodeURIComponent(pass.club_id)}`} className={qrFirst ? 'btn-primary' : 'btn-secondary'}>
+          {/* Without the picture, both actions fit one row on a phone. */}
+          <QrCode size={18} className="max-sm:hidden" aria-hidden /> Show my QR
         </Link>
         {pending ? (
           <button type="button" className="btn-secondary" onClick={onWithdraw} disabled={busy} aria-busy={busy}>
             {busy ? 'Withdrawing…' : 'Withdraw request'}
           </button>
         ) : (
-          <button type="button" className="btn-primary" onClick={onRequest} disabled={busy} aria-busy={busy}>
+          <button type="button" className={askClass} onClick={onRequest} disabled={busy} aria-busy={busy}>
             {busy ? 'Sending…' : askLabel}
           </button>
         )}
@@ -380,18 +393,18 @@ function ClubMembershipCard({
 
 function AccountRow({ to, icon, title, detail, badge }: { to: string; icon: ReactNode; title: string; detail: string; badge?: number }) {
   return (
-    <Link to={to} className="control-feedback p-4 flex items-center gap-3 min-h-[72px]">
+    <Link to={to} className="control-feedback flex min-h-[64px] items-center gap-3 px-4 py-2">
       <span className="action-tile-icon shrink-0" aria-hidden>{icon}</span>
       <span className="flex-1 min-w-0">
         <span className="block text-subtitle font-semibold">{title}</span>
-        <span className="block text-body font-normal text-slate-600">{detail}</span>
+        <span className="block text-body text-muted">{detail}</span>
       </span>
       {badge ? (
-        <span className="text-body font-bold bg-red-600 text-white rounded-full min-w-8 h-8 px-2 flex items-center justify-center" aria-label={`${badge} unread`}>
+        <span className="text-body font-bold bg-red-700 text-white rounded-full min-w-7 h-7 px-2 flex items-center justify-center" aria-label={`${badge} unread`}>
           {badge}
         </span>
       ) : (
-        <ChevronRight className="text-slate-400" size={22} aria-hidden />
+        <ChevronRight className="shrink-0 text-muted" size={20} aria-hidden />
       )}
     </Link>
   )

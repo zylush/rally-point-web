@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemberPass, Profile } from '../types'
+import { ymdLocal } from '../types'
 import { api } from '../lib/api'
 import { MemberAccount } from './MemberAccount'
 
@@ -117,6 +118,32 @@ describe('MemberAccount', () => {
     expect(screen.queryByText('Your membership')).not.toBeInTheDocument()
   })
 
+  it('leads with the QR code for an active member, and with Renew once the membership is ending or ended', async () => {
+    const inDays = (days: number) => ymdLocal(new Date(Date.now() + days * 86400000))
+    const member = (club_name: string, expiry_date: string, is_active_member = true) =>
+      pass({ club_id: club_name, club_name, membership_type: 'standard', expiry_date, is_active_member })
+    vi.mocked(api.myMemberPasses).mockResolvedValue([
+      member('Fresh', inDays(8)),
+      member('Ending', inDays(7)),
+      member('Ended', inDays(-1), false),
+      pass({ club_id: 'Guest', club_name: 'Guest' }),
+    ])
+    renderAccount()
+
+    const main = async (club: string) => {
+      const card = within(await screen.findByRole('article', { name: club }))
+      return [card.getByRole('link', { name: /Show my QR/ }), card.getByRole('button')]
+        .filter((control) => control.classList.contains('btn-primary'))
+        .map((control) => control.textContent?.trim())
+    }
+    expect(await main('Fresh')).toEqual(['Show my QR'])
+    expect(await main('Ending')).toEqual(['Renew membership'])
+    expect(await main('Ended')).toEqual(['Renew membership'])
+    // A player who never had a membership is offered one, without a push.
+    expect(await main('Guest')).toEqual([])
+    expect(within(screen.getByRole('article', { name: 'Fresh' })).getByRole('button', { name: 'Renew membership' })).toBeEnabled()
+  })
+
   it('sends a membership request for a club and shows it waiting for staff', async () => {
     const user = userEvent.setup()
     vi.mocked(api.myMemberPasses)
@@ -128,7 +155,7 @@ describe('MemberAccount', () => {
 
     expect(api.requestMembership).toHaveBeenCalledWith('u-member', 'club-gensan')
     expect(await screen.findByText(/Membership request sent/)).toBeInTheDocument()
-    expect(screen.getByText(/Pay Rally Point Gensan at the front desk or by the club's GCash/)).toBeInTheDocument()
+    expect(screen.getByText(/Pay Rally Point Gensan at the front desk or by online payment/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Withdraw request' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Become a member' })).not.toBeInTheDocument()
   })
@@ -216,7 +243,7 @@ describe('MemberAccount', () => {
     expect(api.setMyPhoto).toHaveBeenLastCalledWith('u-member', null, 'u-member/photo.webp')
   })
 
-  it('keeps messages, charges and the rest one tap away, with the unread count', async () => {
+  it('keeps notifications, transactions and the rest one tap away, with the unread count', async () => {
     vi.mocked(api.notifications).mockResolvedValue([
       { id: 'n1', user_id: 'u-member', title: 'Reminder', body: 'Today', read: false, created_at: '2026-09-19T00:00:00.000Z' },
       { id: 'n2', user_id: 'u-member', title: 'Old', body: 'Yesterday', read: true, created_at: '2026-09-18T00:00:00.000Z' },
@@ -228,7 +255,7 @@ describe('MemberAccount', () => {
 
     expect(await screen.findByText('Payment 2')).toBeInTheDocument()
     expect(screen.queryByText('Payment 3')).not.toBeInTheDocument()
-    expect(within(screen.getByRole('link', { name: /Messages/ })).getByLabelText('1 unread')).toBeInTheDocument()
+    expect(within(screen.getByRole('link', { name: /Notifications/ })).getByLabelText('1 unread')).toBeInTheDocument()
     // The site header and footer also link to Find a court; these are the page's own rows.
     const page = within(screen.getByRole('main'))
     expect(page.getByRole('link', { name: /Find a court/ })).toHaveAttribute('href', '/clubs')

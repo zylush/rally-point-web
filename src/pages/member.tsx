@@ -12,7 +12,6 @@ import {
 } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
-import { stagger } from '../lib/motion'
 import { isDemoMode } from '../lib/supabase'
 import type { Notification } from '../types'
 import { fmtDate, peso } from '../types'
@@ -45,7 +44,7 @@ function MemberList<T>({ name, load, children }: {
   if (status === 'loading' && !rows.length) {
     return (
       <LoadingShapes label={`Loading your ${name}…`}>
-        <div aria-hidden>
+        <div aria-hidden className="max-w-[760px]">
           <SkeletonCard>
             <SkeletonRows count={4} />
           </SkeletonCard>
@@ -85,16 +84,17 @@ export function MemberTransactions() {
       <main className="safe-bottom px-4 pt-4 space-y-2">
         <MemberList key={user?.id} name="transactions" load={load}>
           {(rows) => (
-            <section className="enter-rise card p-4">
+            <section className="enter-rise card max-w-[760px] px-4">
               {rows.map((t) => (
                 <div key={t.id} className="list-row">
                   <div className="flex-1 min-w-0">
-                    <p className="text-body font-semibold">{t.description}</p>
-                    <p className="text-xs text-slate-400 capitalize">
-                      {t.type.replace('_', ' ')} · {fmtDate(t.created_at)}
+                    <p className="text-subtitle font-semibold wrap-anywhere">{t.description}</p>
+                    <p className="flex flex-wrap gap-x-3 text-body text-muted">
+                      <span className="first-letter:uppercase">{t.type.replace('_', ' ')}</span>
+                      <span>{!isDemoMode || t.verification_status === 'unverified' ? 'Recorded ' : ''}{fmtDate(t.created_at)}</span>
                     </p>
                   </div>
-                  <p className="text-body font-bold">{peso(t.amount)}{!isDemoMode || t.verification_status === 'unverified' ? ' recorded' : ''}</p>
+                  <p className="shrink-0 text-subtitle font-semibold tabular-nums">{peso(t.amount)}</p>
                 </div>
               ))}
             </section>
@@ -115,16 +115,18 @@ export function MemberNotifications() {
       <AppHeader title="Notifications" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-2">
         <MemberList key={userId} name="notifications" load={load}>
-          {(rows, refresh) => rows.map((n, index) => (
-            <NotificationRow key={n.id} notice={n} index={index} refresh={refresh} />
-          ))}
+          {(rows, refresh) => (
+            <ul className="enter-rise card max-w-[760px] divide-y divide-line">
+              {rows.map((n) => <NotificationRow key={n.id} notice={n} refresh={refresh} />)}
+            </ul>
+          )}
         </MemberList>
       </main>
     </AppShell>
   )
 }
 
-function NotificationRow({ notice, index, refresh }: { notice: Notification; index: number; refresh: () => void }) {
+function NotificationRow({ notice, refresh }: { notice: Notification; refresh: () => void }) {
   const [mark, setMark] = useState<'idle' | 'pending' | 'read' | 'error'>('idle')
   const read = notice.read || mark === 'read'
   const pending = mark === 'pending'
@@ -143,28 +145,23 @@ function NotificationRow({ notice, index, refresh }: { notice: Notification; ind
   }
 
   return (
-    <>
+    <li>
       <button
         type="button"
-        className={`enter-rise control-feedback card p-4 w-full text-left ${read ? 'opacity-70' : 'ring-1 ring-brand-200'}`}
-        style={stagger(index)}
+        className="control-feedback block w-full rounded-[12px] px-4 py-3 text-left focus-visible:-outline-offset-[3px]!"
         aria-busy={pending}
         onClick={markRead}
       >
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-body font-bold">{notice.title}</p>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-subtitle font-semibold">{notice.title}</span>
           {!read ? <span className="pill pill-brand">New</span> : null}
-        </div>
-        <p className="text-body font-normal text-slate-600 mt-1">
-          {notice.body}
-        </p>
-        <p className="text-xs text-slate-400 mt-2">
-          {fmtDate(notice.created_at)}
-        </p>
+        </span>
+        <span className="block text-subtitle font-normal text-ink">{notice.body}</span>
+        <span className="block text-body font-normal text-muted">{fmtDate(notice.created_at)}</span>
       </button>
       {mark === 'error' && !read && (
-        <p role="alert" className="notice notice-error">Could not mark this notification as read. Tap it to try again.</p>
+        <p role="alert" className="notice notice-error mx-4 mb-3">Could not mark this notification as read. Tap it to try again.</p>
       )}
-    </>
+    </li>
   )
 }

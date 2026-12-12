@@ -41,20 +41,20 @@ export function SiteFooter() {
   return (
     <footer className="site-footer mt-auto border-t-0!">
       <div className="app-content-rail">
-        {/* Three link columns even on a phone, so no group is left alone on a row. */}
-        <div className="grid grid-cols-3 gap-x-4 gap-y-8 border-t border-line py-10 md:grid-cols-[1.6fr_1fr_1fr_1fr] md:gap-x-6">
-          <div className="col-span-3 md:col-span-1">
+        {/* Phones: two columns, then the About links side by side in a row of their own. */}
+        <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line py-6 md:grid-cols-[1.6fr_1fr_1fr_1fr] md:gap-x-6">
+          <div className="col-span-2 mb-2 md:col-span-1 md:mb-0">
             <p className="flex items-center gap-2">
               <BrinelyLogo variant="mark" className="h-7 w-7 object-contain" title="" />
               <BrinelyLogo variant="wordmark" className="h-6 w-auto object-contain" />
             </p>
             <p className="mt-1 text-subtitle font-semibold text-ink">Stay in the brine. Play more.</p>
-            <p className="mt-2 max-w-xs text-subtitle">Court booking for pickleball clubs in the Philippines.</p>
+            <p className="max-w-xs text-body">Court booking for pickleball clubs in the Philippines.</p>
           </div>
           {groups.map((group) => (
-            <nav key={group.title} aria-label={group.title} className="min-w-0">
+            <nav key={group.title} aria-label={group.title} className={`min-w-0 ${group.title === 'About' ? 'max-md:col-span-2' : ''}`}>
               <h2 className="text-body font-semibold text-ink">{group.title}</h2>
-              <ul className="mt-1">
+              <ul className={group.title === 'About' ? 'max-md:flex max-md:flex-wrap max-md:gap-x-5' : undefined}>
                 {group.links.map((link) => (
                   <li key={link.to}>
                     {/* .text-link is bold; footer links stay regular weight. */}
@@ -67,7 +67,7 @@ export function SiteFooter() {
             </nav>
           ))}
         </div>
-        <div className="border-t border-line py-5 text-body">© 2026 bRineLy · brinely.info</div>
+        <div className="border-t border-line py-3 text-body">© 2026 bRineLy · brinely.info</div>
       </div>
     </footer>
   )

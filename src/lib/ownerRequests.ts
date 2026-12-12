@@ -1,5 +1,5 @@
 import type { OwnerCallRequestInput, OwnerCallTime } from '../types'
-import { ymdLocal } from '../types'
+import { appHour, ymdLocal } from '../types'
 
 /**
  * Rules for a court owner's "please call me" request. They mirror
@@ -7,10 +7,10 @@ import { ymdLocal } from '../types'
  * same plain messages in the same order.
  */
 
-export const OWNER_CALL_TIMES: { value: OwnerCallTime; label: string; hours: string }[] = [
-  { value: 'morning', label: 'Morning', hours: '8 AM to 12 noon' },
-  { value: 'afternoon', label: 'Afternoon', hours: '12 noon to 5 PM' },
-  { value: 'evening', label: 'Evening', hours: '5 PM to 8 PM' },
+export const OWNER_CALL_TIMES: { value: OwnerCallTime; label: string; hours: string; endHour: number }[] = [
+  { value: 'morning', label: 'Morning', hours: '8 AM to 12 noon', endHour: 12 },
+  { value: 'afternoon', label: 'Afternoon', hours: '12 noon to 5 PM', endHour: 17 },
+  { value: 'evening', label: 'Evening', hours: '5 PM to 8 PM', endHour: 20 },
 ]
 
 /** A call can be asked for from today (Philippine time) to this many days ahead. */
@@ -38,6 +38,24 @@ export function addDaysYmd(ymd: string, days: number) {
 export function ownerCallDateRange(now = new Date()) {
   const min = ymdLocal(now)
   return { min, max: addDaysYmd(min, OWNER_CALL_MAX_DAYS_AHEAD) }
+}
+
+/** The parts of a day that have not ended yet, in Philippine time. The database does not check this; the page does. */
+export function openOwnerCallTimes(ymd: string, now = new Date()) {
+  const today = ymdLocal(now)
+  if (ymd < today) return []
+  if (ymd > today) return OWNER_CALL_TIMES
+  const hour = appHour(now.toISOString())
+  return OWNER_CALL_TIMES.filter((option) => hour < option.endHour)
+}
+
+/** The first day and time that can still be asked for: later today, or tomorrow morning. */
+export function nextOwnerCallSlot(now = new Date()): Pick<OwnerCallRequestInput, 'preferred_date' | 'preferred_time'> {
+  const today = ymdLocal(now)
+  const [next] = openOwnerCallTimes(today, now)
+  return next
+    ? { preferred_date: today, preferred_time: next.value }
+    : { preferred_date: addDaysYmd(today, 1), preferred_time: 'morning' }
 }
 
 /** "Tuesday, November 17" for a YYYY-MM-DD date. */

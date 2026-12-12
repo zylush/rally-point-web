@@ -22,7 +22,7 @@ function telHref(phone: string) {
 
 function Card({ id, title, index, children }: { id: string; title: string; index: number; children: ReactNode }) {
   return (
-    <section className="enter-rise card p-5 space-y-3" style={stagger(index)} aria-labelledby={id}>
+    <section className="enter-rise card p-4 space-y-3" style={stagger(index)} aria-labelledby={id}>
       <h2 id={id} className="text-heading-3 font-semibold text-ink">{title}</h2>
       {children}
     </section>
@@ -156,12 +156,12 @@ export function ClubCoachesCard({ clubSlug, profile, index }: { clubSlug?: strin
     <Card id="club-coaches" title="Coaches" index={index}>
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {profile.coaches.map((coach) => (
-          <li key={coach.id} className="rounded-[10px] border border-line p-4 space-y-2">
+          <li key={coach.id} className="rounded-[10px] border border-line p-[14px] space-y-2">
             <div className="flex items-center gap-3">
               {coach.photo_url ? (
-                <Photo src={coach.photo_url} alt={`Photo of ${coach.full_name}`} className="h-16 w-16 shrink-0 rounded-full" lazy />
+                <Photo src={coach.photo_url} alt={`Photo of ${coach.full_name}`} className="h-[48px] w-[48px] shrink-0 rounded-full" lazy />
               ) : (
-                <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-brand-100 text-subtitle font-semibold text-ink" aria-hidden>
+                <span className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-brand-100 text-subtitle font-semibold text-ink" aria-hidden>
                   {initials(coach.full_name)}
                 </span>
               )}
@@ -208,7 +208,7 @@ export function ClubPaymentCard({ clubName, profile, index }: { clubName: string
       {profile.payment_methods.length ? (
         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {profile.payment_methods.map((method) => (
-            <li key={method.id} className="rounded-[10px] border border-line p-4">
+            <li key={method.id} className="rounded-[10px] border border-line p-[14px]">
               <p className="text-subtitle font-semibold text-ink">{method.label}</p>
               {method.account_name ? <p className="text-subtitle font-normal text-ink">{method.account_name}</p> : null}
               {method.account_number ? <p className="text-subtitle font-semibold text-ink tabular-nums">{method.account_number}</p> : null}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router-dom'
-import { CalendarCheck, Check, Handshake, PhoneCall, QrCode, Smartphone, Store, Sun, Sunrise, Sunset, Tv } from 'lucide-react'
+import { Check, PhoneCall, QrCode, Smartphone, Store, Sun, Sunrise, Sunset, Tv } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { CallDayPicker } from '../components/CallDayPicker'
 import { Photo } from '../components/Photo'
@@ -10,10 +10,13 @@ import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
 import {
   CALENDAR_WEEKDAYS,
-  OWNER_CALL_TIMES,
+  callDayLabel,
+  nextOwnerCallSlot,
+  openOwnerCallTimes,
   ownerCallDateRange,
   ownerCallProblem,
   ownerCallSummary,
+  ownerCallTimeLabel,
   shortMonthOfYmd,
   weekdayOfYmd,
 } from '../lib/ownerRequests'
@@ -25,7 +28,7 @@ import type { OwnerCallRequestInput, OwnerCallTime } from '../types'
 /** Short proof points beside the headline: what a listed club gets, nothing more. */
 const proofPoints = [
   'Your own club page with photos, hours and a map',
-  'Players pay your GCash directly',
+  'Players pay your club directly online',
   'Staff confirm payments from their phone',
   'A TV board for your courts',
 ]
@@ -37,13 +40,13 @@ const benefits: { title: string; body: string; Icon: LucideIcon }[] = [
     Icon: Store,
   },
   {
-    title: 'GCash straight to you',
-    body: 'Players pay your club’s own GCash QR and send the reference. The money goes to you, not through bRineLy.',
+    title: 'Online payments straight to you',
+    body: 'Players pay your club’s own QR code or account number and send the reference. The money goes to you, not through bRineLy.',
     Icon: QrCode,
   },
   {
     title: 'Confirm payments on your phone',
-    body: `Your staff check the reference in your GCash and tap Payment received. Unpaid holds free up after ${BOOKING_HOLD_MINUTES} minutes.`,
+    body: `Your staff check the reference in your payment app and tap Payment received. Unpaid holds free up after ${BOOKING_HOLD_MINUTES} minutes.`,
     Icon: Smartphone,
   },
   {
@@ -53,13 +56,12 @@ const benefits: { title: string; body: string; Icon: LucideIcon }[] = [
   },
 ]
 
-const steps: { title: string; body: string; Icon: LucideIcon }[] = [
-  { title: 'Ask us for a call', body: 'Tell us about your courts and pick a day and time that suits you.', Icon: PhoneCall },
-  { title: 'We set up your club with you', body: 'On the call we agree the terms, then create your club page and courts.', Icon: Handshake },
+const steps: { title: string; body: string }[] = [
+  { title: 'Ask us for a call', body: 'Tell us about your courts and pick a day and time that suits you.' },
+  { title: 'We set up your club with you', body: 'On the call we agree the terms, then create your club page and courts.' },
   {
     title: 'Start taking bookings',
     body: 'Create your owner account with the email you gave us. You manage courts, rates, photos and opening hours yourself.',
-    Icon: CalendarCheck,
   },
 ]
 
@@ -76,8 +78,7 @@ function emptyRequest(): OwnerCallRequestInput {
     court_count: 2,
     phone: '',
     email: '',
-    preferred_date: ownerCallDateRange().min,
-    preferred_time: 'morning',
+    ...nextOwnerCallSlot(),
     message: '',
   }
 }
@@ -116,8 +117,11 @@ export function OwnersPage() {
   const formHeadingRef = useRef<HTMLHeadingElement>(null)
   const thanksHeadingRef = useRef<HTMLHeadingElement>(null)
   const range = ownerCallDateRange()
-  // The page can stay open past midnight, leaving the first default day behind the range.
-  const dayInRange = form.preferred_date >= range.min && form.preferred_date <= range.max
+  // Today stops being a choice once its last call time is over.
+  const firstDay = nextOwnerCallSlot().preferred_date
+  const callTimes = openOwnerCallTimes(form.preferred_date)
+  // The page can stay open past a call time, or past midnight, leaving the chosen time behind.
+  const timeStillAhead = callTimes.some((option) => option.value === form.preferred_time)
 
   // The form is gone once it is sent, so focus moves to the thank-you note instead of the page top.
   useEffect(() => {
@@ -130,6 +134,17 @@ export function OwnersPage() {
     setForm((current) => ({ ...current, [key]: value }))
   }
 
+  /** Another day keeps the part of the day already chosen, unless it has passed on that day. */
+  function pickDay(day: string) {
+    setForm((current) => {
+      const open = openOwnerCallTimes(day)
+      const time = open.some((option) => option.value === current.preferred_time)
+        ? current.preferred_time
+        : (open[0]?.value ?? current.preferred_time)
+      return { ...current, preferred_date: day, preferred_time: time }
+    })
+  }
+
   /** The hero button: bring the call form (or the thank-you note) into view and move focus there. */
   function goToCall() {
     callRef.current?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
@@ -138,6 +153,14 @@ export function OwnersPage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (!openOwnerCallTimes(form.preferred_date).some((option) => option.value === form.preferred_time)) {
+      const next = nextOwnerCallSlot()
+      setForm((current) => ({ ...current, ...next }))
+      setError(
+        `The time you picked has passed. We changed it to ${callDayLabel(next.preferred_date)}, ${ownerCallTimeLabel(next.preferred_time)}. Check it, then send your request.`,
+      )
+      return
+    }
     const fieldProblem = ownerCallProblem(form)
     if (fieldProblem) {
       setError(fieldProblem)
@@ -166,30 +189,42 @@ export function OwnersPage() {
 
   return (
     <PublicFrame title="List your club" heading="none" accountLinks="login">
-      {/* Hero. Phones: words, photo, proof points and buttons. Desktop: words left, photo right. */}
+      {/* Hero. The call button comes straight after the introduction; the photo follows on phones and sits right on desktop. */}
       <section
         aria-labelledby="owners-title"
-        className="enter-rise grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,27rem)] lg:grid-rows-[auto_auto]"
+        className="enter-rise grid grid-cols-1 gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:grid-rows-[auto_auto]"
       >
         <div className="min-w-0 space-y-3 lg:self-end">
           <p className="text-subtitle font-semibold text-brand-700">For court owners</p>
-          <h1 id="owners-title" className="max-w-[18ch] text-balance text-display font-semibold text-ink lg:text-display-lg">
-            Take court bookings online, paid straight to your GCash
+          <h1 id="owners-title" className="landing-title max-w-[22ch] text-balance">
+            Take court bookings online, paid straight to your club
           </h1>
-          <p className="max-w-[44ch] text-pretty text-title font-normal text-muted">
+          <p className="max-w-[48ch] text-pretty text-subtitle text-muted">
             List your club on bRineLy. Players near you find your courts, book an open hour and pay your club directly.
+          </p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-1">
+            <button type="button" className="btn-primary" onClick={goToCall}>
+              <PhoneCall aria-hidden="true" className="h-5 w-5" />
+              {sent ? 'See your call time' : 'Pick a time for a call'}
+            </button>
+            <Link to="/login" state={ownerAccountState} className="text-link inline-flex min-h-12 items-center text-subtitle">
+              Already set up? Create my owner account
+            </Link>
+          </div>
+          <p className="max-w-[52ch] text-body text-muted">
+            You choose the day and time, in Philippine time. You agree the terms on the call, before anything is set up.
           </p>
         </div>
         <Photo
           src={stockSrc(OWNERS_PHOTO, 'small')}
           srcSet={stockSrcSet(OWNERS_PHOTO)}
-          sizes="(min-width: 1024px) 27rem, 100vw"
+          sizes="(min-width: 1024px) 24rem, 100vw"
           alt={OWNERS_PHOTO.alt}
-          className="block aspect-[5/2] w-full rounded-xl lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:aspect-square lg:self-center [&_img]:object-[center_20%]"
+          className="block h-[150px] w-full rounded-xl sm:h-[210px] lg:col-start-2 lg:h-auto lg:row-span-2 lg:row-start-1 lg:aspect-square lg:self-center [&_img]:object-[center_20%]"
           priority
         />
-        <div className="min-w-0 space-y-6 lg:self-start">
-          <ul className="space-y-3">
+        <div className="min-w-0 lg:self-start">
+          <ul className="space-y-2">
             {proofPoints.map((point) => (
               <li key={point} className="flex items-start gap-3 text-subtitle text-ink">
                 <span className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white">
@@ -199,33 +234,21 @@ export function OwnersPage() {
               </li>
             ))}
           </ul>
-          <div className="flex flex-col gap-3 sm:w-fit">
-            <button type="button" className="btn-primary" onClick={goToCall}>
-              <PhoneCall aria-hidden="true" className="h-5 w-5" />
-              {sent ? 'See your call time' : 'Pick a time for a call'}
-            </button>
-            <Link to="/login" state={ownerAccountState} className="btn-secondary">
-              Already set up? Create my owner account
-            </Link>
-          </div>
-          <p className="max-w-[52ch] text-body text-muted">
-            We call you on the day and at the time you pick, in Philippine time. You agree the terms on the call, before anything is set up.
-          </p>
         </div>
       </section>
 
-      <section aria-labelledby="owners-get" className="grid grid-cols-1 gap-6 pt-10 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-12 lg:pt-16">
+      <section aria-labelledby="owners-get" className="grid grid-cols-1 gap-4 pt-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-12 lg:pt-6">
         <div className="space-y-2">
           <h2 id="owners-get" className={sectionHeading}>What you get</h2>
           <p className="text-subtitle text-muted">
             You run your club from your own admin screens. bRineLy brings the players and keeps the bookings in order.
           </p>
         </div>
-        <ul className="grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2 sm:gap-y-4">
           {benefits.map((benefit, index) => (
-            <li key={benefit.title} className="enter-rise flex gap-4 border-t border-line pt-5" style={stagger(index + 1)}>
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[10px] bg-brand-50 text-brand-700">
-                <benefit.Icon aria-hidden="true" className="h-6 w-6" />
+            <li key={benefit.title} className="enter-rise flex gap-3 border-t border-line pt-3 sm:pt-4" style={stagger(index + 1)}>
+              <span className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[10px] bg-brand-50 text-brand-700">
+                <benefit.Icon aria-hidden="true" className="h-[20px] w-[20px]" />
               </span>
               <div className="min-w-0">
                 <h3 className="text-title font-semibold text-ink">{benefit.title}</h3>
@@ -236,18 +259,14 @@ export function OwnersPage() {
         </ul>
       </section>
 
-      <section aria-labelledby="owners-how" className="space-y-5 pt-10 lg:pt-16">
+      <section aria-labelledby="owners-how" className="space-y-3 pt-4 lg:pt-6">
         <h2 id="owners-how" className={sectionHeading}>How listing works</h2>
-        <ol className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <ol className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {steps.map((step, index) => (
-            <li key={step.title} className="enter-rise card flex gap-4 p-5 md:flex-col" style={stagger(index + 1)}>
-              {/* Phones: the number beside the words. From tablets up: number and picture above them. */}
-              <div className="flex shrink-0 items-center justify-between gap-3 self-start md:self-auto">
-                <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-900 text-heading-3 font-semibold text-white">
-                  {index + 1}
-                </span>
-                <step.Icon aria-hidden="true" className="hidden h-7 w-7 text-brand-700 md:block" />
-              </div>
+            <li key={step.title} className="enter-rise card flex gap-3 p-[14px] md:p-[18px]" style={stagger(index + 1)}>
+              <span aria-hidden="true" className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full bg-brand-900 text-subtitle font-semibold text-white">
+                {index + 1}
+              </span>
               <div className="min-w-0">
                 <h3 className="text-title font-semibold text-ink">{step.title}</h3>
                 <p className="mt-1 text-subtitle text-muted">{step.body}</p>
@@ -257,7 +276,7 @@ export function OwnersPage() {
         </ol>
       </section>
 
-      <div ref={callRef} className="grid scroll-mt-24 grid-cols-1 gap-6 pt-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)] lg:items-start lg:gap-10 lg:pt-16">
+      <div ref={callRef} className="grid scroll-mt-24 grid-cols-1 gap-4 pt-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)] lg:items-start lg:gap-8 lg:pt-6">
         <div className="min-w-0">
           {sent ? (
             <ThankYou request={sent} headingRef={thanksHeadingRef} />
@@ -318,18 +337,19 @@ export function OwnersPage() {
               </FormGroup>
 
               <FormGroup number={3} title="When should we call?">
-                <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] md:items-start">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] md:gap-6 md:items-start">
                   <CallDayPicker
                     className="-mx-2 sm:mx-0"
                     value={form.preferred_date}
-                    onChange={(day) => update('preferred_date', day)}
-                    min={range.min}
+                    onChange={pickDay}
+                    min={firstDay}
                     max={range.max}
+                    today={range.min}
                   />
                   <fieldset className="min-w-0">
                     <legend className="label">Time of day (Philippine time)</legend>
                     <div className="grid grid-cols-1 gap-2">
-                      {OWNER_CALL_TIMES.map((option) => {
+                      {callTimes.map((option) => {
                         const Icon = timeIcons[option.value]
                         return (
                           <label key={option.value} className="choice-card">
@@ -351,7 +371,11 @@ export function OwnersPage() {
                 </div>
                 <p className="notice flex items-start gap-3 text-subtitle font-semibold" aria-live="polite">
                   <PhoneCall aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-brand-700" />
-                  <span>{dayInRange ? ownerCallSummary(form.preferred_date, form.preferred_time) : 'Choose a day for the call.'}</span>
+                  <span>
+                    {timeStillAhead
+                      ? ownerCallSummary(form.preferred_date, form.preferred_time)
+                      : 'That time has passed. Choose another day or time.'}
+                  </span>
                 </p>
               </FormGroup>
 
@@ -361,7 +385,7 @@ export function OwnersPage() {
                   <input tabIndex={-1} autoComplete="off" name="website" value={trap} onChange={(event) => setTrap(event.target.value)} />
                 </label>
               </div>
-              <div className="mt-6 space-y-4 border-t border-line pt-6">
+              <div className="mt-4 space-y-3 border-t border-line pt-4">
                 <PrivacyAcknowledgement
                   gate={privacyGate}
                   label="bRineLy may contact me about listing my club, and I have read and understood the Privacy Notice."
@@ -376,7 +400,7 @@ export function OwnersPage() {
         </div>
 
         <aside className="lg:sticky lg:top-24" aria-labelledby="owners-account">
-          <section className="card space-y-3 p-5">
+          <section className="card space-y-2 p-4">
             <h2 id="owners-account" className="text-title font-semibold text-ink">Already set up with us?</h2>
             <p className="text-subtitle text-muted">
               If we have set up your club, create your owner account with the email you gave us. You become your club’s admin, and you can log in as soon as your club is open.
@@ -394,13 +418,13 @@ export function OwnersPage() {
 /** One numbered part of the call form, so it reads as three short steps instead of one long list. */
 function FormGroup({ number, title, children }: { number: number; title: string; children: ReactNode }) {
   return (
-    <fieldset className="mt-6 min-w-0 border-t border-line pt-6">
+    <fieldset className="mt-4 min-w-0 border-t border-line pt-4">
       <legend className="sr-only">{title}</legend>
-      <p aria-hidden="true" className="mb-4 flex items-center gap-3 text-title font-semibold text-ink">
+      <p aria-hidden="true" className="mb-3 flex items-center gap-3 text-title font-semibold text-ink">
         <span className="step-num h-8! w-8! text-body!">{number}</span>
         {title}
       </p>
-      <div className="space-y-4">{children}</div>
+      <div className="space-y-3">{children}</div>
     </fieldset>
   )
 }
@@ -410,7 +434,7 @@ function ThankYou({ request, headingRef }: { request: OwnerCallRequestInput; hea
   const TimeIcon = timeIcons[request.preferred_time]
   const contact = [request.phone.trim(), request.email.trim().toLowerCase()].filter(Boolean).join(' or ')
   return (
-    <section className="enter-rise card space-y-5 p-5 sm:p-6" aria-labelledby="owners-sent" role="status">
+    <section className="enter-rise card space-y-4 p-4" aria-labelledby="owners-sent" role="status">
       <div className="flex items-start gap-4">
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-900 text-white">
           <Check aria-hidden="true" className="h-6 w-6" strokeWidth={3} />

@@ -14,22 +14,21 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { memberPhotoUrl } from '../lib/photos'
-import { isDemoMode } from '../lib/supabase'
 import { MemberAvatar } from './MemberIdentity'
 import { ClubSwitcher, SignOutAction } from './Shell'
 
 type MenuLink = { to: string; label: string; icon: ComponentType<{ size?: number; 'aria-hidden'?: boolean }> }
 
-/** Everything a signed-in player or member owns, one tap from any page. */
+/** Everything a signed-in player or member owns, one tap from any page. Each name is its page's own title. */
 const menuLinks: MenuLink[] = [
-  { to: '/member/pass', label: 'My QR codes', icon: QrCode },
+  { to: '/member/pass', label: 'My QR', icon: QrCode },
   // Opens the booking screen at the player's own list (MemberBook reads `view`).
   { to: '/member/book?view=bookings', label: 'My bookings', icon: CalendarDays },
-  { to: '/member', label: 'Account & memberships', icon: UserRound },
+  { to: '/member', label: 'Account', icon: UserRound },
   { to: '/member/open', label: 'Open play', icon: Users },
   { to: '/member/coaches', label: 'Book a coach', icon: GraduationCap },
-  { to: '/member/notifications', label: 'Messages', icon: Bell },
-  { to: '/member/transactions', label: isDemoMode ? 'Payments' : 'Charges', icon: Receipt },
+  { to: '/member/notifications', label: 'Notifications', icon: Bell },
+  { to: '/member/transactions', label: 'Transactions', icon: Receipt },
   { to: '/member/help', label: 'Help', icon: HelpCircle },
 ]
 
@@ -106,22 +105,23 @@ export function AccountMenu() {
           id={panelId}
           hidden={!open}
           // Fades and drops in a few pixels where the browser supports it; appears at once otherwise.
-          className="absolute right-0 top-full z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] origin-top-right rounded-2xl border border-line bg-white p-2 shadow-[0_2px_6px_rgb(11_42_91/0.06),0_16px_36px_-12px_rgb(11_42_91/0.22)] transition-[opacity,translate] duration-150 ease-out starting:-translate-y-1 starting:opacity-0 motion-reduce:transition-none"
+          className="absolute right-0 top-full z-40 mt-2 max-h-[calc(100dvh-10rem)] w-[min(20rem,calc(100vw-2rem))] origin-top-right overflow-y-auto overscroll-contain rounded-2xl border border-line bg-white p-1.5 shadow-[0_2px_6px_rgb(11_42_91/0.06),0_16px_36px_-12px_rgb(11_42_91/0.22)] transition-[opacity,translate] duration-150 ease-out starting:-translate-y-1 starting:opacity-0 motion-reduce:transition-none"
         >
-          <div className="flex items-center gap-3 border-b border-line px-2 pb-3 pt-1.5">
+          <div className="flex items-center gap-3 px-2 py-1.5">
             <MemberAvatar name={user.full_name} photoUrl={photoUrl} size="sm" shape="circle" />
             <div className="min-w-0">
               <p className="truncate text-subtitle font-semibold text-ink">{user.full_name}</p>
-              <p className="truncate text-caption text-muted">{user.email}</p>
+              <p className="truncate text-body text-muted">{user.email}</p>
             </div>
           </div>
-          <nav aria-label="Your account" className="pt-2">
-            <ul className="space-y-0.5">
+          <ClubSwitcher className="px-2 pb-2" />
+          <nav aria-label="Your account" className="border-t border-line pt-1">
+            <ul>
               {menuLinks.map(({ to, label, icon: Icon }) => (
                 <li key={to}>
                   <Link
                     to={to}
-                    className="control-feedback group flex min-h-12 items-center gap-3 rounded-xl px-3 text-body font-semibold text-ink hover:bg-brand-50 aria-[current=page]:bg-brand-50 aria-[current=page]:text-brand-800"
+                    className="control-feedback group flex min-h-12 items-center gap-3 rounded-xl px-3 text-body font-semibold text-ink hover:bg-brand-50 focus-visible:-outline-offset-[3px]! aria-[current=page]:bg-brand-50 aria-[current=page]:text-brand-800"
                     aria-current={location.pathname === to.split('?')[0] ? 'page' : undefined}
                   >
                     <span className="flex shrink-0 text-muted group-hover:text-brand-700 group-aria-[current=page]:text-brand-700">
@@ -133,9 +133,8 @@ export function AccountMenu() {
               ))}
             </ul>
           </nav>
-          <ClubSwitcher className="mt-2 border-t border-line px-3 pt-3" />
-          <div className="mt-2 border-t border-line pt-2">
-            <SignOutAction className="control-feedback flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-body font-semibold text-red-800 hover:bg-red-50">
+          <div className="mt-1 border-t border-line pt-1">
+            <SignOutAction className="control-feedback flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-body font-semibold text-red-800 hover:bg-red-50 focus-visible:-outline-offset-[3px]!">
               <LogOut size={20} aria-hidden />
               Log out
             </SignOutAction>

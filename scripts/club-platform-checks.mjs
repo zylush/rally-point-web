@@ -188,6 +188,11 @@ export const clubLogosChecks = Object.freeze([
   'logo_helpers_private', 'reservation_tables_still_paused', 'paused_functions_still_paused', 'logos_saved',
 ])
 
+export const lapsedHoldsChecks = Object.freeze([
+  'ledger_has_lapsed_holds_fix', 'reservation_writes_still_paused', 'changed_functions_keep_settings',
+  'role_check_before_the_sweep', 'sweep_only_unpaid_holds_and_private', 'lapsed_holds_waiting',
+])
+
 export const isolationCheckCount = 55
 
 const same = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message)
@@ -223,7 +228,8 @@ export function evaluateChecks(rows, kind, { ignore = [] } = {}) {
     coachesCourtTypes: coachesCourtTypesChecks, flatBookingFee: flatBookingFeeChecks, securityFixes: securityFixesChecks,
     bookingFeeBreakdown: bookingFeeBreakdownChecks, deskBillsLogos: deskBillsLogosChecks,
     deskResume: deskResumeChecks, platformFeeWeeklyBills: platformFeeWeeklyBillsChecks,
-    clubConfirm72h: clubConfirm72hChecks, clubLogos: clubLogosChecks }
+    clubConfirm72h: clubConfirm72hChecks, clubLogos: clubLogosChecks,
+    lapsedHolds: lapsedHoldsChecks }
   const expected = Object.hasOwn(kinds, kind) ? kinds[kind] : null
   assert.ok(expected, 'Unknown check kind')
   assert.ok(ignore.every(name => expected.includes(name)), `${kind}: unknown check in ignore list`)

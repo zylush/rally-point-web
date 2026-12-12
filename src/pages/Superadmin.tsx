@@ -200,7 +200,7 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
         {section === 'analytics' ? (
           <PlatformAnalyticsView key={refreshKey} />
         ) : section === 'fees' ? (
-          <SuperadminFeeBills key={refreshKey} />
+          <SuperadminFeeBills refreshKey={refreshKey} />
         ) : section === 'bookings' ? (
           <SuperadminBookings key={refreshKey} />
         ) : loading ? (

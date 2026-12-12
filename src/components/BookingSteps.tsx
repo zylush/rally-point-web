@@ -1,18 +1,23 @@
 import { Check } from 'lucide-react'
 
-/** Where a player is in booking a court. */
-export type BookingStep = 'choose' | 'login' | 'pay' | 'confirmed'
+/** Where a player is in booking a court. `checking` is the pay step once the payment has been sent. */
+export type BookingStep = 'choose' | 'login' | 'pay' | 'checking' | 'confirmed'
 
 const STEP_LABELS: Record<BookingStep, string> = {
   choose: 'Choose a time',
   login: 'Log in',
   pay: 'Pay',
+  checking: 'Checking payment',
   confirmed: 'Confirmed',
 }
 
-/** The booking steps in order: choose a time, log in (only for someone who started as a visitor), pay, confirmed. */
-function bookingSteps(visitor: boolean): BookingStep[] {
-  return visitor ? ['choose', 'login', 'pay', 'confirmed'] : ['choose', 'pay', 'confirmed']
+/**
+ * The booking steps in order: choose a time, log in (only for someone who started as a visitor), pay, confirmed.
+ * While a payment is being checked, "Checking payment" takes the place of "Pay", so nobody thinks they must pay again.
+ */
+function bookingSteps(visitor: boolean, checking: boolean): BookingStep[] {
+  const pay = checking ? 'checking' : 'pay'
+  return visitor ? ['choose', 'login', pay, 'confirmed'] : ['choose', pay, 'confirmed']
 }
 
 /**
@@ -21,7 +26,7 @@ function bookingSteps(visitor: boolean): BookingStep[] {
  * `visitor` should stay true for someone who logged in partway, so the count never jumps from 4 to 3.
  */
 export function BookingSteps({ current, visitor }: { current: BookingStep; visitor: boolean }) {
-  const steps = bookingSteps(visitor)
+  const steps = bookingSteps(visitor, current === 'checking')
   // A signed-in player is never on the log-in step; they are still choosing.
   const currentIndex = Math.max(0, steps.indexOf(current))
   return (
@@ -40,14 +45,14 @@ export function BookingSteps({ current, visitor }: { current: BookingStep; visit
               {index > 0 ? (
                 <span
                   aria-hidden
-                  className={`absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2 ${
+                  className={`absolute top-3.5 right-1/2 h-0.5 w-full -translate-y-1/2 ${
                     index <= currentIndex ? 'bg-brand-600' : 'bg-line'
                   }`}
                 />
               ) : null}
               <span
                 aria-hidden
-                className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 text-body font-semibold tabular-nums ${
+                className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-full border-2 text-body font-semibold tabular-nums ${
                   isCurrent
                     ? 'border-brand-600 bg-brand-600 text-white'
                     : done

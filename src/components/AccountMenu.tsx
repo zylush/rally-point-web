@@ -23,7 +23,8 @@ type MenuLink = { to: string; label: string; icon: ComponentType<{ size?: number
 /** Everything a signed-in player or member owns, one tap from any page. */
 const menuLinks: MenuLink[] = [
   { to: '/member/pass', label: 'My QR codes', icon: QrCode },
-  { to: '/member/book', label: 'My bookings', icon: CalendarDays },
+  // Opens the booking screen at the player's own list (MemberBook reads `view`).
+  { to: '/member/book?view=bookings', label: 'My bookings', icon: CalendarDays },
   { to: '/member', label: 'Account & memberships', icon: UserRound },
   { to: '/member/open', label: 'Open play', icon: Users },
   { to: '/member/coaches', label: 'Book a coach', icon: GraduationCap },
@@ -45,10 +46,10 @@ export function AccountMenu() {
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
 
-  // Going to another page closes the menu.
+  // Going to a page closes the menu, also when it is the page already showing.
   useEffect(() => {
     setOpen(false)
-  }, [location.pathname, location.search])
+  }, [location.key])
 
   // Escape closes it and gives focus back to the button; a tap outside closes it.
   useEffect(() => {
@@ -121,7 +122,7 @@ export function AccountMenu() {
                   <Link
                     to={to}
                     className="control-feedback group flex min-h-12 items-center gap-3 rounded-xl px-3 text-body font-semibold text-ink hover:bg-brand-50 aria-[current=page]:bg-brand-50 aria-[current=page]:text-brand-800"
-                    aria-current={location.pathname === to ? 'page' : undefined}
+                    aria-current={location.pathname === to.split('?')[0] ? 'page' : undefined}
                   >
                     <span className="flex shrink-0 text-muted group-hover:text-brand-700 group-aria-[current=page]:text-brand-700">
                       <Icon size={20} aria-hidden />

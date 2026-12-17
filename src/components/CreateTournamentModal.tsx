@@ -9,6 +9,7 @@ import type {
   CreateTournamentEventInput,
   CreateTournamentInput,
   Member,
+  TournamentFeeMode,
   TournamentFormat,
   TournamentMatchFormat,
   TournamentTeamMode,
@@ -35,6 +36,12 @@ interface DivisionDraft {
   has_third_place: boolean
   swiss_rounds: string
   kotc_win_streak_cap: string
+  registration_open: boolean
+  max_entries: string
+  fee_mode: TournamentFeeMode
+  entry_fee_php: string
+  waitlist_enabled: boolean
+  allow_free_agents: boolean
 }
 
 const FORMAT_OPTIONS: {
@@ -102,6 +109,12 @@ function makeDefaultDivisions(): DivisionDraft[] {
       has_third_place: false,
       swiss_rounds: '',
       kotc_win_streak_cap: '',
+      registration_open: false,
+      max_entries: '',
+      fee_mode: 'free',
+      entry_fee_php: '0',
+      waitlist_enabled: true,
+      allow_free_agents: true,
     },
     {
       key: 'div-2',
@@ -116,6 +129,12 @@ function makeDefaultDivisions(): DivisionDraft[] {
       has_third_place: false,
       swiss_rounds: '',
       kotc_win_streak_cap: '',
+      registration_open: false,
+      max_entries: '',
+      fee_mode: 'free',
+      entry_fee_php: '0',
+      waitlist_enabled: true,
+      allow_free_agents: true,
     },
   ]
 }
@@ -276,6 +295,12 @@ export function CreateTournamentModal({ open, onClose, onCreate, onCreateEvent }
         has_third_place: false,
         swiss_rounds: '',
         kotc_win_streak_cap: '',
+        registration_open: false,
+        max_entries: '',
+        fee_mode: 'free',
+        entry_fee_php: '0',
+        waitlist_enabled: true,
+        allow_free_agents: true,
       },
     ])
   }
@@ -371,6 +396,22 @@ export function CreateTournamentModal({ open, onClose, onCreate, onCreateEvent }
         entry.swiss_rounds = parseOptionalInt(div.swiss_rounds, 1, 10, `${label} Swiss rounds`)
       } else if (div.format === 'king_of_the_court') {
         entry.kotc_win_streak_cap = parseOptionalInt(div.kotc_win_streak_cap, 1, 20, `${label} win streak cap`)
+      }
+      if (div.registration_open) {
+        entry.registration_open = true
+        entry.max_entries = parseOptionalInt(div.max_entries, 1, 256, `${label} max entries`)
+        entry.fee_mode = div.fee_mode
+        if (div.fee_mode !== 'free') {
+          const feeNum = Number(div.entry_fee_php.trim() || '0')
+          if (Number.isNaN(feeNum) || feeNum < 0) {
+            throw new Error(`${label} entry fee must be 0 or higher.`)
+          }
+          entry.entry_fee_php = feeNum
+        } else {
+          entry.entry_fee_php = 0
+        }
+        entry.waitlist_enabled = div.waitlist_enabled
+        entry.allow_free_agents = div.allow_free_agents
       }
       parsedDivisions.push(entry)
     }
@@ -1013,6 +1054,87 @@ export function CreateTournamentModal({ open, onClose, onCreate, onCreateEvent }
                       />
                       <span className="text-body font-medium text-ink">Count for club leaderboard</span>
                     </label>
+
+                    <div className="space-y-2 border-t border-line/70 pt-2">
+                      <label className="flex items-center gap-2.5 min-h-12 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={div.registration_open}
+                          onChange={(e) => updateDivision(div.key, { registration_open: e.target.checked })}
+                          className="h-5 w-5 rounded border-field accent-brand-700"
+                        />
+                        <span className="text-body font-medium text-ink">Open self-registration</span>
+                      </label>
+
+                      {div.registration_open ? (
+                        <div className="space-y-2 rounded-xl border border-line bg-white p-2.5">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div>
+                              <label className="label" htmlFor={`div-max-${div.key}`}>Max entries</label>
+                              <input
+                                id={`div-max-${div.key}`}
+                                type="number"
+                                min={1}
+                                max={256}
+                                placeholder="Unlimited"
+                                className="input"
+                                value={div.max_entries}
+                                onChange={(e) => updateDivision(div.key, { max_entries: e.target.value })}
+                              />
+                            </div>
+                            <div>
+                              <label className="label" htmlFor={`div-fee-mode-${div.key}`}>Entry fee</label>
+                              <select
+                                id={`div-fee-mode-${div.key}`}
+                                className="input"
+                                value={div.fee_mode}
+                                onChange={(e) => updateDivision(div.key, { fee_mode: e.target.value as TournamentFeeMode })}
+                              >
+                                <option value="free">Free</option>
+                                <option value="per_player">Per player</option>
+                                <option value="per_team">Per team</option>
+                              </select>
+                            </div>
+                          </div>
+                          {div.fee_mode !== 'free' ? (
+                            <div>
+                              <label className="label" htmlFor={`div-fee-php-${div.key}`}>Fee amount (PHP)</label>
+                              <input
+                                id={`div-fee-php-${div.key}`}
+                                type="number"
+                                min={0}
+                                step="1"
+                                className="input"
+                                value={div.entry_fee_php}
+                                onChange={(e) => updateDivision(div.key, { entry_fee_php: e.target.value })}
+                              />
+                            </div>
+                          ) : null}
+                          <div className="flex flex-wrap gap-x-4 gap-y-1">
+                            <label className="flex items-center gap-2 min-h-12 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={div.waitlist_enabled}
+                                onChange={(e) => updateDivision(div.key, { waitlist_enabled: e.target.checked })}
+                                className="h-5 w-5 rounded border-field accent-brand-700"
+                              />
+                              <span className="text-body font-medium text-ink">Enable waitlist</span>
+                            </label>
+                            {isStructuredTeamFormat(div.format) && div.team_size === 2 && div.team_mode === 'fixed' ? (
+                              <label className="flex items-center gap-2 min-h-12 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={div.allow_free_agents}
+                                  onChange={(e) => updateDivision(div.key, { allow_free_agents: e.target.checked })}
+                                  className="h-5 w-5 rounded border-field accent-brand-700"
+                                />
+                                <span className="text-body font-medium text-ink">Allow free agents</span>
+                              </label>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ))}
               </div>

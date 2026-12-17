@@ -367,4 +367,109 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
     await api.setTeamWalkover('tour-1', 'team-1')
     expect(live.rpc).toHaveBeenLastCalledWith('admin_set_team_walkover', { p_tournament_id: 'tour-1', p_team_id: 'team-1' })
   })
+
+  it('calls Phase 2 registration and payment RPCs and normalizes fee_amount and payment_methods', async () => {
+    const sampleReg = {
+      id: 'reg-1',
+      club_id: 'club-1',
+      tournament_id: 'tour-1',
+      member_id: 'm1',
+      member_name: 'Mia Member',
+      member_code: 'BR-1001',
+      is_free_agent: false,
+      status: 'pending_payment',
+      fee_amount: '600.00',
+      waitlist_position: null,
+      created_at: '2026-12-17T00:00:00Z',
+    }
+    live.rpc.mockResolvedValueOnce({
+      data: {
+        ...sampleDetail,
+        my_registration: sampleReg,
+        payment_methods: [
+          { id: 'pm-1', label: 'GCash', account_name: 'Gensan', account_number: '0917', qr_path: 'qr/gcash.webp' },
+        ],
+        registrations: [sampleReg],
+      },
+      error: null,
+    })
+
+    const detail = await api.updateTournamentRegistrationSettings({
+      tournament_id: 'tour-1',
+      registration_open: true,
+      max_entries: 16,
+      fee_mode: 'per_team',
+      entry_fee_php: 600,
+    }, 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_update_tournament_registration_settings', {
+      p_tournament_id: 'tour-1',
+      p_registration_open: true,
+      p_registration_opens_at: null,
+      p_registration_closes_at: null,
+      p_max_entries: 16,
+      p_entry_fee_php: 600,
+      p_fee_mode: 'per_team',
+      p_waitlist_enabled: true,
+      p_allow_free_agents: true,
+    })
+    expect(detail.my_registration?.fee_amount).toBe(600)
+    expect(detail.payment_methods?.[0].qr_url).toBe('https://cdn.example/member-photos/qr/gcash.webp')
+    expect(detail.registrations?.[0].fee_amount).toBe(600)
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: sampleReg, tournament: sampleSummary }, error: null })
+    const regRes = await api.registerForTournament({
+      tournament_id: 'tour-1',
+      mode: 'partner_code',
+      partner_member_code: 'BR-1002',
+      team_name: 'Duo',
+    })
+    expect(live.rpc).toHaveBeenLastCalledWith('member_register_for_tournament', {
+      p_tournament_id: 'tour-1',
+      p_mode: 'partner_code',
+      p_partner_member_code: 'BR-1002',
+      p_team_name: 'Duo',
+    })
+    expect(regRes.registration.fee_amount).toBe(600)
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: sampleReg, tournament: sampleSummary }, error: null })
+    await api.joinTournamentInvite('TM-ABC123')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_join_tournament_invite', { p_invite_code: 'TM-ABC123' })
+
+    live.rpc.mockResolvedValueOnce({ data: { ...sampleReg, status: 'awaiting_confirmation' }, error: null })
+    await api.submitTournamentPayment('reg-1', 'REF-9911', 'pm-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_submit_tournament_payment', {
+      p_registration_id: 'reg-1',
+      p_payment_reference: 'REF-9911',
+      p_payment_method_id: 'pm-1',
+    })
+
+    live.rpc.mockResolvedValueOnce({ data: { ...sampleReg, status: 'cancelled' }, error: null })
+    await api.withdrawTournamentRegistration('reg-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_withdraw_tournament_registration', { p_registration_id: 'reg-1' })
+
+    live.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'not found' } })
+    await expect(api.myTournamentRegistrations()).resolves.toEqual([])
+
+    live.rpc.mockResolvedValueOnce({ data: [sampleReg], error: null })
+    const regList = await api.listTournamentRegistrations('tour-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_list_tournament_registrations', { p_tournament_id: 'tour-1' })
+    expect(regList[0].fee_amount).toBe(600)
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: { ...sampleReg, status: 'confirmed' }, detail: sampleDetail }, error: null })
+    await api.decideTournamentRegistration('reg-1', 'confirm')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_decide_tournament_registration', {
+      p_registration_id: 'reg-1',
+      p_decision: 'confirm',
+      p_reason: null,
+    })
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: sampleReg, detail: sampleDetail }, error: null })
+    await api.pairTournamentFreeAgents('tour-1', 'reg-1', 'reg-2', 'Paired')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_pair_tournament_free_agents', {
+      p_tournament_id: 'tour-1',
+      p_reg_1_id: 'reg-1',
+      p_reg_2_id: 'reg-2',
+      p_team_name: 'Paired',
+    })
+  })
 })

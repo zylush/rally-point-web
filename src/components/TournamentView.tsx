@@ -26,7 +26,7 @@ import type {
   TournamentSummary,
   TournamentTeamStanding,
 } from '../types'
-import { fmtDateTime } from '../types'
+import { fmtDateTime, peso } from '../types'
 
 function playerLabel(player: Pick<LeaderboardPlayerSummary, 'full_name' | 'nickname'>) {
   return player.nickname?.trim() ? player.nickname.trim() : player.full_name
@@ -112,6 +112,14 @@ export function TournamentListCard({
   /** On the all-clubs Tournaments page: the club it is played at. */
   club?: { name: string, city?: string | null }
 }) {
+  const showRegMeta = tournament.status === 'setup' && Boolean(tournament.registration_open)
+  const feeLabel = (tournament.fee_mode ?? 'free') !== 'free' && Number(tournament.entry_fee_php ?? 0) > 0
+    ? peso(Number(tournament.entry_fee_php ?? 0))
+    : 'Free'
+  const capLabel = tournament.max_entries != null
+    ? `${tournament.confirmed_slots ?? 0}/${tournament.max_entries}`
+    : null
+
   return (
     <Link
       to={to}
@@ -135,6 +143,7 @@ export function TournamentListCard({
         ) : null}
         <p className="text-body text-muted">
           {formatTournamentType(tournament.format, tournament.team_size, tournament.match_format)} · {playerCount(tournament.player_count)}
+          {showRegMeta ? ` · ${feeLabel}${capLabel ? ` · ${capLabel}` : ''}` : ''}
           {tournament.status === 'setup'
             ? ''
             : ` · ${tournament.completed_matches} ${tournament.completed_matches === 1 ? 'game' : 'games'} done`}
@@ -216,6 +225,9 @@ function TournamentNameAndStatus({ tournament }: { tournament: TournamentSummary
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
       <p className="min-w-0 text-title font-semibold text-ink">{tournament.title}</p>
       <span className={`pill ${status.className}`}>{status.label}</span>
+      {tournament.status === 'setup' && tournament.registration_open ? (
+        <span className="pill pill-ok">Registration open</span>
+      ) : null}
     </div>
   )
 }

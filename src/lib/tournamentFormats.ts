@@ -1,4 +1,4 @@
-import type { TournamentFormat, TournamentMatchFormat } from '../types'
+import type { TournamentFormat, TournamentMatchFormat, TournamentRegistration } from '../types'
 
 export const TOURNAMENT_FORMAT_LABEL: Record<TournamentFormat, string> = {
   single_elimination: 'Single elimination',
@@ -32,4 +32,40 @@ export function formatTournamentType(
   const mode = TOURNAMENT_FORMAT_LABEL[format] ?? format
   const team = teamSize === 1 ? 'Singles' : 'Doubles'
   return matchFormat === 'best_of_3' ? `${mode} · ${team} · Best of 3` : `${mode} · ${team}`
+}
+
+export function registrationStatusMeta(
+  reg: Pick<TournamentRegistration, 'status' | 'is_free_agent' | 'waitlist_position'>,
+): {
+  label: string
+  className: string
+} {
+  if (reg.status === 'confirmed') return { label: 'Registered & confirmed', className: 'pill-ok' }
+  if (reg.status === 'pending_partner') {
+    return reg.is_free_agent
+      ? { label: 'Free agent — waiting to be paired', className: 'pill-brand' }
+      : { label: 'Waiting for partner', className: 'pill-brand' }
+  }
+  if (reg.status === 'pending_payment') return { label: 'Waiting for payment', className: 'pill-warn' }
+  if (reg.status === 'awaiting_confirmation') return { label: 'Payment sent — waiting for club', className: 'pill-brand' }
+  if (reg.status === 'waitlisted') {
+    return {
+      label: `Waitlist #${reg.waitlist_position ?? 1}`,
+      className: 'pill-warn',
+    }
+  }
+  if (reg.status === 'rejected') return { label: 'Declined', className: 'pill-warn' }
+  return { label: 'Cancelled', className: 'bg-slate-200 text-slate-800' }
+}
+
+export function myRegistrationStatusLabel(
+  reg: Pick<TournamentRegistration, 'status' | 'is_free_agent' | 'waitlist_position'>,
+): string {
+  return registrationStatusMeta(reg).label
+}
+
+export function myRegistrationStatusClass(
+  reg: Pick<TournamentRegistration, 'status' | 'is_free_agent' | 'waitlist_position'>,
+): string {
+  return registrationStatusMeta(reg).className
 }

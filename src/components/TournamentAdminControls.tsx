@@ -21,8 +21,23 @@ import type {
   Member,
   TournamentDetail,
   TournamentEntry,
+  TournamentFeeMode,
   TournamentTeam,
 } from '../types'
+
+function isoToManilaInput(iso?: string | null): string {
+  if (!iso) return ''
+  const ms = new Date(iso).getTime()
+  if (Number.isNaN(ms)) return ''
+  return new Date(ms + 8 * 3600000).toISOString().slice(0, 16)
+}
+
+function manilaInputToIso(raw: string): string | null {
+  const clean = raw.trim()
+  if (!clean) return null
+  const parsed = new Date(`${clean}:00+08:00`)
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+}
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message
@@ -71,11 +86,46 @@ export function TournamentAdminControls({
   const [swapTeam2Id, setSwapTeam2Id] = useState('')
   const [walkoverTeamId, setWalkoverTeamId] = useState('')
 
+  const [regSettingsOpen, setRegSettingsOpen] = useState(false)
+  const [regOpen, setRegOpen] = useState(Boolean(tournament.registration_open))
+  const [regMaxEntries, setRegMaxEntries] = useState(
+    tournament.max_entries != null ? String(tournament.max_entries) : '',
+  )
+  const [regFeeMode, setRegFeeMode] = useState<TournamentFeeMode>(tournament.fee_mode ?? 'free')
+  const [regEntryFee, setRegEntryFee] = useState(
+    tournament.entry_fee_php != null ? String(tournament.entry_fee_php) : '0',
+  )
+  const [regOpensAt, setRegOpensAt] = useState(() => isoToManilaInput(tournament.registration_opens_at))
+  const [regClosesAt, setRegClosesAt] = useState(() => isoToManilaInput(tournament.registration_closes_at))
+  const [regWaitlist, setRegWaitlist] = useState(tournament.waitlist_enabled ?? true)
+  const [regFreeAgents, setRegFreeAgents] = useState(tournament.allow_free_agents ?? true)
+
   useEffect(() => {
     setActionError(null)
     setConfirmCancel(false)
     setEditingRoster(false)
   }, [tournament.id, tournament.status])
+
+  useEffect(() => {
+    setRegOpen(Boolean(tournament.registration_open))
+    setRegMaxEntries(tournament.max_entries != null ? String(tournament.max_entries) : '')
+    setRegFeeMode(tournament.fee_mode ?? 'free')
+    setRegEntryFee(tournament.entry_fee_php != null ? String(tournament.entry_fee_php) : '0')
+    setRegOpensAt(isoToManilaInput(tournament.registration_opens_at))
+    setRegClosesAt(isoToManilaInput(tournament.registration_closes_at))
+    setRegWaitlist(tournament.waitlist_enabled ?? true)
+    setRegFreeAgents(tournament.allow_free_agents ?? true)
+  }, [
+    tournament.id,
+    tournament.registration_open,
+    tournament.max_entries,
+    tournament.fee_mode,
+    tournament.entry_fee_php,
+    tournament.registration_opens_at,
+    tournament.registration_closes_at,
+    tournament.waitlist_enabled,
+    tournament.allow_free_agents,
+  ])
 
   const entriesList: TournamentEntry[] = useMemo(() => {
     if (detail.entries && detail.entries.length > 0) return detail.entries
@@ -320,6 +370,44 @@ export function TournamentAdminControls({
     setSwapTeam2Id('')
   }
 
+  async function saveRegistrationSettings() {
+    if (actionBusy || typeof api.updateTournamentRegistrationSettings !== 'function') return
+    let maxEntries: number | null = null
+    if (regMaxEntries.trim()) {
+      const parsedMax = Number(regMaxEntries.trim())
+      if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > 256) {
+        setActionError('Max entries must be a whole number between 1 and 256.')
+        return
+      }
+      maxEntries = parsedMax
+    }
+    let feePhp = 0
+    if (regFeeMode !== 'free') {
+      const parsedFee = Number(regEntryFee.trim() || '0')
+      if (Number.isNaN(parsedFee) || parsedFee < 0) {
+        setActionError('Entry fee must be 0 or higher.')
+        return
+      }
+      feePhp = parsedFee
+    }
+    await runAdminAction(
+      'reg-settings',
+      () => api.updateTournamentRegistrationSettings({
+        tournament_id: tournament.id,
+        registration_open: regOpen,
+        registration_opens_at: manilaInputToIso(regOpensAt),
+        registration_closes_at: manilaInputToIso(regClosesAt),
+        max_entries: maxEntries,
+        fee_mode: regFeeMode,
+        entry_fee_php: regFeeMode === 'free' ? 0 : feePhp,
+        waitlist_enabled: regWaitlist,
+        allow_free_agents: regFreeAgents,
+      }, clubSlug),
+      'Registration settings saved.',
+    )
+    setRegSettingsOpen(false)
+  }
+
   async function handleWalkover() {
     if (actionBusy || typeof api.setTeamWalkover !== 'function') return
     const activeTeams = detail.teams.filter((t) => !t.is_withdrawn)
@@ -526,6 +614,153 @@ export function TournamentAdminControls({
                   </li>
                 ))}
               </ul>
+            ) : null}
+          </div>
+        ) : null}
+
+        {typeof api.updateTournamentRegistrationSettings === 'function' ? (
+          <div className="space-y-2 border-t border-line pt-3">
+            <button
+              type="button"
+              onClick={() => setRegSettingsOpen((v) => !v)}
+              aria-expanded={regSettingsOpen}
+              className="btn-secondary"
+            >
+              <SlidersHorizontal size={16} aria-hidden />
+              Registration &amp; fees · {tournament.registration_open ? 'Open' : 'Closed'}
+            </button>
+            {regSettingsOpen ? (
+              <div className="rounded-xl border border-line bg-slate-50/60 p-3 space-y-3" aria-label="Registration and fee settings">
+                <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={regOpen}
+                    onChange={(e) => setRegOpen(e.target.checked)}
+                    className="h-5 w-5 rounded border-field accent-brand-700"
+                  />
+                  <span className="text-subtitle font-medium text-ink">
+                    Open player self-registration
+                  </span>
+                </label>
+
+                <div>
+                  <label className="label" htmlFor={`reg-max-entries-${tournament.id}`}>Max entries (blank = unlimited)</label>
+                  <input
+                    id={`reg-max-entries-${tournament.id}`}
+                    type="number"
+                    min={1}
+                    max={256}
+                    placeholder="Unlimited"
+                    className="input"
+                    value={regMaxEntries}
+                    onChange={(e) => setRegMaxEntries(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <p className="label">Entry fee</p>
+                  <div className="segmented" role="group" aria-label="Entry fee mode">
+                    <button
+                      type="button"
+                      aria-pressed={regFeeMode === 'free'}
+                      onClick={() => setRegFeeMode('free')}
+                    >
+                      Free
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={regFeeMode === 'per_player'}
+                      onClick={() => setRegFeeMode('per_player')}
+                    >
+                      Per player
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={regFeeMode === 'per_team'}
+                      onClick={() => setRegFeeMode('per_team')}
+                    >
+                      Per team
+                    </button>
+                  </div>
+                  {regFeeMode !== 'free' ? (
+                    <div className="space-y-1">
+                      <label className="label" htmlFor={`reg-fee-php-${tournament.id}`}>Entry fee (PHP)</label>
+                      <input
+                        id={`reg-fee-php-${tournament.id}`}
+                        type="number"
+                        min={0}
+                        step="1"
+                        className="input"
+                        value={regEntryFee}
+                        onChange={(e) => setRegEntryFee(e.target.value)}
+                      />
+                      <p className="text-body text-muted">
+                        Players pay your club directly via GCash/Maya. Php 0.00 platform fee.
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="label" htmlFor={`reg-opens-at-${tournament.id}`}>Registration opens (optional)</label>
+                    <input
+                      id={`reg-opens-at-${tournament.id}`}
+                      type="datetime-local"
+                      className="input"
+                      value={regOpensAt}
+                      onChange={(e) => setRegOpensAt(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor={`reg-closes-at-${tournament.id}`}>Registration closes (optional)</label>
+                    <input
+                      id={`reg-closes-at-${tournament.id}`}
+                      type="datetime-local"
+                      className="input"
+                      value={regClosesAt}
+                      onChange={(e) => setRegClosesAt(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={regWaitlist}
+                    onChange={(e) => setRegWaitlist(e.target.checked)}
+                    className="h-5 w-5 rounded border-field accent-brand-700"
+                  />
+                  <span className="text-body font-medium text-ink">
+                    Enable waitlist when full
+                  </span>
+                </label>
+
+                {structured && tournament.team_size === 2 && tournament.team_mode === 'fixed' ? (
+                  <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={regFreeAgents}
+                      onChange={(e) => setRegFreeAgents(e.target.checked)}
+                      className="h-5 w-5 rounded border-field accent-brand-700"
+                    />
+                    <span className="text-body font-medium text-ink">
+                      Allow free-agent signups
+                    </span>
+                  </label>
+                ) : null}
+
+                <button
+                  type="button"
+                  disabled={Boolean(actionBusy)}
+                  aria-busy={actionBusy === 'reg-settings'}
+                  onClick={() => void saveRegistrationSettings()}
+                  className="btn-primary"
+                >
+                  <Check size={16} aria-hidden />
+                  Save registration settings
+                </button>
+              </div>
             ) : null}
           </div>
         ) : null}

@@ -14,8 +14,14 @@ import { AppHeader, AppShell, SignOutButton, Toast } from '../components/Shell'
 import { SkeletonCard, SkeletonLine } from '../components/Skeleton'
 import { TournamentAdminControls } from '../components/TournamentAdminControls'
 import {
+  StaffRegistrationQueueCard,
+  TournamentRegistrationBanner,
+} from '../components/TournamentRegistrationPanel'
+import {
   isQueueLikeFormat,
   isStructuredTeamFormat,
+  myRegistrationStatusClass,
+  myRegistrationStatusLabel,
   TOURNAMENT_FORMAT_LABEL,
 } from '../lib/tournamentFormats'
 import {
@@ -34,6 +40,7 @@ import type {
   CreateTournamentEventInput,
   CreateTournamentInput,
   Member,
+  MyTournamentRegistration,
   PublicClub,
   PublicTournamentEventSummary,
   PublicTournamentFilter,
@@ -45,6 +52,7 @@ import type {
   TournamentFormat,
   TournamentMatch,
   TournamentMatchFormat,
+  TournamentRegistration,
   TournamentScorerStaff,
   TournamentStatus,
   TournamentSummary,
@@ -344,11 +352,19 @@ export function PublicClubTournamentsPage() {
 
 export function PublicTournamentDetailPage() {
   const { slug = '', tournamentId = '' } = useParams()
+  const { user } = useAuth()
   const [club, setClub] = useState<PublicClub | null | undefined>(undefined)
   const [detail, setDetail] = useState<TournamentDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
   const latestRequest = useRef(0)
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 3200)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   const load = useCallback(async (quiet = false) => {
     if (!slug || !tournamentId) return
@@ -406,6 +422,16 @@ export function PublicTournamentDetailPage() {
             <span>Part of {detail.event.title} · View all divisions</span>
           </Link>
         ) : null}
+        {detail ? (
+          <TournamentRegistrationBanner
+            detail={detail}
+            clubSlug={slug}
+            user={user}
+            isPublicView
+            onUpdated={() => load(true)}
+            onToast={setToast}
+          />
+        ) : null}
         <TournamentLiveView
           detail={detail}
           loading={loading}
@@ -413,6 +439,7 @@ export function PublicTournamentDetailPage() {
           onRetry={() => void load(false)}
         />
       </div>
+      <Toast message={toast} />
     </PublicFrame>
   )
 }
@@ -422,6 +449,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
   const nav = useNavigate()
   const [tournaments, setTournaments] = useState<TournamentSummary[]>([])
   const [events, setEvents] = useState<TournamentEventSummary[]>([])
+  const [myRegistrations, setMyRegistrations] = useState<MyTournamentRegistration[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
@@ -439,13 +467,17 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
     if (!quiet) setLoading(true)
     setError(null)
     try {
-      const [rows, eventRows] = await Promise.all([
+      const [rows, eventRows, myRegs] = await Promise.all([
         typeof api.listClubTournaments === 'function' ? api.listClubTournaments(50) : Promise.resolve([]),
         typeof api.listClubTournamentEvents === 'function' ? api.listClubTournamentEvents(50) : Promise.resolve([]),
+        role === 'member' && typeof api.myTournamentRegistrations === 'function'
+          ? api.myTournamentRegistrations()
+          : Promise.resolve([] as MyTournamentRegistration[]),
       ])
       if (req !== latestRequest.current) return
       setTournaments(rows)
       setEvents(eventRows)
+      setMyRegistrations(myRegs)
     } catch (cause) {
       if (req === latestRequest.current) {
         setError(errorMessage(cause, 'Could not load club tournaments.'))
@@ -453,7 +485,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
     } finally {
       if (req === latestRequest.current) setLoading(false)
     }
-  }, [])
+  }, [role])
 
   useEffect(() => {
     void load(false)
@@ -511,6 +543,48 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
             Leaderboard
           </Link>
         </div>
+
+        {role === 'member' && myRegistrations.length > 0 ? (
+          <section className="card p-4 space-y-2.5" aria-labelledby="my-tournament-regs-heading">
+            <h2 id="my-tournament-regs-heading" className="text-subtitle font-semibold text-ink">
+              My registrations
+            </h2>
+            <div className="divide-y divide-line">
+              {myRegistrations.map((reg) => {
+                const sameClub = reg.club_id === activeClub?.club_id
+                const to = sameClub
+                  ? (reg.event_id
+                      ? `/member/events/${reg.event_id}?division=${reg.tournament_id}`
+                      : `/member/tournaments/${reg.tournament_id}`)
+                  : (reg.event_id
+                      ? `/clubs/${reg.club_slug}/events/${reg.event_id}?division=${reg.tournament_id}`
+                      : `/clubs/${reg.club_slug}/tournaments/${reg.tournament_id}`)
+                const title = reg.division_label
+                  ? `${reg.event_title ? `${reg.event_title} · ` : ''}${reg.division_label}`
+                  : reg.tournament_title
+                return (
+                  <Link
+                    key={reg.id}
+                    to={to}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 min-h-12"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-subtitle font-semibold text-ink truncate">{title}</p>
+                      <p className="text-body text-muted">
+                        {!sameClub ? `${reg.club_name} · ` : ''}
+                        {reg.team_name ? `${reg.team_name}` : reg.partner_name ? `with ${reg.partner_name}` : ''}
+                        {reg.status === 'pending_partner' && reg.invite_code ? ` · Code: ${reg.invite_code}` : ''}
+                      </p>
+                    </div>
+                    <span className={`pill shrink-0 ${myRegistrationStatusClass(reg)}`}>
+                      {myRegistrationStatusLabel(reg)}
+                    </span>
+                  </Link>
+                )
+              })}
+            </div>
+          </section>
+        ) : null}
 
         {loading && tournaments.length === 0 && events.length === 0 ? (
           <TournamentsListLoading />
@@ -618,8 +692,9 @@ function TournamentScorersCard({
 
 function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admin' }) {
   const { tournamentId = '' } = useParams()
-  const { activeClub } = useAuth()
+  const { user, activeClub } = useAuth()
   const [detail, setDetail] = useState<TournamentDetail | null>(null)
+  const [registrations, setRegistrations] = useState<TournamentRegistration[]>([])
   const [courts, setCourts] = useState<Court[]>([])
   const [roster, setRoster] = useState<Member[]>([])
   const [loading, setLoading] = useState(true)
@@ -642,7 +717,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
     if (!quiet) setLoading(true)
     setError(null)
     try {
-      const [nextDetail, courtList, memberList] = await Promise.all([
+      const [nextDetail, courtList, memberList, regList] = await Promise.all([
         api.clubTournament(tournamentId),
         (role === 'staff' || role === 'admin') && typeof api.listCourts === 'function'
           ? api.listCourts()
@@ -650,11 +725,15 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
         role === 'admin' && typeof api.memberRoster === 'function'
           ? api.memberRoster()
           : Promise.resolve([] as Member[]),
+        (role === 'staff' || role === 'admin') && typeof api.listTournamentRegistrations === 'function'
+          ? api.listTournamentRegistrations(tournamentId)
+          : Promise.resolve(null),
       ])
       if (req !== latestRequest.current) return
       setDetail(nextDetail)
       setCourts(courtList)
       setRoster(memberList)
+      setRegistrations(regList ?? nextDetail.registrations ?? [])
     } catch (cause) {
       if (req === latestRequest.current) {
         setError(errorMessage(cause, 'Could not load tournament.'))
@@ -756,7 +835,33 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
             detail={detail}
             roster={roster}
             clubSlug={clubSlug}
-            onDetailChange={setDetail}
+            onDetailChange={(updated) => {
+              setDetail(updated)
+              if (updated.registrations) setRegistrations(updated.registrations)
+            }}
+            onToast={setToast}
+          />
+        ) : null}
+
+        {role === 'member' && detail ? (
+          <TournamentRegistrationBanner
+            detail={detail}
+            clubSlug={clubSlug}
+            user={user}
+            onUpdated={() => load(true)}
+            onToast={setToast}
+          />
+        ) : null}
+
+        {(role === 'staff' || role === 'admin') && detail ? (
+          <StaffRegistrationQueueCard
+            tournament={detail.tournament}
+            registrations={registrations}
+            clubSlug={clubSlug}
+            onDecisionApplied={(updated) => {
+              setDetail(updated)
+              setRegistrations(updated.registrations ?? [])
+            }}
             onToast={setToast}
           />
         ) : null}
@@ -854,6 +959,7 @@ function EventDivisionTabs({
 
 export function PublicTournamentEventDetailPage() {
   const { slug = '', eventId = '' } = useParams()
+  const { user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const [club, setClub] = useState<PublicClub | null | undefined>(undefined)
   const [eventDetail, setEventDetail] = useState<TournamentEventDetail | null>(null)
@@ -861,8 +967,15 @@ export function PublicTournamentEventDetailPage() {
   const [loading, setLoading] = useState(true)
   const [divisionLoading, setDivisionLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
   const latestEventReq = useRef(0)
   const latestDivReq = useRef(0)
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 3200)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   const requestedDiv = searchParams.get('division') ?? ''
 
@@ -978,6 +1091,19 @@ export function PublicTournamentEventDetailPage() {
               onSelect={(id) => setSearchParams({ division: id }, { replace: true })}
             />
 
+            {divisionDetail ? (
+              <TournamentRegistrationBanner
+                detail={divisionDetail}
+                clubSlug={slug}
+                user={user}
+                isPublicView
+                onUpdated={async () => {
+                  await Promise.all([loadEvent(true), loadDivision(true)])
+                }}
+                onToast={setToast}
+              />
+            ) : null}
+
             <TournamentLiveView
               detail={divisionDetail}
               loading={divisionLoading}
@@ -987,6 +1113,7 @@ export function PublicTournamentEventDetailPage() {
           </>
         )}
       </div>
+      <Toast message={toast} />
     </PublicFrame>
   )
 }
@@ -994,9 +1121,10 @@ export function PublicTournamentEventDetailPage() {
 function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 'admin' }) {
   const { eventId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { activeClub } = useAuth()
+  const { user, activeClub } = useAuth()
   const [eventDetail, setEventDetail] = useState<TournamentEventDetail | null>(null)
   const [detail, setDetail] = useState<TournamentDetail | null>(null)
+  const [registrations, setRegistrations] = useState<TournamentRegistration[]>([])
   const [courts, setCourts] = useState<Court[]>([])
   const [roster, setRoster] = useState<Member[]>([])
   const [loading, setLoading] = useState(true)
@@ -1072,14 +1200,21 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
   const loadDivision = useCallback(async (quiet = false) => {
     if (!activeDivisionId || typeof api.clubTournament !== 'function') {
       setDetail(null)
+      setRegistrations([])
       return
     }
     const req = ++latestDivReq.current
     if (!quiet) setDivLoading(true)
     try {
-      const next = await api.clubTournament(activeDivisionId)
+      const [next, regList] = await Promise.all([
+        api.clubTournament(activeDivisionId),
+        (role === 'staff' || role === 'admin') && typeof api.listTournamentRegistrations === 'function'
+          ? api.listTournamentRegistrations(activeDivisionId)
+          : Promise.resolve(null),
+      ])
       if (req !== latestDivReq.current) return
       setDetail(next)
+      setRegistrations(regList ?? next.registrations ?? [])
     } catch (cause) {
       if (req === latestDivReq.current) {
         setError(errorMessage(cause, 'Could not load division.'))
@@ -1087,7 +1222,7 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
     } finally {
       if (req === latestDivReq.current) setDivLoading(false)
     }
-  }, [activeDivisionId])
+  }, [activeDivisionId, role])
 
   useEffect(() => {
     void loadDivision(false)
@@ -1350,7 +1485,35 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
                 detail={detail}
                 roster={roster}
                 clubSlug={clubSlug}
-                onDetailChange={(updated) => void handleDivisionUpdated(updated)}
+                onDetailChange={(updated) => {
+                  if (updated.registrations) setRegistrations(updated.registrations)
+                  void handleDivisionUpdated(updated)
+                }}
+                onToast={setToast}
+              />
+            ) : null}
+
+            {role === 'member' && detail ? (
+              <TournamentRegistrationBanner
+                detail={detail}
+                clubSlug={clubSlug}
+                user={user}
+                onUpdated={async () => {
+                  await Promise.all([loadEvent(true), loadDivision(true)])
+                }}
+                onToast={setToast}
+              />
+            ) : null}
+
+            {(role === 'staff' || role === 'admin') && detail ? (
+              <StaffRegistrationQueueCard
+                tournament={detail.tournament}
+                registrations={registrations}
+                clubSlug={clubSlug}
+                onDecisionApplied={async (updated) => {
+                  setRegistrations(updated.registrations ?? [])
+                  await handleDivisionUpdated(updated)
+                }}
                 onToast={setToast}
               />
             ) : null}

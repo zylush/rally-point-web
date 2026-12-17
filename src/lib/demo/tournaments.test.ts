@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { setActiveClubId } from '../clubContext'
 import { demoStore } from '../demoStore'
 import { load, save } from './persistence'
+import { setDemoPassword } from './credentials'
 import { DEMO_CLUB_ID, DEMO_DAVAO_CLUB_ID, DEMO_VENUE_ID } from '../tenant'
 
 describe('tournaments demo operations (Phase 2)', () => {
@@ -744,5 +745,219 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
 
     const afterWo = demoStore.setTeamWalkover(lv.tournament.id, t1.id)
     expect(afterWo.matches.find((m) => m.id === m2.id)).toMatchObject({ status: 'completed', is_walkover: true })
+  })
+
+  it('supports division registration settings, auto-join, capacity waitlist, and waitlist promotion', () => {
+    demoStore.login('admin@brinely.info', 'admin123')
+    const ev = demoStore.createTournamentEvent({
+      title: 'Gensan Signup Event',
+      divisions: [
+        {
+          division_label: 'Free Singles Cap 2',
+          format: 'round_robin',
+          team_size: 1,
+          team_mode: 'fixed',
+          registration_open: true,
+          max_entries: 2,
+          fee_mode: 'free',
+          waitlist_enabled: true,
+        },
+      ],
+    })
+    const divId = ev.divisions[0].id
+
+    // Non-admin and superadmin boundaries
+    demoStore.login('member@brinely.info', 'member123')
+    expect(() =>
+      demoStore.updateTournamentRegistrationSettings({
+        tournament_id: divId,
+        registration_open: false,
+        fee_mode: 'free',
+      }),
+    ).toThrow(/club admins/i)
+
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+    expect(() =>
+      demoStore.registerForTournament({ tournament_id: divId, mode: 'solo' }),
+    ).toThrow(/platform accounts/i)
+
+    // Out-of-club signed-in player auto-joins club on self-registration
+    const db = load()
+    db.profiles.push({
+      id: 'u_outsider',
+      email: 'outsider@brinely.info',
+      full_name: 'Owen Outsider',
+      role: 'member',
+      created_at: '2026-12-01T00:00:00Z',
+    })
+    save(db)
+    setDemoPassword('outsider@brinely.info', 'pass123')
+    demoStore.login('outsider@brinely.info', 'pass123')
+
+    const outsiderReg = demoStore.registerForTournament({ tournament_id: divId, mode: 'solo' })
+    expect(outsiderReg.registration.status).toBe('confirmed')
+    expect(outsiderReg.registration.member_code).toMatch(/^BR-/)
+    expect(outsiderReg.tournament.confirmed_slots).toBe(1)
+
+    // 2nd player confirms; 3rd player is waitlisted
+    demoStore.login('member@brinely.info', 'member123')
+    const memReg = demoStore.registerForTournament({ tournament_id: divId, mode: 'solo' })
+    expect(memReg.registration.status).toBe('confirmed')
+
+    const db3 = load()
+    db3.profiles.push({
+      id: 'u_third',
+      email: 'third@brinely.info',
+      full_name: 'Tessa Third',
+      role: 'member',
+      created_at: '2026-12-01T00:00:00Z',
+    })
+    save(db3)
+    setDemoPassword('third@brinely.info', 'pass123')
+    demoStore.login('third@brinely.info', 'pass123')
+
+    const wlReg = demoStore.registerForTournament({ tournament_id: divId, mode: 'solo' })
+    expect(wlReg.registration.status).toBe('waitlisted')
+    expect(wlReg.registration.waitlist_position).toBe(1)
+
+    // Outsider withdraws -> staff promotes waitlisted player
+    demoStore.login('outsider@brinely.info', 'pass123')
+    const withdrawn = demoStore.withdrawTournamentRegistration(outsiderReg.registration.id)
+    expect(withdrawn.status).toBe('cancelled')
+
+    demoStore.login('staff@brinely.info', 'staff123')
+    const promoted = demoStore.decideTournamentRegistration(wlReg.registration.id, 'promote')
+    expect(promoted.registration.status).toBe('confirmed')
+    expect(promoted.detail.entries?.some((e) => e.full_name === 'Tessa Third')).toBe(true)
+  })
+
+  it('handles paid doubles invite codes, GCash reference submission, zero-fee ledger entry, BR-code lookup, and free-agent pairing', () => {
+    demoStore.login('admin@brinely.info', 'admin123')
+    const ev = demoStore.createTournamentEvent({
+      title: 'Paid Open Cup',
+      divisions: [
+        {
+          division_label: 'Paid Doubles Team',
+          format: 'single_elimination',
+          team_size: 2,
+          team_mode: 'fixed',
+          registration_open: true,
+          max_entries: 8,
+          fee_mode: 'per_team',
+          entry_fee_php: 600,
+          waitlist_enabled: true,
+          allow_free_agents: true,
+        },
+        {
+          division_label: 'Free Agents Per Player',
+          format: 'single_elimination',
+          team_size: 2,
+          team_mode: 'fixed',
+          registration_open: true,
+          max_entries: 8,
+          fee_mode: 'per_player',
+          entry_fee_php: 250,
+          waitlist_enabled: true,
+          allow_free_agents: true,
+        },
+        {
+          division_label: 'Code Pair Free',
+          format: 'round_robin',
+          team_size: 2,
+          team_mode: 'fixed',
+          registration_open: true,
+          fee_mode: 'free',
+        },
+      ],
+    })
+    const [paidDiv, faDiv, codeDiv] = ev.divisions
+
+    // Ensure partner user & payment method exist in demo
+    const db = load()
+    db.profiles.push({
+      id: 'u_partner',
+      email: 'partner@brinely.info',
+      full_name: 'Patty Partner',
+      role: 'member',
+      created_at: '2026-12-01T00:00:00Z',
+    })
+    db.members.push({
+      id: 'mem_partner',
+      club_id: DEMO_CLUB_ID,
+      user_id: 'u_partner',
+      member_code: 'BR-PARTNER1',
+      full_name: 'Patty Partner',
+      membership_type: 'standard',
+      status: 'active',
+      join_date: '2026-01-01',
+      expiry_date: '2026-12-31',
+      created_at: '2026-01-01',
+    })
+    const methodId = db.clubPaymentMethods?.[0]?.id ?? null
+    save(db)
+    setDemoPassword('partner@brinely.info', 'pass123')
+
+    // Create invite
+    demoStore.login('member@brinely.info', 'member123')
+    const inv = demoStore.registerForTournament({
+      tournament_id: paidDiv.id,
+      mode: 'create_invite',
+      team_name: 'Smash Duo',
+    })
+    expect(inv.registration.status).toBe('pending_partner')
+    expect(inv.registration.invite_code).toMatch(/^TM-/)
+    expect(() => demoStore.joinTournamentInvite(inv.registration.invite_code!)).toThrow(/own team invite/i)
+
+    // Partner joins & submits payment
+    demoStore.login('partner@brinely.info', 'pass123')
+    const joined = demoStore.joinTournamentInvite(inv.registration.invite_code!)
+    expect(joined.registration.status).toBe('pending_payment')
+    expect(joined.registration.fee_amount).toBe(600)
+
+    const paid = demoStore.submitTournamentPayment(joined.registration.id, 'GCASH-554433', methodId)
+    expect(paid.status).toBe('awaiting_confirmation')
+    expect(paid.payment_reference).toBe('GCASH-554433')
+
+    // Public detail never leaks registrations list
+    expect(demoStore.publicTournament('rally-point-gensan', paidDiv.id)?.registrations).toEqual([])
+
+    // Staff confirms -> zero service fee ledger tx & materialized fixed team
+    demoStore.login('staff@brinely.info', 'staff123')
+    const confirmed = demoStore.decideTournamentRegistration(joined.registration.id, 'confirm')
+    expect(confirmed.registration.status).toBe('confirmed')
+    expect(confirmed.detail.teams[0].name).toBe('Smash Duo')
+
+    const afterTx = load().transactions.find((tx) => tx.id === confirmed.registration.transaction_id)!
+    expect(afterTx).toMatchObject({
+      amount: 600,
+      service_fee: 0,
+      type: 'other',
+      verification_status: 'unverified',
+    })
+
+    // Free agent pairing (per_player * 2 = 500)
+    demoStore.login('member@brinely.info', 'member123')
+    const fa1 = demoStore.registerForTournament({ tournament_id: faDiv.id, mode: 'free_agent' })
+    demoStore.login('partner@brinely.info', 'pass123')
+    const fa2 = demoStore.registerForTournament({ tournament_id: faDiv.id, mode: 'free_agent' })
+    expect(demoStore.myTournamentRegistrations()).toHaveLength(2)
+
+    demoStore.login('staff@brinely.info', 'staff123')
+    const paired = demoStore.pairTournamentFreeAgents(faDiv.id, fa1.registration.id, fa2.registration.id, 'Agents United')
+    expect(paired.registration.status).toBe('pending_payment')
+    expect(paired.registration.fee_amount).toBe(500)
+
+    // Partner lookup by BR-code
+    demoStore.login('member@brinely.info', 'member123')
+    expect(() =>
+      demoStore.registerForTournament({ tournament_id: codeDiv.id, mode: 'partner_code', partner_member_code: 'BR-NOPE' }),
+    ).toThrow(/member code/i)
+    const codeReg = demoStore.registerForTournament({
+      tournament_id: codeDiv.id,
+      mode: 'partner_code',
+      partner_member_code: 'BR-PARTNER1',
+      team_name: 'Code Pair',
+    })
+    expect(codeReg.registration.status).toBe('confirmed')
   })
 })

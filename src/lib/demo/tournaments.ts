@@ -1,25 +1,35 @@
 import type {
   AddEventDivisionInput,
+  CheckoutPaymentMethod,
   Club,
   CreateTournamentEventDivisionInput,
   CreateTournamentEventInput,
   CreateTournamentInput,
   LeaderboardEntry,
   LeaderboardPlayerSummary,
+  Member,
+  MyTournamentRegistration,
   PublicTournamentEventSummary,
   PublicTournamentFilter,
   PublicTournamentSummary,
+  RegisterForTournamentInput,
   ScoreTournamentMatchInput,
   SubstituteTournamentPlayerInput,
   TournamentDetail,
   TournamentEntry,
   TournamentEventDetail,
   TournamentEventSummary,
+  TournamentFeeMode,
   TournamentFormat,
   TournamentMatch,
   TournamentMatchFormat,
   TournamentMatchStage,
   TournamentPoolStandings,
+  TournamentRegistration,
+  TournamentRegistrationDecision,
+  TournamentRegistrationDecisionResult,
+  TournamentRegistrationResult,
+  TournamentRegistrationStatus,
   TournamentScorerStaff,
   TournamentSetScore,
   TournamentSummary,
@@ -27,6 +37,7 @@ import type {
   TournamentTeamMode,
   TournamentTeamStanding,
   UpdateTournamentEventInput,
+  UpdateTournamentRegistrationSettingsInput,
   UpsertTournamentTeamInput,
 } from '../../types'
 import { activeClub, clubRoleFor } from './access'
@@ -46,6 +57,7 @@ import type {
   DemoTournamentEvent,
   DemoTournamentMatch,
   DemoTournamentPlayer,
+  DemoTournamentRegistration,
   DemoTournamentTeam,
 } from './model'
 import { load, save } from './persistence'
@@ -81,6 +93,239 @@ function requireClubAdmin(db: DemoDB) {
   return club
 }
 
+function requireClubStaffOrAdmin(db: DemoDB) {
+  const club = activeClub(db)
+  const role = club && db.sessionUserId ? clubRoleFor(db, db.sessionUserId, club.id) : null
+  if (!club || !db.sessionUserId || (role !== 'staff' && role !== 'admin')) {
+    throw new Error('Club staff or admin access required')
+  }
+  return { club, role }
+}
+
+function isPlatformSuperadmin(db: DemoDB, userId: string | null) {
+  if (!userId) return false
+  return (db.platformRoles ?? []).some((r) => r.user_id === userId && r.role === 'superadmin')
+}
+
+function ensureClubPlayerMember(db: DemoDB, clubId: string, userId: string | null): string {
+  if (!userId) throw new Error('Please sign in to register')
+  if (isPlatformSuperadmin(db, userId)) {
+    throw new Error('Platform accounts cannot register for club tournaments')
+  }
+  const club = db.clubs.find((c) => c.id === clubId && c.is_active)
+  const acct = db.clubAccounts.find((a) => a.club_id === clubId && a.status === 'active')
+  if (!club || !acct) throw new Error('This club is not accepting registrations')
+
+  const existing = db.members.find((m) => m.club_id === clubId && m.user_id === userId)
+  if (existing) {
+    if (existing.status === 'suspended') throw new Error('Your club membership is currently on hold')
+    return existing.id
+  }
+
+  const profile = db.profiles.find((p) => p.id === userId)
+  if (!profile) throw new Error('Your profile is not ready yet')
+
+  const codeSuffix = Math.random().toString(16).slice(2, 10).toUpperCase().padEnd(8, '0')
+  const created: Member = {
+    id: uid('mem'),
+    club_id: clubId,
+    user_id: userId,
+    member_code: `BR-${codeSuffix}`,
+    full_name: profile.full_name,
+    email: profile.email,
+    phone: profile.phone,
+    membership_type: null,
+    status: 'active',
+    join_date: todayISO().slice(0, 10),
+    expiry_date: null,
+    qr_token: `q_${uid('').slice(0, 20)}`,
+    created_at: todayISO(),
+  }
+  db.members.push(created)
+  return created.id
+}
+
+function registrationIsTeamSlot(t: DemoTournament): boolean {
+  return (
+    t.team_size === 2
+    && (t.team_mode ?? 'random_pairs') === 'fixed'
+    && ['single_elimination', 'double_elimination', 'round_robin', 'pools_knockout', 'swiss'].includes(t.format)
+  )
+}
+
+function confirmedSlotCount(db: DemoDB, t: DemoTournament): number {
+  if (registrationIsTeamSlot(t)) {
+    return (db.clubTournamentTeams ?? []).filter((tt) => tt.club_id === t.club_id && tt.tournament_id === t.id).length
+  }
+  return (db.clubTournamentEntries ?? []).filter((e) => e.club_id === t.club_id && e.tournament_id === t.id).length
+}
+
+function computeRegistrationFee(t: DemoTournament, hasPartner: boolean): number {
+  const mode = t.fee_mode ?? 'free'
+  const fee = t.entry_fee_php ?? 0
+  if (mode === 'free' || fee <= 0) return 0
+  if (mode === 'per_team') return fee
+  return hasPartner ? Number((fee * 2).toFixed(2)) : fee
+}
+
+function nextWaitlistPosition(db: DemoDB, tournamentId: string): number {
+  return (db.clubTournamentRegistrations ?? [])
+    .filter((r) => r.tournament_id === tournamentId && r.status === 'waitlisted')
+    .reduce((max, r) => Math.max(max, r.waitlist_position ?? 0), 0) + 1
+}
+
+function generateInviteCode(db: DemoDB): string {
+  const used = new Set((db.clubTournamentRegistrations ?? []).map((r) => r.invite_code).filter(Boolean))
+  for (let i = 0; i < 10; i += 1) {
+    const code = `TM-${Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, 'X')}`
+    if (!used.has(code)) return code
+  }
+  return `TM-${uid('').slice(0, 6).toUpperCase()}`
+}
+
+function materializeConfirmedRegistration(db: DemoDB, reg: DemoTournamentRegistration) {
+  const t = (db.clubTournaments ?? []).find((row) => row.id === reg.tournament_id && row.club_id === reg.club_id)
+  if (!t) throw new Error('Tournament not found')
+  ensureTournamentEntriesMigrated(db)
+
+  const upsertEntry = (memberId: string): DemoTournamentEntry => {
+    const found = db.clubTournamentEntries!.find(
+      (e) => e.club_id === t.club_id && e.tournament_id === t.id && e.member_id === memberId,
+    )
+    if (found) return found
+    const nextSeed = db.clubTournamentEntries!
+      .filter((e) => e.club_id === t.club_id && e.tournament_id === t.id)
+      .reduce((max, e) => Math.max(max, e.seed_order), 0) + 1
+    if (db.clubTournamentEntries!.filter((e) => e.tournament_id === t.id).length >= 64) {
+      throw new Error('A tournament can have at most 64 players')
+    }
+    const created: DemoTournamentEntry = {
+      id: uid('tentry'),
+      club_id: t.club_id,
+      tournament_id: t.id,
+      member_id: memberId,
+      guest_name: null,
+      seed_order: nextSeed,
+      is_active: true,
+      created_at: todayISO(),
+    }
+    db.clubTournamentEntries!.push(created)
+    return created
+  }
+
+  const e1 = upsertEntry(reg.member_id)
+  const e2 = reg.partner_member_id ? upsertEntry(reg.partner_member_id) : null
+  syncLegacyPlayersFromEntries(db, t.club_id, t.id)
+
+  if (registrationIsTeamSlot(t) && e2) {
+    const hasTeam = (db.clubTournamentTeams ?? []).some(
+      (tt) =>
+        tt.club_id === t.club_id
+        && tt.tournament_id === t.id
+        && (tt.entry_1_id === e1.id || tt.entry_2_id === e1.id || tt.entry_1_id === e2.id || tt.entry_2_id === e2.id),
+    )
+    if (!hasTeam) {
+      const nextSeed = (db.clubTournamentTeams ?? [])
+        .filter((tt) => tt.club_id === t.club_id && tt.tournament_id === t.id)
+        .reduce((max, tt) => Math.max(max, tt.seed), 0) + 1
+      const name = tidyText(reg.team_name) || `${entryDisplayName(db, t.club_id, e1)} / ${entryDisplayName(db, t.club_id, e2)}`.slice(0, 160)
+      db.clubTournamentTeams!.push({
+        id: uid('tteam'),
+        club_id: t.club_id,
+        tournament_id: t.id,
+        seed: nextSeed,
+        name,
+        player_1_id: reg.member_id,
+        player_2_id: reg.partner_member_id,
+        entry_1_id: e1.id,
+        entry_2_id: e2.id,
+        pool_label: null,
+        is_withdrawn: false,
+        created_at: todayISO(),
+      })
+    }
+  }
+}
+
+function dematerializeRegistration(db: DemoDB, reg: DemoTournamentRegistration) {
+  const t = (db.clubTournaments ?? []).find((row) => row.id === reg.tournament_id && row.club_id === reg.club_id)
+  if (!t || t.status !== 'setup') return
+  const hasMatches = (db.clubTournamentMatches ?? []).some(
+    (m) => m.club_id === t.club_id && m.tournament_id === t.id,
+  )
+  if (hasMatches) {
+    throw new Error('Withdrawals cannot remove confirmed entries after the draw has been generated')
+  }
+  const e1 = (db.clubTournamentEntries ?? []).find(
+    (e) => e.club_id === t.club_id && e.tournament_id === t.id && e.member_id === reg.member_id,
+  )
+  const e2 = reg.partner_member_id
+    ? (db.clubTournamentEntries ?? []).find(
+        (e) => e.club_id === t.club_id && e.tournament_id === t.id && e.member_id === reg.partner_member_id,
+      )
+    : undefined
+  const rmEntryIds = new Set([e1?.id, e2?.id].filter((id): id is string => Boolean(id)))
+
+  db.clubTournamentTeams = (db.clubTournamentTeams ?? []).filter(
+    (tt) =>
+      !(tt.club_id === t.club_id && tt.tournament_id === t.id && ((tt.entry_1_id && rmEntryIds.has(tt.entry_1_id)) || (tt.entry_2_id && rmEntryIds.has(tt.entry_2_id)))),
+  )
+  db.clubTournamentEntries = (db.clubTournamentEntries ?? []).filter(
+    (e) => !(e.club_id === t.club_id && e.tournament_id === t.id && rmEntryIds.has(e.id)),
+  )
+  syncLegacyPlayersFromEntries(db, t.club_id, t.id)
+}
+
+function toRegistrationSummary(db: DemoDB, reg: DemoTournamentRegistration): TournamentRegistration {
+  const m1 = db.members.find((m) => m.club_id === reg.club_id && m.id === reg.member_id)
+  const m2 = reg.partner_member_id
+    ? db.members.find((m) => m.club_id === reg.club_id && m.id === reg.partner_member_id)
+    : undefined
+  return {
+    id: reg.id,
+    club_id: reg.club_id,
+    tournament_id: reg.tournament_id,
+    member_id: reg.member_id,
+    member_name: m1?.full_name ?? 'Player',
+    member_code: m1?.member_code ?? '',
+    partner_member_id: reg.partner_member_id,
+    partner_name: m2?.full_name ?? null,
+    partner_code: m2?.member_code ?? null,
+    team_name: reg.team_name,
+    is_free_agent: reg.is_free_agent,
+    invite_code: reg.invite_code,
+    status: reg.status,
+    fee_amount: Number(reg.fee_amount),
+    payment_method_id: reg.payment_method_id,
+    payment_reference: reg.payment_reference,
+    payment_submitted_at: reg.payment_submitted_at,
+    confirmed_at: reg.confirmed_at,
+    decision_reason: reg.decision_reason,
+    transaction_id: reg.transaction_id,
+    waitlist_position: reg.waitlist_position,
+    created_at: reg.created_at,
+    updated_at: reg.updated_at,
+  }
+}
+
+const REG_STATUS_PRIORITY: Record<TournamentRegistrationStatus, number> = {
+  awaiting_confirmation: 0,
+  pending_payment: 1,
+  pending_partner: 2,
+  waitlisted: 3,
+  confirmed: 4,
+  rejected: 5,
+  cancelled: 6,
+}
+
+function sortRegistrations(list: DemoTournamentRegistration[]): DemoTournamentRegistration[] {
+  return list.slice().sort((a, b) =>
+    REG_STATUS_PRIORITY[a.status] - REG_STATUS_PRIORITY[b.status]
+    || (a.waitlist_position ?? 999999) - (b.waitlist_position ?? 999999)
+    || a.created_at.localeCompare(b.created_at),
+  )
+}
+
 function requireTournamentScorer(db: DemoDB, tournamentId: string) {
   const club = activeClub(db)
   if (
@@ -103,6 +348,7 @@ function ensureTournamentEntriesMigrated(db: DemoDB) {
   db.clubTournamentPlayers = db.clubTournamentPlayers ?? []
   db.clubTournamentTeams = db.clubTournamentTeams ?? []
   db.clubTournamentMatches = db.clubTournamentMatches ?? []
+  db.clubTournamentRegistrations = db.clubTournamentRegistrations ?? []
 
   const existingByKey = new Map<string, DemoTournamentEntry>()
   for (const e of db.clubTournamentEntries) {
@@ -559,6 +805,10 @@ function buildSummary(db: DemoDB, tournament: DemoTournament): TournamentSummary
     }
   }
 
+  const regs = (db.clubTournamentRegistrations ?? []).filter(
+    (r) => r.club_id === tournament.club_id && r.tournament_id === tournament.id,
+  )
+
   return {
     id: tournament.id,
     club_id: tournament.club_id,
@@ -577,6 +827,18 @@ function buildSummary(db: DemoDB, tournament: DemoTournament): TournamentSummary
     has_third_place: Boolean(tournament.has_third_place),
     swiss_rounds: tournament.swiss_rounds ?? null,
     kotc_win_streak_cap: tournament.kotc_win_streak_cap ?? null,
+    registration_open: Boolean(tournament.registration_open),
+    registration_opens_at: tournament.registration_opens_at ?? null,
+    registration_closes_at: tournament.registration_closes_at ?? null,
+    max_entries: tournament.max_entries ?? null,
+    entry_fee_php: Number(tournament.entry_fee_php ?? 0),
+    fee_mode: tournament.fee_mode ?? 'free',
+    waitlist_enabled: tournament.waitlist_enabled !== false,
+    allow_free_agents: tournament.allow_free_agents !== false,
+    confirmed_slots: confirmedSlotCount(db, tournament),
+    waitlist_count: regs.filter((r) => r.status === 'waitlisted').length,
+    pending_payment_count: regs.filter((r) => r.status === 'pending_payment' || r.status === 'awaiting_confirmation').length,
+    free_agent_count: regs.filter((r) => r.is_free_agent && r.status === 'pending_partner').length,
     status: tournament.status,
     counts_for_leaderboard: tournament.counts_for_leaderboard,
     scheduled_at: tournament.scheduled_at,
@@ -763,6 +1025,42 @@ function buildDetail(
     ? (db.clubTournamentEvents ?? []).find((e) => e.id === tournament.event_id && e.club_id === club.id)
     : undefined
 
+  const myRegistrationRow = opts.myMemberId
+    ? (db.clubTournamentRegistrations ?? [])
+        .filter(
+          (r) =>
+            r.club_id === club.id
+            && r.tournament_id === tournament.id
+            && (r.member_id === opts.myMemberId || r.partner_member_id === opts.myMemberId)
+            && r.status !== 'cancelled',
+        )
+        .slice()
+        .sort((a, b) => (a.status === 'rejected' ? 1 : 0) - (b.status === 'rejected' ? 1 : 0) || b.created_at.localeCompare(a.created_at))[0]
+    : undefined
+
+  const paymentMethods: CheckoutPaymentMethod[] =
+    (tournament.fee_mode ?? 'free') !== 'free' && (tournament.registration_open || opts.includeAdmin)
+      ? (db.clubPaymentMethods ?? [])
+          .filter((pm) => pm.club_id === club.id && pm.is_active)
+          .slice()
+          .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at))
+          .map((pm) => ({
+            id: pm.id,
+            label: pm.label,
+            account_name: pm.account_name,
+            account_number: pm.account_number,
+            qr_url: pm.qr_url,
+          }))
+      : []
+
+  const registrations: TournamentRegistration[] = opts.includeAdmin
+    ? sortRegistrations(
+        (db.clubTournamentRegistrations ?? []).filter(
+          (r) => r.club_id === club.id && r.tournament_id === tournament.id,
+        ),
+      ).map((r) => toRegistrationSummary(db, r))
+    : []
+
   return {
     club: { id: club.id, slug: club.slug, name: club.name },
     event: parentEvent ? buildEventSummary(db, parentEvent) : null,
@@ -776,6 +1074,9 @@ function buildDetail(
     pool_standings: poolStandings,
     scorers,
     my_member_id: opts.myMemberId,
+    my_registration: myRegistrationRow ? toRegistrationSummary(db, myRegistrationRow) : null,
+    payment_methods: paymentMethods,
+    registrations,
     can_score: opts.canScore,
     can_manage: opts.canManage,
   }
@@ -2264,8 +2565,11 @@ export const tournamentOperations = {
       (t) => t.id === tournamentId && t.club_id === club.id && t.status !== 'cancelled',
     )
     if (!tournament) return null
+    const myMember = db.sessionUserId && !isPlatformSuperadmin(db, db.sessionUserId)
+      ? db.members.find((m) => m.club_id === club.id && m.user_id === db.sessionUserId)
+      : undefined
     return buildDetail(db, club, tournament, {
-      myMemberId: null,
+      myMemberId: myMember?.id ?? null,
       canScore: false,
       canManage: false,
       includeAdmin: false,
@@ -2528,6 +2832,17 @@ export const tournamentOperations = {
         kotc_win_streak_cap: div.kotc_win_streak_cap,
       })
       const divNotes = tidyText(div.notes) || notes
+      const feeMode: TournamentFeeMode = div.fee_mode ?? 'free'
+      if (!['free', 'per_player', 'per_team'].includes(feeMode)) {
+        throw new Error('Choose Free, Per player, or Per team entry fee')
+      }
+      const entryFee = feeMode === 'free' ? 0 : Number(div.entry_fee_php ?? 0)
+      if (feeMode !== 'free' && (!Number.isFinite(entryFee) || entryFee <= 0 || entryFee > 100000)) {
+        throw new Error('Entry fee must be between 1 and 100,000 PHP')
+      }
+      if (div.max_entries != null && (div.max_entries < 2 || div.max_entries > 64)) {
+        throw new Error('Division cap must be between 2 and 64')
+      }
       db.clubTournaments!.push({
         id: uid('tour'),
         club_id: club.id,
@@ -2545,6 +2860,14 @@ export const tournamentOperations = {
         has_third_place: Boolean(div.has_third_place),
         swiss_rounds: div.swiss_rounds ?? null,
         kotc_win_streak_cap: div.kotc_win_streak_cap ?? null,
+        registration_open: Boolean(div.registration_open),
+        registration_opens_at: div.registration_opens_at ?? null,
+        registration_closes_at: div.registration_closes_at ?? null,
+        max_entries: div.max_entries ?? null,
+        entry_fee_php: entryFee,
+        fee_mode: feeMode,
+        waitlist_enabled: div.waitlist_enabled !== false,
+        allow_free_agents: div.allow_free_agents !== false,
         status: 'setup',
         counts_for_leaderboard: div.counts_for_leaderboard ?? true,
         scheduled_at: input.scheduled_at ?? null,
@@ -3410,5 +3733,484 @@ export const tournamentOperations = {
     scoreTournamentMatchInDb(db, club, tournament, input)
     save(db)
     return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  updateTournamentRegistrationSettings(input: UpdateTournamentRegistrationSettingsInput): TournamentDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    const t = (db.clubTournaments ?? []).find((row) => row.id === input.tournament_id && row.club_id === club.id)
+    if (!t) throw new Error('Tournament not found')
+    if (t.status !== 'setup') throw new Error('Registration settings can only be changed during setup')
+    if (
+      input.registration_opens_at
+      && input.registration_closes_at
+      && new Date(input.registration_closes_at).getTime() <= new Date(input.registration_opens_at).getTime()
+    ) {
+      throw new Error('Registration close time must be after open time')
+    }
+    if (input.max_entries != null) {
+      if (input.max_entries < 2 || input.max_entries > 64) {
+        throw new Error('Capacity limit must be between 2 and 64')
+      }
+      if (registrationIsTeamSlot(t) && input.max_entries > 32) {
+        throw new Error('Fixed doubles divisions support at most 32 teams (64 players)')
+      }
+    }
+    const feeMode: TournamentFeeMode = input.fee_mode ?? 'free'
+    if (!['free', 'per_player', 'per_team'].includes(feeMode)) {
+      throw new Error('Choose Free, Per player, or Per team entry fee')
+    }
+    const fee = feeMode === 'free' ? 0 : Number(input.entry_fee_php ?? 0)
+    if (feeMode !== 'free' && (!Number.isFinite(fee) || fee <= 0 || fee > 100000)) {
+      throw new Error('Entry fee must be between 1 and 100,000 PHP')
+    }
+    t.registration_open = Boolean(input.registration_open)
+    t.registration_opens_at = input.registration_opens_at ?? null
+    t.registration_closes_at = input.registration_closes_at ?? null
+    t.max_entries = input.max_entries ?? null
+    t.entry_fee_php = fee
+    t.fee_mode = feeMode
+    t.waitlist_enabled = input.waitlist_enabled !== false
+    t.allow_free_agents = input.allow_free_agents !== false
+    save(db)
+    return buildAuthenticatedDetail(db, club, t)
+  },
+
+  registerForTournament(input: RegisterForTournamentInput): TournamentRegistrationResult {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    if (!db.sessionUserId) throw new Error('Please sign in to register')
+    if (isPlatformSuperadmin(db, db.sessionUserId)) {
+      throw new Error('Platform accounts cannot register for club tournaments')
+    }
+    const mode = input.mode ?? 'solo'
+    if (!['solo', 'create_invite', 'partner_code', 'free_agent'].includes(mode)) {
+      throw new Error('Choose a valid registration mode')
+    }
+    const teamName = tidyText(input.team_name) || null
+    if (teamName && teamName.length > 80) throw new Error('Team name is limited to 80 characters')
+
+    const t = (db.clubTournaments ?? []).find((row) => row.id === input.tournament_id)
+    if (!t || t.status === 'cancelled') throw new Error('Division not found')
+    if (t.status !== 'setup') throw new Error('Registration is closed because play has already started')
+    if (!t.registration_open) throw new Error('Online registration is not open for this division')
+    const nowMs = Date.now()
+    if (t.registration_opens_at && nowMs < new Date(t.registration_opens_at).getTime()) {
+      throw new Error('Registration has not opened yet')
+    }
+    if (t.registration_closes_at && nowMs > new Date(t.registration_closes_at).getTime()) {
+      throw new Error('Registration deadline has passed')
+    }
+
+    const memberId = ensureClubPlayerMember(db, t.club_id, db.sessionUserId)
+    const isTeamSlot = registrationIsTeamSlot(t)
+    if (isTeamSlot) {
+      if (mode === 'solo') {
+        throw new Error('This doubles division requires a partner invite, member code, or free-agent entry')
+      }
+      if (mode === 'free_agent' && t.allow_free_agents === false) {
+        throw new Error('Free-agent partner matching is turned off for this division')
+      }
+    } else if (mode !== 'solo') {
+      throw new Error('Partner registration is only available for fixed doubles divisions')
+    }
+
+    const hasActiveForMember = (mid: string) =>
+      (db.clubTournamentRegistrations ?? []).some(
+        (r) => r.tournament_id === t.id && (r.member_id === mid || r.partner_member_id === mid) && r.status !== 'rejected' && r.status !== 'cancelled',
+      ) || (db.clubTournamentEntries ?? []).some(
+        (e) => e.club_id === t.club_id && e.tournament_id === t.id && e.member_id === mid,
+      )
+
+    if (hasActiveForMember(memberId)) {
+      throw new Error('You are already registered in this division')
+    }
+
+    let partnerMemberId: string | null = null
+    if (mode === 'partner_code') {
+      const code = tidyText(input.partner_member_code).toUpperCase()
+      if (!code) throw new Error('Enter your partner member code')
+      const partner = db.members.find(
+        (m) => m.club_id === t.club_id && m.member_code.toUpperCase() === code && m.status !== 'suspended',
+      )
+      if (!partner) throw new Error('No active club member found with that member code')
+      if (partner.id === memberId) throw new Error('Choose another player as your doubles partner')
+      if (hasActiveForMember(partner.id)) throw new Error('Your partner is already registered in this division')
+      partnerMemberId = partner.id
+    }
+
+    const confirmed = confirmedSlotCount(db, t)
+    const isFull = t.max_entries != null && confirmed >= t.max_entries
+    const waitlistEnabled = t.waitlist_enabled !== false
+    let status: TournamentRegistrationStatus
+    let inviteCode: string | null = null
+    let waitlistPos: number | null = null
+    let feeAmount: number
+
+    if (mode === 'create_invite' || mode === 'free_agent') {
+      if (isFull && !waitlistEnabled) throw new Error('This division is full')
+      status = 'pending_partner'
+      feeAmount = computeRegistrationFee(t, true)
+      if (mode === 'create_invite') inviteCode = generateInviteCode(db)
+    } else {
+      feeAmount = computeRegistrationFee(t, Boolean(partnerMemberId))
+      if (isFull) {
+        if (!waitlistEnabled) throw new Error('This division is full')
+        status = 'waitlisted'
+        waitlistPos = nextWaitlistPosition(db, t.id)
+      } else if (feeAmount > 0) {
+        status = 'pending_payment'
+      } else {
+        status = 'confirmed'
+      }
+    }
+
+    const now = todayISO()
+    const reg: DemoTournamentRegistration = {
+      id: uid('treg'),
+      club_id: t.club_id,
+      tournament_id: t.id,
+      member_id: memberId,
+      partner_member_id: partnerMemberId,
+      team_name: teamName,
+      is_free_agent: mode === 'free_agent',
+      invite_code: inviteCode,
+      status,
+      fee_amount: feeAmount,
+      payment_method_id: null,
+      payment_reference: null,
+      payment_submitted_at: null,
+      confirmed_at: status === 'confirmed' ? now : null,
+      confirmed_by: null,
+      decision_reason: null,
+      transaction_id: null,
+      waitlist_position: waitlistPos,
+      created_at: now,
+      updated_at: now,
+    }
+    db.clubTournamentRegistrations!.push(reg)
+    if (status === 'confirmed') materializeConfirmedRegistration(db, reg)
+    save(db)
+    return { registration: toRegistrationSummary(db, reg), tournament: buildSummary(db, t) }
+  },
+
+  joinTournamentInvite(inviteCode: string): TournamentRegistrationResult {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    if (!db.sessionUserId) throw new Error('Please sign in to join this team')
+    if (isPlatformSuperadmin(db, db.sessionUserId)) {
+      throw new Error('Platform accounts cannot register for club tournaments')
+    }
+    const cleanCode = tidyText(inviteCode).toUpperCase()
+    if (!cleanCode) throw new Error('Enter a team invite code')
+
+    const reg = (db.clubTournamentRegistrations ?? []).find(
+      (r) => r.invite_code === cleanCode && r.status === 'pending_partner',
+    )
+    if (!reg) throw new Error('Invite code is invalid or already used')
+
+    const t = (db.clubTournaments ?? []).find((row) => row.id === reg.tournament_id && row.club_id === reg.club_id)
+    if (!t || t.status !== 'setup' || !t.registration_open) {
+      throw new Error('Registration for this division is no longer open')
+    }
+    if (t.registration_closes_at && Date.now() > new Date(t.registration_closes_at).getTime()) {
+      throw new Error('Registration deadline has passed')
+    }
+
+    const partnerId = ensureClubPlayerMember(db, t.club_id, db.sessionUserId)
+    if (partnerId === reg.member_id) throw new Error('You cannot join your own team invite')
+
+    const duplicate = (db.clubTournamentRegistrations ?? []).some(
+      (r) => r.tournament_id === t.id && (r.member_id === partnerId || r.partner_member_id === partnerId) && r.status !== 'rejected' && r.status !== 'cancelled',
+    ) || (db.clubTournamentEntries ?? []).some(
+      (e) => e.club_id === t.club_id && e.tournament_id === t.id && e.member_id === partnerId,
+    )
+    if (duplicate) throw new Error('You are already registered in this division')
+
+    const confirmed = confirmedSlotCount(db, t)
+    const isFull = t.max_entries != null && confirmed >= t.max_entries
+    const fee = computeRegistrationFee(t, true)
+    let nextStatus: TournamentRegistrationStatus
+    let waitlistPos: number | null = null
+    if (isFull) {
+      if (t.waitlist_enabled === false) throw new Error('This division is full')
+      nextStatus = 'waitlisted'
+      waitlistPos = nextWaitlistPosition(db, t.id)
+    } else if (fee > 0) {
+      nextStatus = 'pending_payment'
+    } else {
+      nextStatus = 'confirmed'
+    }
+
+    const now = todayISO()
+    reg.partner_member_id = partnerId
+    reg.is_free_agent = false
+    reg.invite_code = null
+    reg.status = nextStatus
+    reg.fee_amount = fee
+    reg.confirmed_at = nextStatus === 'confirmed' ? now : null
+    reg.waitlist_position = waitlistPos
+    reg.updated_at = now
+    if (nextStatus === 'confirmed') materializeConfirmedRegistration(db, reg)
+    save(db)
+    return { registration: toRegistrationSummary(db, reg), tournament: buildSummary(db, t) }
+  },
+
+  submitTournamentPayment(registrationId: string, paymentReference: string, paymentMethodId?: string | null): TournamentRegistration {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    if (!db.sessionUserId || isPlatformSuperadmin(db, db.sessionUserId)) {
+      throw new Error('Please sign in as a player to submit payment')
+    }
+    const cleanRef = tidyText(paymentReference)
+    if (cleanRef.length < 2 || cleanRef.length > 80) {
+      throw new Error('Enter a valid GCash or payment reference number (2 to 80 characters)')
+    }
+    const reg = (db.clubTournamentRegistrations ?? []).find((r) => r.id === registrationId)
+    if (!reg) throw new Error('Registration not found')
+    const callerMember = db.members.find((m) => m.club_id === reg.club_id && m.user_id === db.sessionUserId)
+    if (!callerMember || (callerMember.id !== reg.member_id && callerMember.id !== reg.partner_member_id)) {
+      throw new Error('Only the registered player or partner can submit payment')
+    }
+    const t = (db.clubTournaments ?? []).find((row) => row.id === reg.tournament_id && row.club_id === reg.club_id)
+    if (!t || t.status !== 'setup') throw new Error('Payments cannot be submitted after the division starts')
+    if (reg.status !== 'pending_payment' && reg.status !== 'awaiting_confirmation') {
+      throw new Error('This registration is not awaiting payment')
+    }
+    const methodId = paymentMethodId ?? null
+    if (methodId && !(db.clubPaymentMethods ?? []).some((pm) => pm.id === methodId && pm.club_id === reg.club_id && pm.is_active)) {
+      throw new Error('Selected payment method is not available for this club')
+    }
+    const now = todayISO()
+    reg.status = 'awaiting_confirmation'
+    reg.payment_method_id = methodId
+    reg.payment_reference = cleanRef
+    reg.payment_submitted_at = now
+    reg.updated_at = now
+    save(db)
+    return toRegistrationSummary(db, reg)
+  },
+
+  withdrawTournamentRegistration(registrationId: string): TournamentRegistration {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    if (!db.sessionUserId || isPlatformSuperadmin(db, db.sessionUserId)) {
+      throw new Error('Sign in to withdraw your registration')
+    }
+    const reg = (db.clubTournamentRegistrations ?? []).find((r) => r.id === registrationId)
+    if (!reg) throw new Error('Registration not found')
+    const callerMember = db.members.find((m) => m.club_id === reg.club_id && m.user_id === db.sessionUserId)
+    if (!callerMember || (callerMember.id !== reg.member_id && callerMember.id !== reg.partner_member_id)) {
+      throw new Error('Only the registered player or partner can withdraw')
+    }
+    const t = (db.clubTournaments ?? []).find((row) => row.id === reg.tournament_id && row.club_id === reg.club_id)
+    if (!t || t.status !== 'setup') throw new Error('Cannot withdraw after the tournament has started')
+    if (reg.status === 'cancelled' || reg.status === 'rejected') {
+      throw new Error('Registration is already closed')
+    }
+    if (reg.status === 'confirmed') dematerializeRegistration(db, reg)
+    reg.status = 'cancelled'
+    reg.waitlist_position = null
+    reg.invite_code = null
+    reg.updated_at = todayISO()
+    save(db)
+    return toRegistrationSummary(db, reg)
+  },
+
+  myTournamentRegistrations(): MyTournamentRegistration[] {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    if (!db.sessionUserId || isPlatformSuperadmin(db, db.sessionUserId)) {
+      throw new Error('Sign in to view your registrations')
+    }
+    const myMemberIds = new Set(
+      db.members.filter((m) => m.user_id === db.sessionUserId).map((m) => m.id),
+    )
+    return (db.clubTournamentRegistrations ?? [])
+      .filter((r) => r.status !== 'cancelled' && (myMemberIds.has(r.member_id) || (r.partner_member_id && myMemberIds.has(r.partner_member_id))))
+      .map((r): MyTournamentRegistration | null => {
+        const t = (db.clubTournaments ?? []).find((row) => row.id === r.tournament_id && row.club_id === r.club_id)
+        const c = db.clubs.find((row) => row.id === r.club_id)
+        if (!t || !c || t.status === 'cancelled') return null
+        const ev = t.event_id ? (db.clubTournamentEvents ?? []).find((row) => row.id === t.event_id && row.club_id === r.club_id) : undefined
+        return {
+          ...toRegistrationSummary(db, r),
+          club_slug: c.slug,
+          club_name: c.name,
+          tournament_title: t.title,
+          division_label: t.division_label ?? null,
+          event_id: t.event_id ?? null,
+          event_title: ev?.title ?? null,
+          tournament_status: t.status,
+          scheduled_at: t.scheduled_at ?? ev?.scheduled_at ?? null,
+        }
+      })
+      .filter((row): row is MyTournamentRegistration => row !== null)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+  },
+
+  listTournamentRegistrations(tournamentId: string): TournamentRegistration[] {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    const { club } = requireClubStaffOrAdmin(db)
+    const t = (db.clubTournaments ?? []).find((row) => row.id === tournamentId && row.club_id === club.id)
+    if (!t) throw new Error('Tournament not found')
+    return sortRegistrations(
+      (db.clubTournamentRegistrations ?? []).filter((r) => r.club_id === club.id && r.tournament_id === t.id),
+    ).map((r) => toRegistrationSummary(db, r))
+  },
+
+  decideTournamentRegistration(
+    registrationId: string,
+    decision: TournamentRegistrationDecision,
+    reason?: string | null,
+  ): TournamentRegistrationDecisionResult {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    const { club } = requireClubStaffOrAdmin(db)
+    if (!['confirm', 'promote', 'reject'].includes(decision)) {
+      throw new Error('Choose confirm, promote, or reject')
+    }
+    const cleanReason = tidyText(reason) || null
+    if (cleanReason && cleanReason.length > 200) throw new Error('Reason is limited to 200 characters')
+
+    const reg = (db.clubTournamentRegistrations ?? []).find((r) => r.id === registrationId && r.club_id === club.id)
+    if (!reg) throw new Error('Registration not found')
+    const t = (db.clubTournaments ?? []).find((row) => row.id === reg.tournament_id && row.club_id === club.id)
+    if (!t || t.status !== 'setup') throw new Error('Registrations can only be updated before the tournament starts')
+
+    const now = todayISO()
+    if (decision === 'confirm') {
+      if (!['awaiting_confirmation', 'pending_payment', 'waitlisted'].includes(reg.status)) {
+        throw new Error('This registration cannot be confirmed in its current state')
+      }
+      const confirmed = confirmedSlotCount(db, t)
+      if (t.max_entries != null && confirmed >= t.max_entries) {
+        throw new Error('Division is already at capacity')
+      }
+      let txId = reg.transaction_id
+      if (reg.fee_amount > 0 && !txId) {
+        txId = uid('tx')
+        db.transactions.unshift({
+          id: txId,
+          club_id: club.id,
+          venue_id: t.venue_id,
+          verification_status: 'unverified',
+          member_id: reg.member_id,
+          amount: reg.fee_amount,
+          service_fee: 0,
+          type: 'other',
+          description: `${t.title} entry fee${reg.payment_reference ? ` · Ref ${reg.payment_reference}` : ''}`.slice(0, 200),
+          created_at: now,
+          created_by: db.sessionUserId,
+        })
+      }
+      reg.status = 'confirmed'
+      reg.confirmed_at = now
+      reg.confirmed_by = db.sessionUserId
+      reg.transaction_id = txId
+      reg.waitlist_position = null
+      reg.decision_reason = null
+      reg.updated_at = now
+      materializeConfirmedRegistration(db, reg)
+    } else if (decision === 'promote') {
+      if (reg.status !== 'waitlisted') throw new Error('Only waitlisted registrations can be promoted')
+      const confirmed = confirmedSlotCount(db, t)
+      if (t.max_entries != null && confirmed >= t.max_entries) {
+        throw new Error('Division is still at capacity')
+      }
+      reg.waitlist_position = null
+      reg.updated_at = now
+      if (reg.fee_amount > 0) {
+        reg.status = 'pending_payment'
+      } else {
+        reg.status = 'confirmed'
+        reg.confirmed_at = now
+        reg.confirmed_by = db.sessionUserId
+        materializeConfirmedRegistration(db, reg)
+      }
+    } else {
+      if (reg.status === 'rejected' || reg.status === 'cancelled') {
+        throw new Error('Registration is already closed')
+      }
+      if (reg.status === 'confirmed') dematerializeRegistration(db, reg)
+      reg.status = 'rejected'
+      reg.decision_reason = cleanReason
+      reg.waitlist_position = null
+      reg.invite_code = null
+      reg.updated_at = now
+    }
+    save(db)
+    return {
+      registration: toRegistrationSummary(db, reg),
+      detail: buildAuthenticatedDetail(db, club, t),
+    }
+  },
+
+  pairTournamentFreeAgents(
+    tournamentId: string,
+    reg1Id: string,
+    reg2Id: string,
+    teamName?: string | null,
+  ): TournamentRegistrationDecisionResult {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    const { club } = requireClubStaffOrAdmin(db)
+    if (!reg1Id || !reg2Id || reg1Id === reg2Id) {
+      throw new Error('Select two distinct free-agent registrations to pair')
+    }
+    const cleanTeamName = tidyText(teamName) || null
+    if (cleanTeamName && cleanTeamName.length > 80) throw new Error('Team name is limited to 80 characters')
+    const t = (db.clubTournaments ?? []).find((row) => row.id === tournamentId && row.club_id === club.id)
+    if (!t) throw new Error('Tournament not found')
+    if (t.status !== 'setup' || t.team_size !== 2) {
+      throw new Error('Free agents can only be paired in a doubles division during setup')
+    }
+    const r1 = (db.clubTournamentRegistrations ?? []).find((r) => r.id === reg1Id && r.club_id === club.id && r.tournament_id === t.id)
+    const r2 = (db.clubTournamentRegistrations ?? []).find((r) => r.id === reg2Id && r.club_id === club.id && r.tournament_id === t.id)
+    if (!r1 || !r2) throw new Error('Both free-agent registrations must belong to this division')
+    if (!r1.is_free_agent || !r2.is_free_agent || r1.status !== 'pending_partner' || r2.status !== 'pending_partner') {
+      throw new Error('Both registrations must be waiting free agents')
+    }
+    if (r1.partner_member_id || r2.partner_member_id || r1.member_id === r2.member_id) {
+      throw new Error('Selected registrations cannot be paired together')
+    }
+
+    const confirmed = confirmedSlotCount(db, t)
+    const isFull = t.max_entries != null && confirmed >= t.max_entries
+    const fee = computeRegistrationFee(t, true)
+    let nextStatus: TournamentRegistrationStatus
+    let waitlistPos: number | null = null
+    if (isFull) {
+      if (t.waitlist_enabled === false) throw new Error('This division is full')
+      nextStatus = 'waitlisted'
+      waitlistPos = nextWaitlistPosition(db, t.id)
+    } else if (fee > 0) {
+      nextStatus = 'pending_payment'
+    } else {
+      nextStatus = 'confirmed'
+    }
+
+    const now = todayISO()
+    r2.status = 'cancelled'
+    r2.is_free_agent = false
+    r2.decision_reason = 'Paired with partner'
+    r2.updated_at = now
+
+    r1.partner_member_id = r2.member_id
+    r1.is_free_agent = false
+    r1.invite_code = null
+    r1.team_name = cleanTeamName ?? r1.team_name
+    r1.status = nextStatus
+    r1.fee_amount = fee
+    r1.confirmed_at = nextStatus === 'confirmed' ? now : null
+    r1.waitlist_position = waitlistPos
+    r1.updated_at = now
+    if (nextStatus === 'confirmed') materializeConfirmedRegistration(db, r1)
+    save(db)
+    return {
+      registration: toRegistrationSummary(db, r1),
+      detail: buildAuthenticatedDetail(db, club, t),
+    }
   },
 }

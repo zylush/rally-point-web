@@ -1,6 +1,6 @@
 import type { DemoFeeBill, DemoFeePayment, DemoFeeReminder } from './platformFees'
 import type { PlatformFeePayTo } from '../../types'
-import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, Profile, Reminder, StaffVenueGrant, SupportInquiry, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
+import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, Profile, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
 
 /** Platform role, granted by trusted provisioning only. */
 export interface DemoPlatformRole {
@@ -124,6 +124,7 @@ export interface DemoDB {
   clubTournamentTeams?: DemoTournamentTeam[]
   clubTournamentMatches?: DemoTournamentMatch[]
   clubTournamentScorers?: DemoTournamentScorer[]
+  clubTournamentRegistrations?: DemoTournamentRegistration[]
   /** Weekly platform fee bills (mirrors public.platform_fee_*). Optional so older browser data still loads. */
   feeBills?: DemoFeeBill[]
   feePayments?: DemoFeePayment[]
@@ -195,6 +196,14 @@ export interface DemoTournament {
   has_third_place?: boolean
   swiss_rounds?: number | null
   kotc_win_streak_cap?: number | null
+  registration_open?: boolean
+  registration_opens_at?: string | null
+  registration_closes_at?: string | null
+  max_entries?: number | null
+  entry_fee_php?: number
+  fee_mode?: TournamentFeeMode
+  waitlist_enabled?: boolean
+  allow_free_agents?: boolean
   status: TournamentStatus
   counts_for_leaderboard: boolean
   scheduled_at: string | null
@@ -277,6 +286,29 @@ export interface DemoTournamentScorer {
   user_id: string
   granted_by: string | null
   created_at: string
+}
+
+export interface DemoTournamentRegistration {
+  id: string
+  club_id: string
+  tournament_id: string
+  member_id: string
+  partner_member_id: string | null
+  team_name: string | null
+  is_free_agent: boolean
+  invite_code: string | null
+  status: TournamentRegistrationStatus
+  fee_amount: number
+  payment_method_id: string | null
+  payment_reference: string | null
+  payment_submitted_at: string | null
+  confirmed_at: string | null
+  confirmed_by: string | null
+  decision_reason: string | null
+  transaction_id: string | null
+  waitlist_position: number | null
+  created_at: string
+  updated_at: string
 }
 
 /** A court owner's request, as stored; mirrors public.owner_call_requests. */

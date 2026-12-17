@@ -1061,6 +1061,7 @@ export function seed(): DemoDB {
     clubTournamentTeams,
     clubTournamentMatches,
     clubTournamentScorers,
+    clubTournamentRegistrations: [],
     clubCoaches,
     coachBookingSlots,
     // Players pay the club's own GCash at checkout. The admin uploads the QR picture on the business profile.

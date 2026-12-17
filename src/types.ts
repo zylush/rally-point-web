@@ -1167,6 +1167,54 @@ export type TournamentMatchStage =
   | 'kotc'
 export type TournamentStatus = 'setup' | 'live' | 'completed' | 'cancelled'
 export type TournamentMatchStatus = 'pending' | 'ready' | 'playing' | 'completed' | 'bye' | 'voided'
+export type TournamentFeeMode = 'free' | 'per_player' | 'per_team'
+export type TournamentRegistrationStatus =
+  | 'pending_partner'
+  | 'pending_payment'
+  | 'awaiting_confirmation'
+  | 'confirmed'
+  | 'waitlisted'
+  | 'rejected'
+  | 'cancelled'
+export type TournamentRegistrationMode = 'solo' | 'create_invite' | 'partner_code' | 'free_agent'
+export type TournamentRegistrationDecision = 'confirm' | 'promote' | 'reject'
+
+export interface TournamentRegistration {
+  id: string
+  club_id: string
+  tournament_id: string
+  member_id: string
+  member_name: string
+  member_code: string
+  partner_member_id?: string | null
+  partner_name?: string | null
+  partner_code?: string | null
+  team_name?: string | null
+  is_free_agent: boolean
+  invite_code?: string | null
+  status: TournamentRegistrationStatus
+  fee_amount: number
+  payment_method_id?: string | null
+  payment_reference?: string | null
+  payment_submitted_at?: string | null
+  confirmed_at?: string | null
+  decision_reason?: string | null
+  transaction_id?: string | null
+  waitlist_position?: number | null
+  created_at: string
+  updated_at?: string
+}
+
+export interface MyTournamentRegistration extends TournamentRegistration {
+  club_slug: string
+  club_name: string
+  tournament_title: string
+  division_label?: string | null
+  event_id?: string | null
+  event_title?: string | null
+  tournament_status: TournamentStatus
+  scheduled_at?: string | null
+}
 
 export interface TournamentSetScore {
   a: number
@@ -1281,6 +1329,18 @@ export interface TournamentSummary {
   has_third_place?: boolean
   swiss_rounds?: number | null
   kotc_win_streak_cap?: number | null
+  registration_open?: boolean
+  registration_opens_at?: string | null
+  registration_closes_at?: string | null
+  max_entries?: number | null
+  entry_fee_php?: number
+  fee_mode?: TournamentFeeMode
+  waitlist_enabled?: boolean
+  allow_free_agents?: boolean
+  confirmed_slots?: number
+  waitlist_count?: number
+  pending_payment_count?: number
+  free_agent_count?: number
   status: TournamentStatus
   counts_for_leaderboard: boolean
   scheduled_at?: string | null
@@ -1351,6 +1411,9 @@ export interface TournamentDetail {
   pool_standings?: TournamentPoolStandings[]
   scorers?: TournamentScorerStaff[]
   my_member_id?: string | null
+  my_registration?: TournamentRegistration | null
+  payment_methods?: CheckoutPaymentMethod[]
+  registrations?: TournamentRegistration[]
   can_score?: boolean
   can_manage?: boolean
 }
@@ -1386,6 +1449,43 @@ export interface CreateTournamentEventDivisionInput {
   swiss_rounds?: number | null
   kotc_win_streak_cap?: number | null
   notes?: string | null
+  registration_open?: boolean
+  registration_opens_at?: string | null
+  registration_closes_at?: string | null
+  max_entries?: number | null
+  entry_fee_php?: number
+  fee_mode?: TournamentFeeMode
+  waitlist_enabled?: boolean
+  allow_free_agents?: boolean
+}
+
+export interface UpdateTournamentRegistrationSettingsInput {
+  tournament_id: string
+  registration_open: boolean
+  registration_opens_at?: string | null
+  registration_closes_at?: string | null
+  max_entries?: number | null
+  entry_fee_php?: number
+  fee_mode?: TournamentFeeMode
+  waitlist_enabled?: boolean
+  allow_free_agents?: boolean
+}
+
+export interface RegisterForTournamentInput {
+  tournament_id: string
+  mode?: TournamentRegistrationMode
+  partner_member_code?: string | null
+  team_name?: string | null
+}
+
+export interface TournamentRegistrationResult {
+  registration: TournamentRegistration
+  tournament: TournamentSummary
+}
+
+export interface TournamentRegistrationDecisionResult {
+  registration: TournamentRegistration
+  detail: TournamentDetail
 }
 
 export interface CreateTournamentEventInput {

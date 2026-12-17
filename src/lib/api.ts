@@ -79,7 +79,9 @@ import type {
   LeaderboardPeriod,
   LeaderboardPlayerSummary,
   LeaderboardScorerStaff,
+  MyTournamentRegistration,
   RecordMatchInput,
+  RegisterForTournamentInput,
   AddEventDivisionInput,
   CreateTournamentEventInput,
   CreateTournamentInput,
@@ -94,11 +96,16 @@ import type {
   TournamentEventSummary,
   TournamentMatch,
   TournamentPoolStandings,
+  TournamentRegistration,
+  TournamentRegistrationDecision,
+  TournamentRegistrationDecisionResult,
+  TournamentRegistrationResult,
   TournamentScorerStaff,
   TournamentSummary,
   TournamentTeam,
   TournamentTeamStanding,
   UpdateTournamentEventInput,
+  UpdateTournamentRegistrationSettingsInput,
   UpsertTournamentTeamInput,
 } from '../types'
 import {
@@ -3349,6 +3356,205 @@ export const api = {
       emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
       return detail
     },
+
+    async updateTournamentRegistrationSettings(
+      input: UpdateTournamentRegistrationSettingsInput,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.updateTournamentRegistrationSettings(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_update_tournament_registration_settings', {
+        p_tournament_id: input.tournament_id,
+        p_registration_open: input.registration_open,
+        p_registration_opens_at: input.registration_opens_at ?? null,
+        p_registration_closes_at: input.registration_closes_at ?? null,
+        p_max_entries: input.max_entries ?? null,
+        p_entry_fee_php: input.entry_fee_php ?? 0,
+        p_fee_mode: input.fee_mode ?? 'free',
+        p_waitlist_enabled: input.waitlist_enabled ?? true,
+        p_allow_free_agents: input.allow_free_agents ?? true,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async registerForTournament(
+      input: RegisterForTournamentInput,
+      clubSlug?: string,
+    ): Promise<TournamentRegistrationResult> {
+      if (isDemoMode) {
+        const res = demoStore.registerForTournament(input)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_register_for_tournament', {
+        p_tournament_id: input.tournament_id,
+        p_mode: input.mode ?? 'solo',
+        p_partner_member_code: input.partner_member_code ?? null,
+        p_team_name: input.team_name ?? null,
+      })
+      if (error) throw error
+      const raw = data as TournamentRegistrationResult
+      const result: TournamentRegistrationResult = {
+        registration: normalizeTournamentRegistration(raw.registration),
+        tournament: normalizeTournamentSummary(raw.tournament),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
+
+    async joinTournamentInvite(
+      inviteCode: string,
+      clubSlug?: string,
+    ): Promise<TournamentRegistrationResult> {
+      if (isDemoMode) {
+        const res = demoStore.joinTournamentInvite(inviteCode)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_join_tournament_invite', {
+        p_invite_code: inviteCode,
+      })
+      if (error) throw error
+      const raw = data as TournamentRegistrationResult
+      const result: TournamentRegistrationResult = {
+        registration: normalizeTournamentRegistration(raw.registration),
+        tournament: normalizeTournamentSummary(raw.tournament),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
+
+    async submitTournamentPayment(
+      registrationId: string,
+      paymentReference: string,
+      paymentMethodId?: string | null,
+      clubSlug?: string,
+    ): Promise<TournamentRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.submitTournamentPayment(registrationId, paymentReference, paymentMethodId)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('member_submit_tournament_payment', {
+        p_registration_id: registrationId,
+        p_payment_reference: paymentReference,
+        p_payment_method_id: paymentMethodId ?? null,
+      })
+      if (error) throw error
+      const reg = normalizeTournamentRegistration(data as TournamentRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async withdrawTournamentRegistration(
+      registrationId: string,
+      clubSlug?: string,
+    ): Promise<TournamentRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.withdrawTournamentRegistration(registrationId)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('member_withdraw_tournament_registration', {
+        p_registration_id: registrationId,
+      })
+      if (error) throw error
+      const reg = normalizeTournamentRegistration(data as TournamentRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async myTournamentRegistrations(): Promise<MyTournamentRegistration[]> {
+      if (isDemoMode) return demoStore.myTournamentRegistrations()
+      const { data, error } = await supabase!.rpc('member_get_my_tournament_registrations')
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as MyTournamentRegistration[]).map((row) => ({
+        ...normalizeTournamentRegistration(row),
+        club_slug: String(row.club_slug ?? ''),
+        club_name: String(row.club_name ?? ''),
+        tournament_title: String(row.tournament_title ?? ''),
+        division_label: row.division_label ?? null,
+        event_id: row.event_id ?? null,
+        event_title: row.event_title ?? null,
+        tournament_status: row.tournament_status,
+        scheduled_at: row.scheduled_at ?? null,
+      }))
+    },
+
+    async listTournamentRegistrations(tournamentId: string): Promise<TournamentRegistration[]> {
+      if (isDemoMode) return demoStore.listTournamentRegistrations(tournamentId)
+      const { data, error } = await supabase!.rpc('staff_list_tournament_registrations', {
+        p_tournament_id: tournamentId,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as TournamentRegistration[]).map(normalizeTournamentRegistration)
+    },
+
+    async decideTournamentRegistration(
+      registrationId: string,
+      decision: TournamentRegistrationDecision,
+      reason?: string | null,
+      clubSlug?: string,
+    ): Promise<TournamentRegistrationDecisionResult> {
+      if (isDemoMode) {
+        const res = demoStore.decideTournamentRegistration(registrationId, decision, reason)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('staff_decide_tournament_registration', {
+        p_registration_id: registrationId,
+        p_decision: decision,
+        p_reason: reason ?? null,
+      })
+      if (error) throw error
+      const raw = data as TournamentRegistrationDecisionResult
+      const result: TournamentRegistrationDecisionResult = {
+        registration: normalizeTournamentRegistration(raw.registration),
+        detail: normalizeTournamentDetail(raw.detail),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
+
+    async pairTournamentFreeAgents(
+      tournamentId: string,
+      reg1Id: string,
+      reg2Id: string,
+      teamName?: string | null,
+      clubSlug?: string,
+    ): Promise<TournamentRegistrationDecisionResult> {
+      if (isDemoMode) {
+        const res = demoStore.pairTournamentFreeAgents(tournamentId, reg1Id, reg2Id, teamName)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('staff_pair_tournament_free_agents', {
+        p_tournament_id: tournamentId,
+        p_reg_1_id: reg1Id,
+        p_reg_2_id: reg2Id,
+        p_team_name: teamName ?? null,
+      })
+      if (error) throw error
+      const raw = data as TournamentRegistrationDecisionResult
+      const result: TournamentRegistrationDecisionResult = {
+        registration: normalizeTournamentRegistration(raw.registration),
+        detail: normalizeTournamentDetail(raw.detail),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
   }
 
 /** PostgREST answers PGRST202 (and Postgres 42883) when a database function is not there yet. */
@@ -3678,6 +3884,15 @@ function normalizeTournamentEntry(entry: TournamentEntry): TournamentEntry {
   }
 }
 
+function normalizeTournamentRegistration(raw: TournamentRegistration): TournamentRegistration {
+  return {
+    ...raw,
+    is_free_agent: Boolean(raw.is_free_agent),
+    fee_amount: Number(raw.fee_amount ?? 0),
+    waitlist_position: raw.waitlist_position == null ? null : Number(raw.waitlist_position),
+  }
+}
+
 function normalizeTournamentSummary(raw: TournamentSummary): TournamentSummary {
   return {
     ...raw,
@@ -3688,6 +3903,16 @@ function normalizeTournamentSummary(raw: TournamentSummary): TournamentSummary {
     has_third_place: Boolean(raw.has_third_place),
     swiss_rounds: raw.swiss_rounds == null ? null : Number(raw.swiss_rounds),
     kotc_win_streak_cap: raw.kotc_win_streak_cap == null ? null : Number(raw.kotc_win_streak_cap),
+    registration_open: Boolean(raw.registration_open),
+    max_entries: raw.max_entries == null ? null : Number(raw.max_entries),
+    entry_fee_php: Number(raw.entry_fee_php ?? 0),
+    fee_mode: raw.fee_mode ?? 'free',
+    waitlist_enabled: raw.waitlist_enabled !== false,
+    allow_free_agents: raw.allow_free_agents !== false,
+    confirmed_slots: Number(raw.confirmed_slots ?? 0),
+    waitlist_count: Number(raw.waitlist_count ?? 0),
+    pending_payment_count: Number(raw.pending_payment_count ?? 0),
+    free_agent_count: Number(raw.free_agent_count ?? 0),
     player_count: Number(raw.player_count ?? 0),
     team_count: Number(raw.team_count ?? 0),
     active_matches: Number(raw.active_matches ?? 0),
@@ -3777,6 +4002,18 @@ function normalizeTournamentDetail(raw: TournamentDetail): TournamentDetail {
         }))
       : undefined,
     scorers: (raw.scorers ?? []) as TournamentScorerStaff[],
+    my_registration: raw.my_registration ? normalizeTournamentRegistration(raw.my_registration) : null,
+    payment_methods: (raw.payment_methods ?? []).map((pm) => {
+      const row = pm as CheckoutPaymentMethod & { qr_path?: string | null }
+      return {
+        id: row.id,
+        label: row.label,
+        account_name: row.account_name ?? null,
+        account_number: row.account_number ?? null,
+        qr_url: row.qr_url ?? (row.qr_path ? photoUrl(row.qr_path) : null),
+      }
+    }),
+    registrations: (raw.registrations ?? []).map(normalizeTournamentRegistration),
   }
 }
 

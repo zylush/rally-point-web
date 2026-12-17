@@ -130,6 +130,17 @@ export function voidTournamentMatchInDb(db: DemoDB, clubId: string, tm: DemoTour
   tm.is_walkover = false
   tm.club_match_id = null
   tm.completed_at = null
+  tm.live_score_a = 0
+  tm.live_score_b = 0
+  tm.live_set_number = 1
+  tm.live_sets_a = 0
+  tm.live_sets_b = 0
+  tm.live_completed_sets = []
+  tm.live_history = []
+  tm.live_started_at = null
+  tm.live_updated_at = null
+  tm.live_scorer_id = null
+  tm.is_featured_on_tv = false
 
   refreshEventStatusInDb(db, clubId, tournament.event_id)
 }

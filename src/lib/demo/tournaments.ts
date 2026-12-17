@@ -7,13 +7,19 @@ import type {
   CreateTournamentInput,
   LeaderboardEntry,
   LeaderboardPlayerSummary,
+  LivePointAction,
+  LiveScoringMode,
+  LiveTargetPoints,
   Member,
   MyTournamentRegistration,
+  PublicClubLiveScoreboard,
+  PublicLiveScoreboardMatch,
   PublicTournamentEventSummary,
   PublicTournamentFilter,
   PublicTournamentSummary,
   RegisterForTournamentInput,
   ScoreTournamentMatchInput,
+  StartLiveMatchInput,
   SubstituteTournamentPlayerInput,
   TournamentDetail,
   TournamentEntry,
@@ -52,6 +58,7 @@ import {
 import type {
   DemoClubMatch,
   DemoDB,
+  DemoLiveMatchSnapshot,
   DemoTournament,
   DemoTournamentEntry,
   DemoTournamentEvent,
@@ -68,6 +75,26 @@ const STATUS_ORDER: Record<DemoTournament['status'], number> = {
   setup: 1,
   completed: 2,
   cancelled: 3,
+}
+
+function liveMatchFields(m: DemoTournamentMatch) {
+  return {
+    live_scoring_mode: (m.live_scoring_mode ?? 'rally') as LiveScoringMode,
+    live_target_points: (m.live_target_points ?? 11) as LiveTargetPoints,
+    live_win_by_two: m.live_win_by_two ?? true,
+    live_score_a: Number(m.live_score_a ?? 0),
+    live_score_b: Number(m.live_score_b ?? 0),
+    live_set_number: Number(m.live_set_number ?? 1),
+    live_sets_a: Number(m.live_sets_a ?? 0),
+    live_sets_b: Number(m.live_sets_b ?? 0),
+    live_completed_sets: (m.live_completed_sets ?? []).map((s) => ({ a: Number(s.a), b: Number(s.b) })),
+    live_serving_side: (m.live_serving_side ?? 'a') as 'a' | 'b',
+    live_server_number: (m.live_server_number ?? 2) as 1 | 2,
+    live_history_count: (m.live_history ?? []).length,
+    live_started_at: m.live_started_at ?? null,
+    live_updated_at: m.live_updated_at ?? null,
+    is_featured_on_tv: Boolean(m.is_featured_on_tv),
+  }
 }
 
 const VALID_FORMATS: TournamentFormat[] = [
@@ -984,6 +1011,7 @@ function buildDetail(
       club_match_id: m.club_match_id,
       completed_at: m.completed_at,
       created_at: m.created_at,
+      ...liveMatchFields(m),
     }
   })
 
@@ -2356,6 +2384,8 @@ function scoreTournamentMatchInDb(db: DemoDB, club: Club, tournament: DemoTourna
   match.club_match_id = clubMatchId
   match.recorded_by = db.sessionUserId
   match.completed_at = now
+  match.is_featured_on_tv = false
+  match.live_updated_at = now
 
   const winTeamId = input.winner_side === 'a' ? match.team_a_id : match.team_b_id
   const winPlayers = input.winner_side === 'a' ? [...match.team_a_player_ids] : [...match.team_b_player_ids]
@@ -4211,6 +4241,496 @@ export const tournamentOperations = {
     return {
       registration: toRegistrationSummary(db, r1),
       detail: buildAuthenticatedDetail(db, club, t),
+    }
+  },
+
+  startLiveMatch(input: StartLiveMatchInput): TournamentDetail {
+    const db = load()
+    const { club, tournament } = requireTournamentScorer(db, input.tournament_id)
+    const mode = (input.scoring_mode ?? 'rally').trim().toLowerCase() as LiveScoringMode
+    if (mode !== 'rally' && mode !== 'side_out') {
+      throw new Error('Choose rally or side-out scoring')
+    }
+    const target = Number(input.target_points ?? 11) as LiveTargetPoints
+    if (target !== 11 && target !== 15 && target !== 21) {
+      throw new Error('Target points must be 11, 15, or 21')
+    }
+    const serve = (input.serving_side ?? 'a').trim().toLowerCase()
+    if (serve !== 'a' && serve !== 'b') {
+      throw new Error('Choose Team A or Team B to serve first')
+    }
+    if (tournament.status !== 'live') {
+      throw new Error('Start the tournament before scoring live matches')
+    }
+    const match = (db.clubTournamentMatches ?? []).find(
+      (m) => m.id === input.match_id && m.tournament_id === tournament.id && m.club_id === club.id,
+    )
+    if (!match) throw new Error('Tournament match not found')
+    if (match.status !== 'ready' && match.status !== 'playing') {
+      throw new Error('Only an active or ready match can start live scoring')
+    }
+    const aLen = (match.team_a_entry_ids ?? match.team_a_player_ids ?? []).length
+    const bLen = (match.team_b_entry_ids ?? match.team_b_player_ids ?? []).length
+    if (aLen !== tournament.team_size || bLen !== tournament.team_size) {
+      throw new Error('Both teams must be set before starting live scoring')
+    }
+
+    const courtId = input.court_id ?? match.court_id ?? null
+    if (courtId) {
+      const court = db.courts.find((c) => c.id === courtId && c.club_id === club.id)
+      if (!court) throw new Error('Court not found in this club')
+      if (tournament.venue_id && court.venue_id && court.venue_id !== tournament.venue_id) {
+        throw new Error('Court belongs to another venue')
+      }
+      if (
+        (db.clubTournamentMatches ?? []).some(
+          (om) =>
+            om.club_id === club.id
+            && om.tournament_id === tournament.id
+            && om.id !== match.id
+            && om.status === 'playing'
+            && om.court_id === courtId,
+        )
+      ) {
+        throw new Error('That court already has a live match in progress')
+      }
+    }
+
+    const now = todayISO()
+    match.status = 'playing'
+    match.court_id = courtId
+    match.live_scoring_mode = mode
+    match.live_target_points = target
+    match.live_win_by_two = input.win_by_two ?? true
+    match.live_score_a = 0
+    match.live_score_b = 0
+    match.live_set_number = 1
+    match.live_sets_a = 0
+    match.live_sets_b = 0
+    match.live_completed_sets = []
+    match.live_serving_side = serve
+    match.live_server_number = mode === 'side_out' && tournament.team_size === 2 ? 2 : 1
+    match.live_history = []
+    match.live_started_at = now
+    match.live_updated_at = now
+    match.live_scorer_id = db.sessionUserId ?? null
+
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  recordLivePoint(tournamentId: string, matchId: string, action: LivePointAction): TournamentDetail {
+    const db = load()
+    const { club, tournament } = requireTournamentScorer(db, tournamentId)
+    if (!['rally_a', 'rally_b', 'point_a', 'point_b', 'switch_serve', 'end_set'].includes(action)) {
+      throw new Error('Unknown live score action')
+    }
+    if (tournament.status !== 'live') throw new Error('Tournament is not live')
+    const match = (db.clubTournamentMatches ?? []).find(
+      (m) => m.id === matchId && m.tournament_id === tournament.id && m.club_id === club.id,
+    )
+    if (!match) throw new Error('Tournament match not found')
+    if (match.status !== 'playing') throw new Error('Start live scoring before updating the score')
+
+    const mode: LiveScoringMode = match.live_scoring_mode ?? 'rally'
+    let a = Number(match.live_score_a ?? 0)
+    let b = Number(match.live_score_b ?? 0)
+    let setNumber = Number(match.live_set_number ?? 1)
+    let setsA = Number(match.live_sets_a ?? 0)
+    let setsB = Number(match.live_sets_b ?? 0)
+    const completedSets = (match.live_completed_sets ?? []).map((s) => ({ a: Number(s.a), b: Number(s.b) }))
+    let servingSide: 'a' | 'b' = match.live_serving_side ?? 'a'
+    let serverNumber: 1 | 2 = match.live_server_number ?? 1
+
+    const snapshot: DemoLiveMatchSnapshot = {
+      a,
+      b,
+      set_number: setNumber,
+      sets_a: setsA,
+      sets_b: setsB,
+      completed_sets: completedSets.map((s) => ({ ...s })),
+      serving_side: servingSide,
+      server_number: serverNumber,
+    }
+
+    if (action === 'rally_a') {
+      if (mode === 'rally') {
+        a += 1
+        servingSide = 'a'
+        serverNumber = 1
+      } else if (servingSide === 'a') {
+        a += 1
+      } else if (tournament.team_size === 2 && serverNumber === 1) {
+        serverNumber = 2
+      } else {
+        servingSide = 'a'
+        serverNumber = 1
+      }
+    } else if (action === 'rally_b') {
+      if (mode === 'rally') {
+        b += 1
+        servingSide = 'b'
+        serverNumber = 1
+      } else if (servingSide === 'b') {
+        b += 1
+      } else if (tournament.team_size === 2 && serverNumber === 1) {
+        serverNumber = 2
+      } else {
+        servingSide = 'b'
+        serverNumber = 1
+      }
+    } else if (action === 'point_a') {
+      a += 1
+    } else if (action === 'point_b') {
+      b += 1
+    } else if (action === 'switch_serve') {
+      if (mode === 'side_out' && tournament.team_size === 2) {
+        if (servingSide === 'a' && serverNumber === 1) serverNumber = 2
+        else if (servingSide === 'a' && serverNumber === 2) {
+          servingSide = 'b'
+          serverNumber = 1
+        } else if (servingSide === 'b' && serverNumber === 1) serverNumber = 2
+        else {
+          servingSide = 'a'
+          serverNumber = 1
+        }
+      } else {
+        servingSide = servingSide === 'a' ? 'b' : 'a'
+        serverNumber = 1
+      }
+    } else if (action === 'end_set') {
+      if ((tournament.match_format ?? 'single_game') !== 'best_of_3') {
+        throw new Error('Set breaks are only used in Best-of-3 matches')
+      }
+      if (a === b) throw new Error('A set cannot end in a tie')
+      if (setsA >= 2 || setsB >= 2 || setNumber >= 3) {
+        throw new Error('Match is won — tap Finish match to submit')
+      }
+      if (a > b) setsA += 1
+      else setsB += 1
+      if (setsA >= 2 || setsB >= 2) {
+        throw new Error('Match is won — tap Finish match to submit')
+      }
+      completedSets.push({ a, b })
+      setNumber += 1
+      a = 0
+      b = 0
+      servingSide = servingSide === 'a' ? 'b' : 'a'
+      serverNumber = mode === 'side_out' && tournament.team_size === 2 ? 2 : 1
+    }
+
+    if (a > 99 || b > 99) throw new Error('Score limit reached')
+
+    const nextHistory = [...(match.live_history ?? []).slice(-39), snapshot]
+    match.live_score_a = a
+    match.live_score_b = b
+    match.live_set_number = setNumber
+    match.live_sets_a = setsA
+    match.live_sets_b = setsB
+    match.live_completed_sets = completedSets
+    match.live_serving_side = servingSide
+    match.live_server_number = serverNumber
+    match.live_history = nextHistory
+    match.live_updated_at = todayISO()
+    match.live_scorer_id = db.sessionUserId ?? null
+
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  undoLivePoint(tournamentId: string, matchId: string): TournamentDetail {
+    const db = load()
+    const { club, tournament } = requireTournamentScorer(db, tournamentId)
+    if (tournament.status !== 'live') throw new Error('Tournament is not live')
+    const match = (db.clubTournamentMatches ?? []).find(
+      (m) => m.id === matchId && m.tournament_id === tournament.id && m.club_id === club.id,
+    )
+    if (!match) throw new Error('Tournament match not found')
+    if (match.status !== 'playing') throw new Error('Undo is only available during a live match')
+
+    const history = match.live_history ?? []
+    if (history.length === 0) throw new Error('Nothing to undo')
+    const prev = history[history.length - 1]
+    match.live_score_a = prev.a
+    match.live_score_b = prev.b
+    match.live_set_number = prev.set_number
+    match.live_sets_a = prev.sets_a
+    match.live_sets_b = prev.sets_b
+    match.live_completed_sets = prev.completed_sets.map((s) => ({ ...s }))
+    match.live_serving_side = prev.serving_side
+    match.live_server_number = prev.server_number
+    match.live_history = history.slice(0, -1)
+    match.live_updated_at = todayISO()
+    match.live_scorer_id = db.sessionUserId ?? null
+
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  resetLiveMatch(tournamentId: string, matchId: string): TournamentDetail {
+    const db = load()
+    const { club, tournament } = requireTournamentScorer(db, tournamentId)
+    if (tournament.status !== 'live') throw new Error('Tournament is not live')
+    const match = (db.clubTournamentMatches ?? []).find(
+      (m) => m.id === matchId && m.tournament_id === tournament.id && m.club_id === club.id,
+    )
+    if (!match) throw new Error('Tournament match not found')
+    if (match.status !== 'playing') throw new Error('Only a live match can be reset')
+
+    const mode: LiveScoringMode = match.live_scoring_mode ?? 'rally'
+    match.status = 'ready'
+    match.live_score_a = 0
+    match.live_score_b = 0
+    match.live_set_number = 1
+    match.live_sets_a = 0
+    match.live_sets_b = 0
+    match.live_completed_sets = []
+    match.live_server_number = mode === 'side_out' && tournament.team_size === 2 ? 2 : 1
+    match.live_history = []
+    match.live_started_at = null
+    match.live_updated_at = null
+    match.live_scorer_id = null
+    match.is_featured_on_tv = false
+
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  finalizeLiveMatch(tournamentId: string, matchId: string): TournamentDetail {
+    const db = load()
+    const { club, tournament } = requireTournamentScorer(db, tournamentId)
+    if (tournament.status !== 'live') throw new Error('Tournament is not live')
+    const match = (db.clubTournamentMatches ?? []).find(
+      (m) => m.id === matchId && m.tournament_id === tournament.id && m.club_id === club.id,
+    )
+    if (!match) throw new Error('Tournament match not found')
+    if (match.status !== 'playing') throw new Error('Start live scoring before finishing the match')
+
+    const liveA = Number(match.live_score_a ?? 0)
+    const liveB = Number(match.live_score_b ?? 0)
+
+    if ((tournament.match_format ?? 'single_game') === 'single_game') {
+      if (liveA === liveB) throw new Error('Scores cannot be tied when finishing a match')
+      const winnerSide: 'a' | 'b' = liveA > liveB ? 'a' : 'b'
+      scoreTournamentMatchInDb(db, club, tournament, {
+        tournament_id: tournament.id,
+        match_id: match.id,
+        winner_side: winnerSide,
+        score_a: liveA,
+        score_b: liveB,
+        court_id: match.court_id,
+        is_walkover: false,
+      })
+    } else {
+      const allSets = (match.live_completed_sets ?? []).map((s) => ({ a: Number(s.a), b: Number(s.b) }))
+      if (liveA > 0 || liveB > 0) {
+        if (liveA === liveB) throw new Error('Current set cannot end in a tie when finishing')
+        allSets.push({ a: liveA, b: liveB })
+      }
+      let setsA = 0
+      let setsB = 0
+      for (const s of allSets) {
+        if (s.a > s.b) setsA += 1
+        else if (s.b > s.a) setsB += 1
+      }
+      if (!((setsA === 2 && setsB <= 1) || (setsB === 2 && setsA <= 1))) {
+        throw new Error('Best-of-3 requires a team to win 2 sets before finishing')
+      }
+      const winnerSide: 'a' | 'b' = setsA > setsB ? 'a' : 'b'
+      scoreTournamentMatchInDb(db, club, tournament, {
+        tournament_id: tournament.id,
+        match_id: match.id,
+        winner_side: winnerSide,
+        set_scores: allSets,
+        court_id: match.court_id,
+        is_walkover: false,
+      })
+    }
+
+    match.is_featured_on_tv = false
+    match.live_updated_at = todayISO()
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  setFeaturedLiveMatch(tournamentId: string, matchId: string, featured = true): TournamentDetail {
+    const db = load()
+    const { club, tournament } = requireTournamentScorer(db, tournamentId)
+    const match = (db.clubTournamentMatches ?? []).find(
+      (m) => m.id === matchId && m.tournament_id === tournament.id && m.club_id === club.id,
+    )
+    if (!match) throw new Error('Tournament match not found')
+
+    if (featured) {
+      if (match.status !== 'playing') {
+        throw new Error('Only a live match in progress can be featured on the TV board')
+      }
+      for (const other of db.clubTournamentMatches ?? []) {
+        if (other.club_id === club.id && other.id !== match.id && other.is_featured_on_tv) {
+          other.is_featured_on_tv = false
+        }
+      }
+      match.is_featured_on_tv = true
+    } else {
+      match.is_featured_on_tv = false
+    }
+    match.live_updated_at = todayISO()
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  publicClubLiveScoreboard(slug: string, venueId?: string | null): PublicClubLiveScoreboard | null {
+    const db = load()
+    ensureTournamentEntriesMigrated(db)
+    const club = activePublicClubBySlug(db, slug)
+    if (!club) return null
+
+    const cleanVenue = venueId?.trim() || null
+    const eventsById = new Map(
+      (db.clubTournamentEvents ?? [])
+        .filter((e) => e.club_id === club.id)
+        .map((e) => [e.id, e]),
+    )
+    const relevantTournaments = new Map(
+      (db.clubTournaments ?? [])
+        .filter((t) => t.club_id === club.id && (t.status === 'live' || t.status === 'completed'))
+        .map((t) => [t.id, t]),
+    )
+    const teamsById = new Map(
+      (db.clubTournamentTeams ?? [])
+        .filter((tt) => tt.club_id === club.id)
+        .map((tt) => [tt.id, tt]),
+    )
+    const entriesById = new Map(
+      (db.clubTournamentEntries ?? [])
+        .filter((e) => e.club_id === club.id)
+        .map((e) => [e.id, e]),
+    )
+    const courtsById = new Map(
+      db.courts
+        .filter((c) => c.club_id === club.id)
+        .map((c) => [c.id, c]),
+    )
+
+    const roundsByTour = new Map<string, { main: number; loser: number }>()
+    for (const [tourId] of relevantTournaments) {
+      const rows = (db.clubTournamentMatches ?? []).filter(
+        (m) => m.club_id === club.id && m.tournament_id === tourId && m.status !== 'voided',
+      )
+      const mainNums = rows.filter((m) => (m.stage ?? 'main') === 'main' || m.stage === 'winners').map((m) => m.round_number)
+      const allNums = rows.map((m) => m.round_number)
+      const loserNums = rows.filter((m) => m.stage === 'losers').map((m) => m.round_number)
+      roundsByTour.set(tourId, {
+        main: Math.max(1, ...(mainNums.length > 0 ? mainNums : allNums)),
+        loser: Math.max(1, ...loserNums),
+      })
+    }
+
+    const toPublicMatch = (m: DemoTournamentMatch): PublicLiveScoreboardMatch => {
+      const t = relevantTournaments.get(m.tournament_id)!
+      const ev = t.event_id ? eventsById.get(t.event_id) : undefined
+      const court = m.court_id ? courtsById.get(m.court_id) : undefined
+      const teamA = m.team_a_id ? teamsById.get(m.team_a_id) : undefined
+      const teamB = m.team_b_id ? teamsById.get(m.team_b_id) : undefined
+      const stage = (m.stage ?? 'main') as TournamentMatchStage
+      const roundCounts = roundsByTour.get(t.id) ?? { main: 1, loser: 1 }
+      const totalForLabel = stage === 'losers' ? roundCounts.loser : roundCounts.main
+      const aEntries = m.team_a_entry_ids ?? []
+      const bEntries = m.team_b_entry_ids ?? []
+
+      return {
+        id: m.id,
+        tournament_id: t.id,
+        tournament_title: t.title,
+        division_label: t.division_label ?? null,
+        event_id: t.event_id ?? null,
+        event_title: ev?.title ?? null,
+        format: t.format,
+        team_size: t.team_size,
+        match_format: t.match_format ?? 'single_game',
+        round_label: roundLabel(t.format, stage, m.pool_label, m.round_number, totalForLabel, m.match_order),
+        stage,
+        pool_label: m.pool_label ?? null,
+        court_id: m.court_id,
+        court_name: court?.name ?? null,
+        venue_id: court?.venue_id ?? t.venue_id ?? null,
+        team_a_name: teamA?.name ?? null,
+        team_b_name: teamB?.name ?? null,
+        team_a_seed: teamA?.seed ?? null,
+        team_b_seed: teamB?.seed ?? null,
+        team_a_players: aEntries
+          .map((id) => entriesById.get(id))
+          .filter((e): e is DemoTournamentEntry => Boolean(e))
+          .map((e) => toCompatPlayerSummary(db, club.id, e)),
+        team_b_players: bEntries
+          .map((id) => entriesById.get(id))
+          .filter((e): e is DemoTournamentEntry => Boolean(e))
+          .map((e) => toCompatPlayerSummary(db, club.id, e)),
+        status: m.status,
+        winner_side: m.winner_side,
+        score_a: m.score_a,
+        score_b: m.score_b,
+        set_scores: m.set_scores ?? null,
+        is_walkover: Boolean(m.is_walkover),
+        completed_at: m.completed_at,
+        ...liveMatchFields(m),
+      }
+    }
+
+    const matchesForVenue = (db.clubTournamentMatches ?? []).filter((m) => {
+      if (m.club_id !== club.id) return false
+      const t = relevantTournaments.get(m.tournament_id)
+      if (!t) return false
+      const court = m.court_id ? courtsById.get(m.court_id) : undefined
+      const effectiveVenue = court?.venue_id ?? t.venue_id ?? null
+      return !cleanVenue || effectiveVenue === cleanVenue
+    })
+
+    const liveMatches = matchesForVenue
+      .filter((m) => relevantTournaments.get(m.tournament_id)?.status === 'live' && m.status === 'playing')
+      .slice()
+      .sort((a, b) => {
+        const featDiff = (b.is_featured_on_tv ? 1 : 0) - (a.is_featured_on_tv ? 1 : 0)
+        if (featDiff !== 0) return featDiff
+        const ca = (a.court_id ? courtsById.get(a.court_id)?.name : null) ?? 'zzzz'
+        const cb = (b.court_id ? courtsById.get(b.court_id)?.name : null) ?? 'zzzz'
+        return ca.toLowerCase().localeCompare(cb.toLowerCase())
+          || (a.live_started_at ?? '9999').localeCompare(b.live_started_at ?? '9999')
+          || a.id.localeCompare(b.id)
+      })
+      .map(toPublicMatch)
+
+    const featuredMatch = liveMatches.find((m) => m.is_featured_on_tv) ?? null
+
+    const upNext = matchesForVenue
+      .filter((m) => {
+        const t = relevantTournaments.get(m.tournament_id)
+        return (
+          t?.status === 'live'
+          && m.status === 'ready'
+          && (m.team_a_entry_ids ?? []).length === t.team_size
+          && (m.team_b_entry_ids ?? []).length === t.team_size
+        )
+      })
+      .slice()
+      .sort((a, b) => a.round_number - b.round_number || a.match_order - b.match_order || a.id.localeCompare(b.id))
+      .slice(0, 8)
+      .map(toPublicMatch)
+
+    const recentResults = matchesForVenue
+      .filter((m) => m.status === 'completed')
+      .slice()
+      .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? '') || b.id.localeCompare(a.id))
+      .slice(0, 6)
+      .map(toPublicMatch)
+
+    return {
+      club: { id: club.id, slug: club.slug, name: club.name },
+      updated_at: todayISO(),
+      featured_match: featuredMatch,
+      live_matches: liveMatches,
+      up_next: upNext,
+      recent_results: recentResults,
     }
   },
 }

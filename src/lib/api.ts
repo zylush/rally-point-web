@@ -79,7 +79,12 @@ import type {
   LeaderboardPeriod,
   LeaderboardPlayerSummary,
   LeaderboardScorerStaff,
+  LivePointAction,
+  LiveScoringMode,
+  LiveTargetPoints,
   MyTournamentRegistration,
+  PublicClubLiveScoreboard,
+  PublicLiveScoreboardMatch,
   RecordMatchInput,
   RegisterForTournamentInput,
   AddEventDivisionInput,
@@ -89,6 +94,7 @@ import type {
   PublicTournamentFilter,
   PublicTournamentSummary,
   ScoreTournamentMatchInput,
+  StartLiveMatchInput,
   SubstituteTournamentPlayerInput,
   TournamentDetail,
   TournamentEntry,
@@ -3555,6 +3561,151 @@ export const api = {
       emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
       return result
     },
+
+    async startLiveMatch(
+      input: StartLiveMatchInput,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.startLiveMatch(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('staff_start_live_match', {
+        p_tournament_id: input.tournament_id,
+        p_match_id: input.match_id,
+        p_scoring_mode: input.scoring_mode ?? 'rally',
+        p_target_points: input.target_points ?? 11,
+        p_win_by_two: input.win_by_two ?? true,
+        p_serving_side: input.serving_side ?? 'a',
+        p_court_id: input.court_id ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async recordLivePoint(
+      tournamentId: string,
+      matchId: string,
+      action: LivePointAction,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.recordLivePoint(tournamentId, matchId, action)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('staff_record_live_point', {
+        p_tournament_id: tournamentId,
+        p_match_id: matchId,
+        p_action: action,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async undoLivePoint(
+      tournamentId: string,
+      matchId: string,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.undoLivePoint(tournamentId, matchId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('staff_undo_live_point', {
+        p_tournament_id: tournamentId,
+        p_match_id: matchId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async resetLiveMatch(
+      tournamentId: string,
+      matchId: string,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.resetLiveMatch(tournamentId, matchId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('staff_reset_live_match', {
+        p_tournament_id: tournamentId,
+        p_match_id: matchId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async finalizeLiveMatch(
+      tournamentId: string,
+      matchId: string,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.finalizeLiveMatch(tournamentId, matchId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('staff_finalize_live_match', {
+        p_tournament_id: tournamentId,
+        p_match_id: matchId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async setFeaturedLiveMatch(
+      tournamentId: string,
+      matchId: string,
+      featured = true,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.setFeaturedLiveMatch(tournamentId, matchId, featured)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('staff_set_featured_live_match', {
+        p_tournament_id: tournamentId,
+        p_match_id: matchId,
+        p_featured: featured,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async publicClubLiveScoreboard(
+      slug: string,
+      venueId?: string | null,
+    ): Promise<PublicClubLiveScoreboard | null> {
+      if (isDemoMode) return demoStore.publicClubLiveScoreboard(slug, venueId)
+      const { data, error } = await supabase!.rpc('get_public_club_live_scoreboard', {
+        p_slug: slug,
+        p_venue_id: venueId ?? null,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return null
+        throw error
+      }
+      if (!data) return null
+      return normalizePublicClubLiveScoreboard(data as PublicClubLiveScoreboard)
+    },
   }
 
 /** PostgREST answers PGRST202 (and Postgres 42883) when a database function is not there yet. */
@@ -3945,6 +4096,72 @@ function normalizeTournamentMatch(raw: TournamentMatch): TournamentMatch {
     is_walkover: Boolean(raw.is_walkover),
     team_a_players: (raw.team_a_players ?? []).map(normalizeLeaderboardPlayer),
     team_b_players: (raw.team_b_players ?? []).map(normalizeLeaderboardPlayer),
+    ...(raw.live_scoring_mode !== undefined ? { live_scoring_mode: raw.live_scoring_mode as LiveScoringMode } : {}),
+    ...(raw.live_target_points !== undefined ? { live_target_points: Number(raw.live_target_points) as LiveTargetPoints } : {}),
+    ...(raw.live_win_by_two !== undefined ? { live_win_by_two: Boolean(raw.live_win_by_two) } : {}),
+    ...(raw.live_score_a !== undefined ? { live_score_a: Number(raw.live_score_a ?? 0) } : {}),
+    ...(raw.live_score_b !== undefined ? { live_score_b: Number(raw.live_score_b ?? 0) } : {}),
+    ...(raw.live_set_number !== undefined ? { live_set_number: Number(raw.live_set_number ?? 1) } : {}),
+    ...(raw.live_sets_a !== undefined ? { live_sets_a: Number(raw.live_sets_a ?? 0) } : {}),
+    ...(raw.live_sets_b !== undefined ? { live_sets_b: Number(raw.live_sets_b ?? 0) } : {}),
+    ...(raw.live_completed_sets !== undefined
+      ? {
+          live_completed_sets: Array.isArray(raw.live_completed_sets)
+            ? raw.live_completed_sets.map((s) => ({ a: Number(s.a), b: Number(s.b) }))
+            : [],
+        }
+      : {}),
+    ...(raw.live_serving_side !== undefined ? { live_serving_side: raw.live_serving_side } : {}),
+    ...(raw.live_server_number !== undefined ? { live_server_number: Number(raw.live_server_number) as 1 | 2 } : {}),
+    ...(raw.live_history_count !== undefined ? { live_history_count: Number(raw.live_history_count ?? 0) } : {}),
+    ...(raw.live_started_at !== undefined ? { live_started_at: raw.live_started_at ?? null } : {}),
+    ...(raw.live_updated_at !== undefined ? { live_updated_at: raw.live_updated_at ?? null } : {}),
+    ...(raw.is_featured_on_tv !== undefined ? { is_featured_on_tv: Boolean(raw.is_featured_on_tv) } : {}),
+  }
+}
+
+function normalizePublicLiveScoreboardMatch(raw: PublicLiveScoreboardMatch): PublicLiveScoreboardMatch {
+  return {
+    ...raw,
+    team_size: Number(raw.team_size) as 1 | 2,
+    team_a_seed: raw.team_a_seed == null ? null : Number(raw.team_a_seed),
+    team_b_seed: raw.team_b_seed == null ? null : Number(raw.team_b_seed),
+    score_a: raw.score_a == null ? null : Number(raw.score_a),
+    score_b: raw.score_b == null ? null : Number(raw.score_b),
+    set_scores: Array.isArray(raw.set_scores)
+      ? raw.set_scores.map((s) => ({ a: Number(s.a), b: Number(s.b) }))
+      : null,
+    is_walkover: Boolean(raw.is_walkover),
+    team_a_players: (raw.team_a_players ?? []).map(normalizeLeaderboardPlayer),
+    team_b_players: (raw.team_b_players ?? []).map(normalizeLeaderboardPlayer),
+    live_scoring_mode: (raw.live_scoring_mode ?? 'rally') as LiveScoringMode,
+    live_target_points: Number(raw.live_target_points ?? 11) as LiveTargetPoints,
+    live_win_by_two: raw.live_win_by_two ?? true,
+    live_score_a: Number(raw.live_score_a ?? 0),
+    live_score_b: Number(raw.live_score_b ?? 0),
+    live_set_number: Number(raw.live_set_number ?? 1),
+    live_sets_a: Number(raw.live_sets_a ?? 0),
+    live_sets_b: Number(raw.live_sets_b ?? 0),
+    live_completed_sets: Array.isArray(raw.live_completed_sets)
+      ? raw.live_completed_sets.map((s) => ({ a: Number(s.a), b: Number(s.b) }))
+      : [],
+    live_serving_side: raw.live_serving_side ?? 'a',
+    live_server_number: Number(raw.live_server_number ?? 2) as 1 | 2,
+    live_history_count: Number(raw.live_history_count ?? 0),
+    live_started_at: raw.live_started_at ?? null,
+    live_updated_at: raw.live_updated_at ?? null,
+    is_featured_on_tv: Boolean(raw.is_featured_on_tv),
+  }
+}
+
+function normalizePublicClubLiveScoreboard(raw: PublicClubLiveScoreboard): PublicClubLiveScoreboard {
+  return {
+    club: raw.club,
+    updated_at: String(raw.updated_at ?? new Date().toISOString()),
+    featured_match: raw.featured_match ? normalizePublicLiveScoreboardMatch(raw.featured_match) : null,
+    live_matches: (raw.live_matches ?? []).map(normalizePublicLiveScoreboardMatch),
+    up_next: (raw.up_next ?? []).map(normalizePublicLiveScoreboardMatch),
+    recent_results: (raw.recent_results ?? []).map(normalizePublicLiveScoreboardMatch),
   }
 }
 

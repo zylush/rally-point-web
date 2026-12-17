@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { BackButton } from '../components/BackButton'
 import { CreateTournamentModal } from '../components/CreateTournamentModal'
+import { LiveScorekeeperModal } from '../components/LiveScorekeeperModal'
 import { PublicFrame } from '../components/PublicFrame'
 import { AppHeader, AppShell, SignOutButton, Toast } from '../components/Shell'
 import { SkeletonCard, SkeletonLine } from '../components/Skeleton'
@@ -703,6 +704,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
   const [scorerError, setScorerError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [scoringMatch, setScoringMatch] = useState<TournamentMatch | null>(null)
+  const [liveScoreMatchId, setLiveScoreMatchId] = useState<string | null>(null)
   const latestRequest = useRef(0)
 
   useEffect(() => {
@@ -811,6 +813,10 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
 
   const tournament = detail?.tournament
   const canManage = role === 'admin' && Boolean(detail?.can_manage ?? true)
+  const activeLiveMatch = useMemo(
+    () => (liveScoreMatchId ? detail?.matches.find((m) => m.id === liveScoreMatchId) ?? null : null),
+    [detail?.matches, liveScoreMatchId],
+  )
 
   return (
     <AppShell role={role}>
@@ -879,6 +885,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
           courts={scopedCourts}
           onRetry={() => void load(false)}
           onScoreMatch={role === 'staff' || role === 'admin' ? setScoringMatch : undefined}
+          onLiveScoreMatch={(role === 'staff' || role === 'admin') && detail?.can_score && typeof api.startLiveMatch === 'function' ? (m) => setLiveScoreMatchId(m.id) : undefined}
           onDrawQueueMatch={(role === 'staff' || role === 'admin') && detail?.can_score ? handleDrawQueue : undefined}
           onAssignCourt={(role === 'staff' || role === 'admin') && detail?.can_score ? handleAssignCourt : undefined}
           onCancelQueueMatch={(role === 'staff' || role === 'admin') && detail?.can_score ? handleCancelQueueMatch : undefined}
@@ -900,15 +907,29 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
       </main>
 
       {detail ? (
-        <ScoreTournamentMatchModal
-          open={Boolean(scoringMatch)}
-          tournamentId={detail.tournament.id}
-          match={scoringMatch}
-          courts={scopedCourts}
-          matchFormat={detail.tournament.match_format}
-          onClose={() => setScoringMatch(null)}
-          onSubmit={handleScoreMatch}
-        />
+        <>
+          <ScoreTournamentMatchModal
+            open={Boolean(scoringMatch)}
+            tournamentId={detail.tournament.id}
+            match={scoringMatch}
+            courts={scopedCourts}
+            matchFormat={detail.tournament.match_format}
+            onClose={() => setScoringMatch(null)}
+            onSubmit={handleScoreMatch}
+          />
+          <LiveScorekeeperModal
+            open={Boolean(activeLiveMatch)}
+            tournamentId={detail.tournament.id}
+            match={activeLiveMatch}
+            courts={scopedCourts}
+            teamSize={detail.tournament.team_size}
+            matchFormat={detail.tournament.match_format}
+            clubSlug={clubSlug}
+            onClose={() => setLiveScoreMatchId(null)}
+            onDetailChange={setDetail}
+            onToast={setToast}
+          />
+        </>
       ) : null}
       <Toast message={toast} />
     </AppShell>
@@ -1132,6 +1153,7 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [scoringMatch, setScoringMatch] = useState<TournamentMatch | null>(null)
+  const [liveScoreMatchId, setLiveScoreMatchId] = useState<string | null>(null)
   const [scorerBusy, setScorerBusy] = useState<string | null>(null)
   const [scorerError, setScorerError] = useState<string | null>(null)
 
@@ -1235,6 +1257,10 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
 
   const clubSlug = activeClub?.slug ?? eventDetail?.club?.slug ?? DEFAULT_CLUB_SLUG
   const canManage = role === 'admin' && Boolean(eventDetail?.can_manage ?? detail?.can_manage ?? true)
+  const activeLiveMatch = useMemo(
+    () => (liveScoreMatchId ? detail?.matches.find((m) => m.id === liveScoreMatchId) ?? null : null),
+    [detail?.matches, liveScoreMatchId],
+  )
 
   const scopedCourts = useMemo(() => {
     const venueId = detail?.tournament.venue_id ?? eventDetail?.event.venue_id
@@ -1531,6 +1557,7 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
               courts={scopedCourts}
               onRetry={() => void loadDivision(false)}
               onScoreMatch={role === 'staff' || role === 'admin' ? setScoringMatch : undefined}
+              onLiveScoreMatch={(role === 'staff' || role === 'admin') && detail?.can_score && typeof api.startLiveMatch === 'function' ? (m) => setLiveScoreMatchId(m.id) : undefined}
               onDrawQueueMatch={(role === 'staff' || role === 'admin') && detail?.can_score ? handleDrawQueue : undefined}
               onAssignCourt={(role === 'staff' || role === 'admin') && detail?.can_score ? handleAssignCourt : undefined}
               onCancelQueueMatch={(role === 'staff' || role === 'admin') && detail?.can_score ? handleCancelQueueMatch : undefined}
@@ -1554,15 +1581,29 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
       </main>
 
       {detail ? (
-        <ScoreTournamentMatchModal
-          open={Boolean(scoringMatch)}
-          tournamentId={detail.tournament.id}
-          match={scoringMatch}
-          courts={scopedCourts}
-          matchFormat={detail.tournament.match_format}
-          onClose={() => setScoringMatch(null)}
-          onSubmit={handleScoreMatch}
-        />
+        <>
+          <ScoreTournamentMatchModal
+            open={Boolean(scoringMatch)}
+            tournamentId={detail.tournament.id}
+            match={scoringMatch}
+            courts={scopedCourts}
+            matchFormat={detail.tournament.match_format}
+            onClose={() => setScoringMatch(null)}
+            onSubmit={handleScoreMatch}
+          />
+          <LiveScorekeeperModal
+            open={Boolean(activeLiveMatch)}
+            tournamentId={detail.tournament.id}
+            match={activeLiveMatch}
+            courts={scopedCourts}
+            teamSize={detail.tournament.team_size}
+            matchFormat={detail.tournament.match_format}
+            clubSlug={clubSlug}
+            onClose={() => setLiveScoreMatchId(null)}
+            onDetailChange={handleDivisionUpdated}
+            onToast={setToast}
+          />
+        </>
       ) : null}
       <Toast message={toast} />
     </AppShell>

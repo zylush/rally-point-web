@@ -994,6 +994,14 @@ export function TournamentAdminControls({
             <Maximize2 size={16} aria-hidden />
             TV view
           </Link>
+          <Link
+            to={`/board/tv/${clubSlug}?view=live`}
+            target="_blank"
+            className="btn-secondary"
+          >
+            <Maximize2 size={16} aria-hidden />
+            Live scores TV
+          </Link>
 
           {canAdvancePools && typeof api.advancePoolsToKnockout === 'function' ? (
             <button

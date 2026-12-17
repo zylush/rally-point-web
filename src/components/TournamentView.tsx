@@ -319,6 +319,7 @@ function TournamentMatchCard({
   showRound,
   showCancel,
   onScore,
+  onLiveScore,
   onAssignCourt,
   onCancelQueueMatch,
   onUndoResult,
@@ -333,6 +334,7 @@ function TournamentMatchCard({
   showRound: boolean
   showCancel: boolean
   onScore?: (match: TournamentMatch) => void
+  onLiveScore?: (match: TournamentMatch) => void
   onAssignCourt?: (matchId: string, courtId: string | null) => Promise<void>
   onCancelQueueMatch?: (matchId: string) => Promise<void>
   /** Scorers only: undo a finished result (the match can be scored again). */
@@ -343,17 +345,26 @@ function TournamentMatchCard({
   const [confirmUndo, setConfirmUndo] = useState(false)
   const isCompleted = match.status === 'completed'
   const isBye = match.status === 'bye'
-  const isReady = match.status === 'ready' || match.status === 'playing'
+  const isPlaying = match.status === 'playing'
+  const isReady = match.status === 'ready'
+  const isActive = isReady || isPlaying
   const hasScore = match.score_a != null && match.score_b != null
+  const displayScoreA = hasScore ? match.score_a : isPlaying ? Number(match.live_score_a ?? 0) : null
+  const displayScoreB = hasScore ? match.score_b : isPlaying ? Number(match.live_score_b ?? 0) : null
   const teamALabel = teamDisplay(match.team_a_players, match.team_a_name)
   const teamBLabel = isBye
     ? 'BYE (advances)'
     : teamDisplay(match.team_b_players, match.team_b_name)
   const hasTeams = (match.team_a_players.length > 0 || Boolean(match.team_a_id))
     && (match.team_b_players.length > 0 || Boolean(match.team_b_id))
-  const canScoreThis = Boolean(isLive && canScore && !dark && isReady && onScore && hasTeams)
+  const canScoreThis = Boolean(isLive && canScore && !dark && isActive && onScore && hasTeams)
+  const canLiveScoreThis = Boolean(isLive && canScore && !dark && isActive && onLiveScore && hasTeams)
   const kingStreak = match.stage === 'kotc' ? Number(match.match_meta?.king_streak ?? 0) : 0
-  const setScores = match.set_scores ?? []
+  const setScores = (match.set_scores && match.set_scores.length > 0)
+    ? match.set_scores
+    : isPlaying
+      ? (match.live_completed_sets ?? [])
+      : []
 
   async function runCardAction(action: () => Promise<void>, fallback: string) {
     if (busyAction) return
@@ -386,13 +397,17 @@ function TournamentMatchCard({
   }
 
   const canUndoThis = Boolean(canScore && !dark && isCompleted && onUndoResult)
-  const canAct = Boolean(canScore && isLive && !dark && isReady)
+  const canAct = Boolean(canScore && isLive && !dark && isActive)
   const canPickCourt = Boolean(canAct && onAssignCourt && courts.length > 0)
   // The picker already shows the court, so the line above doesn't repeat it.
   const courtInPicker = canPickCourt && courts.some((c) => c.id === match.court_id)
   const details = [
     showRound ? match.round_label : null,
-    matchFormat === 'best_of_3' && isReady ? 'Best of 3' : null,
+    matchFormat === 'best_of_3' && isPlaying && match.live_set_number
+      ? `Best of 3 · Set ${match.live_set_number}`
+      : matchFormat === 'best_of_3' && isActive
+        ? 'Best of 3'
+        : null,
     courtInPicker ? null : match.court_name,
     isBye ? 'Auto advance' : null,
     match.completed_at ? fmtDateTime(match.completed_at) : null,
@@ -402,18 +417,25 @@ function TournamentMatchCard({
     <article
       className={`rounded-2xl border p-3.5 space-y-1.5 ${
         dark
-          ? isReady
+          ? isActive
             ? 'border-brand-500/60 bg-slate-900 text-white'
             : 'border-slate-800 bg-slate-900 text-white'
-          : isReady
-            ? 'border-brand-300 bg-white text-ink'
-            : 'border-line bg-white text-ink'
+          : isPlaying
+            ? 'border-emerald-400 bg-white text-ink'
+            : isReady
+              ? 'border-brand-300 bg-white text-ink'
+              : 'border-line bg-white text-ink'
       }`}
     >
-      {details || isReady || match.is_walkover || kingStreak > 0 ? (
+      {details || isActive || match.is_walkover || kingStreak > 0 ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {isReady ? (
+          {isPlaying ? (
+            <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950 font-bold' : 'pill-ok'}`}>Live</span>
+          ) : isReady ? (
             <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-brand'}`}>Up next</span>
+          ) : null}
+          {isPlaying && match.is_featured_on_tv ? (
+            <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-brand'}`}>TV Spotlight</span>
           ) : null}
           {match.is_walkover ? (
             <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Walkover</span>
@@ -432,7 +454,7 @@ function TournamentMatchCard({
         <MatchTeamRow
           name={teamALabel}
           seed={match.team_a_seed}
-          score={hasScore ? match.score_a : null}
+          score={displayScoreA}
           won={isCompleted && match.winner_side === 'a'}
           waiting={match.team_a_players.length === 0 && !match.team_a_id}
           dark={dark}
@@ -440,7 +462,7 @@ function TournamentMatchCard({
         <MatchTeamRow
           name={teamBLabel}
           seed={match.team_b_seed}
-          score={hasScore ? match.score_b : null}
+          score={displayScoreB}
           won={isCompleted && match.winner_side === 'b'}
           waiting={match.team_b_players.length === 0 && !match.team_b_id}
           dark={dark}
@@ -483,14 +505,34 @@ function TournamentMatchCard({
               </select>
             </div>
           ) : null}
-          {canScoreThis ? (
+          {isPlaying && canLiveScoreThis ? (
             <button
               type="button"
               className="btn-primary sm:min-w-0"
               disabled={busyAction}
+              onClick={() => onLiveScore?.(match)}
+            >
+              Open live scorekeeper
+            </button>
+          ) : null}
+          {canScoreThis ? (
+            <button
+              type="button"
+              className={isPlaying && canLiveScoreThis ? 'btn-secondary sm:min-w-0' : 'btn-primary sm:min-w-0'}
+              disabled={busyAction}
               onClick={() => onScore?.(match)}
             >
               Score match
+            </button>
+          ) : null}
+          {!isPlaying && canLiveScoreThis ? (
+            <button
+              type="button"
+              className="btn-secondary sm:min-w-0"
+              disabled={busyAction}
+              onClick={() => onLiveScore?.(match)}
+            >
+              Live score
             </button>
           ) : null}
           {showCancel && onCancelQueueMatch ? (
@@ -558,6 +600,7 @@ export function TournamentLiveView({
   courts = [],
   onRetry,
   onScoreMatch,
+  onLiveScoreMatch,
   onDrawQueueMatch,
   onAssignCourt,
   onCancelQueueMatch,
@@ -570,6 +613,7 @@ export function TournamentLiveView({
   courts?: Court[]
   onRetry?: () => void
   onScoreMatch?: (match: TournamentMatch) => void
+  onLiveScoreMatch?: (match: TournamentMatch) => void
   onDrawQueueMatch?: (courtId: string | null) => Promise<void>
   onAssignCourt?: (matchId: string, courtId: string | null) => Promise<void>
   onCancelQueueMatch?: (matchId: string) => Promise<void>
@@ -764,6 +808,7 @@ export function TournamentLiveView({
         showRound={showRound}
         showCancel={showCancel}
         onScore={onScoreMatch}
+        onLiveScore={onLiveScoreMatch}
         onAssignCourt={onAssignCourt}
         onCancelQueueMatch={onCancelQueueMatch}
         onUndoResult={onUndoResult}

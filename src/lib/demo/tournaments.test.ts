@@ -960,4 +960,202 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
     })
     expect(codeReg.registration.status).toBe('confirmed')
   })
+
+  it('supports live Rally and Doubles Side-Out scorekeeping, role gates, court conflicts, undo, reset, TV spotlight, and void reset', () => {
+    demoStore.login('admin@brinely.info', 'admin123')
+    const db = load()
+    const memberIds = db.members.filter((m) => m.club_id === DEMO_CLUB_ID).slice(0, 8).map((m) => m.id)
+    const clubCourts = db.courts.filter((c) => c.club_id === DEMO_CLUB_ID)
+    const staffRole = db.clubRoles.find((r) => r.club_id === DEMO_CLUB_ID && r.role === 'staff')!
+
+    const created = demoStore.createTournament({
+      title: 'Gensan Live Smash',
+      format: 'single_elimination',
+      team_size: 2,
+      team_mode: 'random_pairs',
+      match_format: 'single_game',
+      player_ids: memberIds,
+    })
+    const tourId = created.tournament.id
+    const started = demoStore.startTournament(tourId)
+    const [m1, m2] = started.matches
+    demoStore.setLeaderboardScorer(staffRole.user_id, false)
+
+    // Member, non-scorer staff, and superadmin are blocked from live scorekeeping
+    demoStore.login('member@brinely.info', 'member123')
+    expect(() =>
+      demoStore.startLiveMatch({ tournament_id: tourId, match_id: m1.id }),
+    ).toThrow(/scorers/i)
+
+    demoStore.login('staff@brinely.info', 'staff123')
+    expect(() =>
+      demoStore.startLiveMatch({ tournament_id: tourId, match_id: m1.id }),
+    ).toThrow(/scorers/i)
+
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+    expect(() =>
+      demoStore.startLiveMatch({ tournament_id: tourId, match_id: m1.id }),
+    ).toThrow(/scorers/i)
+
+    // Designate staff scorer -> start Rally match on court 1
+    demoStore.login('admin@brinely.info', 'admin123')
+    demoStore.setTournamentScorer(tourId, staffRole.user_id, true)
+    demoStore.login('staff@brinely.info', 'staff123')
+
+    const live1 = demoStore.startLiveMatch({
+      tournament_id: tourId,
+      match_id: m1.id,
+      scoring_mode: 'rally',
+      target_points: 11,
+      win_by_two: true,
+      serving_side: 'a',
+      court_id: clubCourts[0].id,
+    })
+    const m1Playing = live1.matches.find((m) => m.id === m1.id)!
+    expect(m1Playing).toMatchObject({ status: 'playing', live_scoring_mode: 'rally', live_score_a: 0, live_score_b: 0 })
+
+    // Court conflict check on another match
+    expect(() =>
+      demoStore.startLiveMatch({ tournament_id: tourId, match_id: m2.id, court_id: clubCourts[0].id }),
+    ).toThrow(/already has a live match/i)
+
+    // Rally point, undo, empty undo, reset
+    demoStore.recordLivePoint(tourId, m1.id, 'rally_a')
+    const afterB = demoStore.recordLivePoint(tourId, m1.id, 'rally_b')
+    expect(afterB.matches.find((m) => m.id === m1.id)).toMatchObject({
+      live_score_a: 1,
+      live_score_b: 1,
+      live_serving_side: 'b',
+      live_history_count: 2,
+    })
+    const undone = demoStore.undoLivePoint(tourId, m1.id)
+    expect(undone.matches.find((m) => m.id === m1.id)).toMatchObject({
+      live_score_a: 1,
+      live_score_b: 0,
+      live_serving_side: 'a',
+      live_history_count: 1,
+    })
+    demoStore.undoLivePoint(tourId, m1.id)
+    expect(() => demoStore.undoLivePoint(tourId, m1.id)).toThrow(/Nothing to undo/i)
+
+    const reset = demoStore.resetLiveMatch(tourId, m1.id)
+    expect(reset.matches.find((m) => m.id === m1.id)).toMatchObject({ status: 'ready', live_score_a: 0, live_started_at: null })
+
+    // Doubles Side-Out (0-0-2 start -> rally_a -> rally_b -> rally_a -> rally_b -> rally_a => 1-1 serve a #1)
+    demoStore.startLiveMatch({
+      tournament_id: tourId,
+      match_id: m1.id,
+      scoring_mode: 'side_out',
+      target_points: 11,
+      serving_side: 'a',
+      court_id: clubCourts[0].id,
+    })
+    for (const act of ['rally_a', 'rally_b', 'rally_a', 'rally_b', 'rally_a'] as const) {
+      demoStore.recordLivePoint(tourId, m1.id, act)
+    }
+    const sideOutState = demoStore.clubTournament(tourId).matches.find((m) => m.id === m1.id)!
+    expect(sideOutState).toMatchObject({
+      live_score_a: 1,
+      live_score_b: 1,
+      live_serving_side: 'a',
+      live_server_number: 1,
+    })
+
+    // TV spotlight exclusivity across courts
+    demoStore.setFeaturedLiveMatch(tourId, m1.id, true)
+    expect(() => demoStore.setFeaturedLiveMatch(tourId, m2.id, true)).toThrow(/live match in progress/i)
+    demoStore.startLiveMatch({
+      tournament_id: tourId,
+      match_id: m2.id,
+      scoring_mode: 'rally',
+      target_points: 11,
+      court_id: clubCourts[1]?.id ?? null,
+    })
+    const featuredSwap = demoStore.setFeaturedLiveMatch(tourId, m2.id, true)
+    expect(featuredSwap.matches.filter((m) => m.is_featured_on_tv).map((m) => m.id)).toEqual([m2.id])
+
+    // Finalize M1 (rejects tie, then 2-1 completes), then void -> clears live_* fields cleanly
+    expect(() => demoStore.finalizeLiveMatch(tourId, m1.id)).toThrow(/cannot be tied/i)
+    demoStore.recordLivePoint(tourId, m1.id, 'rally_a')
+    const finished = demoStore.finalizeLiveMatch(tourId, m1.id)
+    expect(finished.matches.find((m) => m.id === m1.id)).toMatchObject({ status: 'completed', winner_side: 'a', is_featured_on_tv: false })
+
+    const voided = demoStore.voidTournamentMatch(tourId, m1.id, 'Reset after mistake')
+    expect(voided.matches.find((m) => m.id === m1.id)).toMatchObject({
+      status: 'ready',
+      live_score_a: 0,
+      live_sets_a: 0,
+      live_history_count: 0,
+    })
+  })
+
+  it('handles Best-of-3 set transitions, finalize validation, leaderboard sync, and PII-free publicClubLiveScoreboard', () => {
+    demoStore.login('admin@brinely.info', 'admin123')
+    const db = load()
+    const memberIds = db.members.filter((m) => m.club_id === DEMO_CLUB_ID).slice(0, 4).map((m) => m.id)
+    const court1 = db.courts.find((c) => c.club_id === DEMO_CLUB_ID)!
+
+    const bo3 = demoStore.createTournament({
+      title: 'Best of 3 Live Cup',
+      format: 'single_elimination',
+      team_size: 2,
+      team_mode: 'random_pairs',
+      match_format: 'best_of_3',
+      counts_for_leaderboard: true,
+      player_ids: memberIds,
+    })
+    const started = demoStore.startTournament(bo3.tournament.id)
+    const finals = started.matches[0]
+
+    demoStore.startLiveMatch({
+      tournament_id: bo3.tournament.id,
+      match_id: finals.id,
+      scoring_mode: 'rally',
+      target_points: 11,
+      court_id: court1.id,
+    })
+    demoStore.setFeaturedLiveMatch(bo3.tournament.id, finals.id, true)
+
+    // Public TV board sees featured match live while logged out (or as visitor)
+    demoStore.logout()
+    const liveTv = demoStore.publicClubLiveScoreboard('rally-point-gensan')!
+    expect(liveTv).not.toBeNull()
+    expect(liveTv.featured_match?.id).toBe(finals.id)
+    expect(liveTv.live_matches.some((m) => m.id === finals.id)).toBe(true)
+    expect(demoStore.publicClubLiveScoreboard('rally-point-gensan', 'missing-venue-id')?.live_matches).toEqual([])
+    expect(demoStore.publicClubLiveScoreboard('no-such-club')).toBeNull()
+    expect(JSON.stringify(liveTv)).not.toMatch(/email|member_code|payment_reference|live_scorer_id|brinely\.info|RP-|BR-/)
+
+    // Admin finishes Set 1 (2-1), verifies premature finalize rejection, then wins Set 2 (2-0)
+    demoStore.login('admin@brinely.info', 'admin123')
+    demoStore.recordLivePoint(bo3.tournament.id, finals.id, 'rally_a')
+    demoStore.recordLivePoint(bo3.tournament.id, finals.id, 'rally_a')
+    demoStore.recordLivePoint(bo3.tournament.id, finals.id, 'rally_b')
+    const set2 = demoStore.recordLivePoint(bo3.tournament.id, finals.id, 'end_set')
+    expect(set2.matches[0]).toMatchObject({
+      live_sets_a: 1,
+      live_sets_b: 0,
+      live_set_number: 2,
+      live_score_a: 0,
+      live_score_b: 0,
+      live_completed_sets: [{ a: 2, b: 1 }],
+    })
+    expect(() => demoStore.finalizeLiveMatch(bo3.tournament.id, finals.id)).toThrow(/win 2 sets/i)
+
+    demoStore.recordLivePoint(bo3.tournament.id, finals.id, 'rally_a')
+    demoStore.recordLivePoint(bo3.tournament.id, finals.id, 'rally_a')
+    const completed = demoStore.finalizeLiveMatch(bo3.tournament.id, finals.id)
+    expect(completed.matches[0]).toMatchObject({
+      status: 'completed',
+      winner_side: 'a',
+      set_scores: [{ a: 2, b: 1 }, { a: 2, b: 0 }],
+      is_featured_on_tv: false,
+    })
+    expect(completed.matches[0].club_match_id).toBeTruthy()
+    expect(completed.tournament.status).toBe('completed')
+
+    const afterTv = demoStore.publicClubLiveScoreboard('rally-point-gensan')!
+    expect(afterTv.featured_match).toBeNull()
+    expect(afterTv.recent_results.some((m) => m.id === finals.id)).toBe(true)
+  })
 })

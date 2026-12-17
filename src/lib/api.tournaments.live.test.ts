@@ -472,4 +472,138 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
       p_team_name: 'Paired',
     })
   })
+
+  it('calls Phase 3 live scoreboard RPCs, emits live updates, and handles missing public scoreboard RPC gracefully', async () => {
+    const liveMatchPayload = {
+      id: 'tm-1',
+      tournament_id: 'tour-1',
+      round_number: '1',
+      match_order: '1',
+      round_label: 'Finals',
+      team_a_players: [{ member_id: 'm1', full_name: 'Mia Member', nickname: null, photo_path: 'p/mia.webp' }],
+      team_b_players: [{ member_id: 'm2', full_name: 'Jonah Cruz', nickname: null, photo_path: null }],
+      status: 'playing',
+      created_at: '2026-12-17T00:00:00Z',
+      live_scoring_mode: 'side_out',
+      live_target_points: '15',
+      live_win_by_two: true,
+      live_score_a: '7',
+      live_score_b: '5',
+      live_set_number: '2',
+      live_sets_a: '1',
+      live_sets_b: '0',
+      live_completed_sets: [{ a: '15', b: '12' }],
+      live_serving_side: 'b',
+      live_server_number: '2',
+      live_history_count: '4',
+      is_featured_on_tv: 1,
+    }
+    live.rpc.mockResolvedValue({
+      data: { ...sampleDetail, matches: [liveMatchPayload] },
+      error: null,
+    })
+
+    const started = await api.startLiveMatch({
+      tournament_id: 'tour-1',
+      match_id: 'tm-1',
+      scoring_mode: 'side_out',
+      target_points: 15,
+      win_by_two: true,
+      serving_side: 'b',
+      court_id: 'c-1',
+    }, 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_start_live_match', {
+      p_tournament_id: 'tour-1',
+      p_match_id: 'tm-1',
+      p_scoring_mode: 'side_out',
+      p_target_points: 15,
+      p_win_by_two: true,
+      p_serving_side: 'b',
+      p_court_id: 'c-1',
+    })
+    expect(started.matches[0]).toMatchObject({
+      live_target_points: 15,
+      live_score_a: 7,
+      live_score_b: 5,
+      live_set_number: 2,
+      live_sets_a: 1,
+      live_sets_b: 0,
+      live_completed_sets: [{ a: 15, b: 12 }],
+      live_server_number: 2,
+      live_history_count: 4,
+      is_featured_on_tv: true,
+    })
+    expect(started.matches[0].team_a_players[0].photo_url).toBe('https://cdn.example/member-photos/p/mia.webp')
+    expect(live.channel).toHaveBeenCalledWith('club-live:club-1')
+
+    await api.recordLivePoint('tour-1', 'tm-1', 'rally_a', 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_record_live_point', {
+      p_tournament_id: 'tour-1',
+      p_match_id: 'tm-1',
+      p_action: 'rally_a',
+    })
+
+    await api.undoLivePoint('tour-1', 'tm-1', 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_undo_live_point', {
+      p_tournament_id: 'tour-1',
+      p_match_id: 'tm-1',
+    })
+
+    await api.resetLiveMatch('tour-1', 'tm-1', 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_reset_live_match', {
+      p_tournament_id: 'tour-1',
+      p_match_id: 'tm-1',
+    })
+
+    await api.finalizeLiveMatch('tour-1', 'tm-1', 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_finalize_live_match', {
+      p_tournament_id: 'tour-1',
+      p_match_id: 'tm-1',
+    })
+
+    await api.setFeaturedLiveMatch('tour-1', 'tm-1', true, 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_set_featured_live_match', {
+      p_tournament_id: 'tour-1',
+      p_match_id: 'tm-1',
+      p_featured: true,
+    })
+
+    live.rpc.mockResolvedValueOnce({
+      data: {
+        club: { id: 'club-1', slug: 'rally-point-gensan', name: 'Rally Point Gensan' },
+        updated_at: '2026-12-17T01:00:00Z',
+        featured_match: {
+          ...liveMatchPayload,
+          tournament_title: 'Gensan Open',
+          format: 'single_elimination',
+          team_size: '2',
+        },
+        live_matches: [
+          {
+            ...liveMatchPayload,
+            tournament_title: 'Gensan Open',
+            format: 'single_elimination',
+            team_size: '2',
+          },
+        ],
+        up_next: [],
+        recent_results: [],
+      },
+      error: null,
+    })
+    const board = await api.publicClubLiveScoreboard('rally-point-gensan', 'v-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('get_public_club_live_scoreboard', {
+      p_slug: 'rally-point-gensan',
+      p_venue_id: 'v-1',
+    })
+    expect(board?.featured_match).toMatchObject({
+      team_size: 2,
+      live_score_a: 7,
+      is_featured_on_tv: true,
+    })
+    expect(board?.live_matches[0].team_a_players[0].photo_url).toBe('https://cdn.example/member-photos/p/mia.webp')
+
+    live.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'missing fn' } })
+    await expect(api.publicClubLiveScoreboard('rally-point-gensan')).resolves.toBeNull()
+  })
 })

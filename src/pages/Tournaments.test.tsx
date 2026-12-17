@@ -10,6 +10,7 @@ import type {
   Profile,
   PublicClub,
   PublicClubDetail,
+  PublicClubLiveScoreboard,
   TournamentDetail,
   TournamentEventDetail,
   TournamentRegistration,
@@ -102,6 +103,13 @@ vi.mock('../lib/api', () => ({
     undoTournamentMatch: vi.fn(),
     cancelTournamentQueueMatch: vi.fn(),
     scoreTournamentMatch: vi.fn(),
+    startLiveMatch: vi.fn(),
+    recordLivePoint: vi.fn(),
+    undoLivePoint: vi.fn(),
+    resetLiveMatch: vi.fn(),
+    finalizeLiveMatch: vi.fn(),
+    setFeaturedLiveMatch: vi.fn(),
+    publicClubLiveScoreboard: vi.fn(),
     memberRoster: vi.fn(),
     listCourts: vi.fn(),
     listVenues: vi.fn(),
@@ -325,6 +333,7 @@ beforeEach(() => {
   vi.mocked(api.setTournamentScorer).mockResolvedValue(undefined)
   vi.mocked(api.myTournamentRegistrations).mockResolvedValue([])
   vi.mocked(api.listTournamentRegistrations).mockResolvedValue([])
+  vi.mocked(api.publicClubLiveScoreboard).mockResolvedValue(null)
   vi.mocked(api.completeTournament).mockResolvedValue({ ...queueDetail, tournament: { ...queueDetail.tournament, status: 'completed', champion_label: 'Mia Member' } })
   vi.mocked(api.cancelTournament).mockResolvedValue({ ...bracketDetail, tournament: { ...bracketDetail.tournament, status: 'cancelled' } })
   vi.mocked(api.drawTournamentQueueMatch).mockResolvedValue(queueDetail)
@@ -2165,5 +2174,344 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
       allow_free_agents: true,
     })
     createView.unmount()
+  })
+
+  it('lets a tournament scorer run the courtside live scorekeeper (Side-out, undo, switch serve, TV star, and finalize)', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'usr-staff', email: 'staff@brinely.info', full_name: 'Sam Staff', role: 'staff', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'staff' }
+
+    const readyDetail: TournamentDetail = {
+      ...bracketDetail,
+      can_score: true,
+      can_manage: false,
+    }
+    const playing0: TournamentDetail = {
+      ...readyDetail,
+      matches: [{
+        ...bracketDetail.matches[0],
+        status: 'playing',
+        live_scoring_mode: 'side_out',
+        live_target_points: 15,
+        live_win_by_two: true,
+        live_score_a: 0,
+        live_score_b: 0,
+        live_set_number: 1,
+        live_sets_a: 0,
+        live_sets_b: 0,
+        live_completed_sets: [],
+        live_serving_side: 'a',
+        live_server_number: 2,
+        live_history_count: 0,
+        is_featured_on_tv: false,
+      }],
+    }
+    const playing1: TournamentDetail = {
+      ...playing0,
+      matches: [{ ...playing0.matches[0], live_score_a: 1, live_history_count: 1 }],
+    }
+    const playingSwitched: TournamentDetail = {
+      ...playing0,
+      matches: [{ ...playing0.matches[0], live_score_a: 0, live_serving_side: 'b', live_server_number: 1, live_history_count: 1 }],
+    }
+    const playingFeatured: TournamentDetail = {
+      ...playingSwitched,
+      matches: [{ ...playingSwitched.matches[0], is_featured_on_tv: true }],
+    }
+    const completedDetail: TournamentDetail = {
+      ...readyDetail,
+      tournament: { ...bracketSummary, status: 'completed', champion_label: 'Mia Member / Jonah Cruz' },
+      matches: [{ ...bracketDetail.matches[0], status: 'completed', winner_side: 'a', score_a: 15, score_b: 10 }],
+    }
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(readyDetail)
+    vi.mocked(api.startLiveMatch).mockResolvedValueOnce(playing0)
+    vi.mocked(api.recordLivePoint)
+      .mockResolvedValueOnce(playing1)
+      .mockResolvedValueOnce(playingSwitched)
+    vi.mocked(api.undoLivePoint).mockResolvedValueOnce(playing0)
+    vi.mocked(api.setFeaturedLiveMatch).mockResolvedValueOnce(playingFeatured)
+    vi.mocked(api.finalizeLiveMatch).mockResolvedValueOnce(completedDetail)
+
+    const view = render(
+      <MemoryRouter initialEntries={['/staff/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /^Live score$/i }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: /Side-out \(official\)/i }))
+    await user.click(within(dialog).getByRole('button', { name: /15 pts/i }))
+    await user.click(within(dialog).getByRole('button', { name: /Start live match/i }))
+
+    await waitFor(() =>
+      expect(api.startLiveMatch).toHaveBeenCalledWith({
+        tournament_id: 't-bracket',
+        match_id: 'tm-finals',
+        scoring_mode: 'side_out',
+        target_points: 15,
+        win_by_two: true,
+        serving_side: 'a',
+        court_id: 'c-1',
+      }, 'rally-point-gensan'),
+    )
+    expect(within(dialog).getByText(/Serving · #2/i)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /\+1 Mia Member \/ Jonah Cruz/i }))
+    await waitFor(() => expect(api.recordLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally_a', 'rally-point-gensan'))
+    expect(within(dialog).getByTestId('live-score-a')).toHaveTextContent('1')
+
+    await user.click(within(dialog).getByRole('button', { name: /Undo point/i }))
+    await waitFor(() => expect(api.undoLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally-point-gensan'))
+    expect(within(dialog).getByTestId('live-score-a')).toHaveTextContent('0')
+
+    await user.click(within(dialog).getByRole('button', { name: /Switch serve/i }))
+    await waitFor(() => expect(api.recordLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'switch_serve', 'rally-point-gensan'))
+
+    await user.click(within(dialog).getByRole('button', { name: /Feature on TV/i }))
+    await waitFor(() => expect(api.setFeaturedLiveMatch).toHaveBeenCalledWith('t-bracket', 'tm-finals', true, 'rally-point-gensan'))
+    expect(within(dialog).getByRole('button', { name: /Featured on TV/i })).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /Finish & save match/i }))
+    await user.click(within(dialog).getByRole('button', { name: /Confirm final score/i }))
+    await waitFor(() => expect(api.finalizeLiveMatch).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally-point-gensan'))
+    view.unmount()
+  })
+
+  it('shows read-only live scores on member and public tournament pages without scorer controls', async () => {
+    const livePlayingDetail: TournamentDetail = {
+      ...bracketDetail,
+      can_score: false,
+      can_manage: false,
+      matches: [{
+        ...bracketDetail.matches[0],
+        status: 'playing',
+        live_scoring_mode: 'rally',
+        live_target_points: 11,
+        live_score_a: 7,
+        live_score_b: 5,
+        is_featured_on_tv: true,
+      }],
+    }
+    vi.mocked(api.publicTournament).mockResolvedValueOnce(livePlayingDetail)
+    const pubView = render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('TV Spotlight')).toBeInTheDocument()
+    expect(screen.getByText('7')).toBeInTheDocument()
+    expect(screen.getByText('5')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Open live scorekeeper/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Live score$/i })).not.toBeInTheDocument()
+    pubView.unmount()
+  })
+
+  it('renders TvBoard Live scores view with featured spotlight, multi-court grid, up next, recent results, and empty state', async () => {
+    const user = userEvent.setup()
+    const boardPayload: PublicClubLiveScoreboard = {
+      club: publicClub,
+      updated_at: '2026-12-17T12:00:00Z',
+      featured_match: {
+        id: 'tm-1',
+        tournament_id: 't-1',
+        tournament_title: 'Gensan Open',
+        division_label: "Men's Open",
+        format: 'single_elimination',
+        team_size: 2,
+        match_format: 'best_of_3',
+        round_label: 'Finals',
+        court_id: 'c-1',
+        court_name: 'Court A',
+        team_a_name: 'Smash Bros',
+        team_b_name: 'Dink Kings',
+        team_a_players: [],
+        team_b_players: [],
+        status: 'playing',
+        live_scoring_mode: 'side_out',
+        live_target_points: 11,
+        live_win_by_two: true,
+        live_score_a: 9,
+        live_score_b: 8,
+        live_set_number: 2,
+        live_sets_a: 1,
+        live_sets_b: 0,
+        live_completed_sets: [{ a: 11, b: 6 }],
+        live_serving_side: 'a',
+        live_server_number: 2,
+        live_history_count: 5,
+        is_featured_on_tv: true,
+      },
+      live_matches: [
+        {
+          id: 'tm-1',
+          tournament_id: 't-1',
+          tournament_title: 'Gensan Open',
+          division_label: "Men's Open",
+          format: 'single_elimination',
+          team_size: 2,
+          match_format: 'best_of_3',
+          round_label: 'Finals',
+          court_id: 'c-1',
+          court_name: 'Court A',
+          team_a_name: 'Smash Bros',
+          team_b_name: 'Dink Kings',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'playing',
+          live_scoring_mode: 'side_out',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_score_a: 9,
+          live_score_b: 8,
+          live_set_number: 2,
+          live_sets_a: 1,
+          live_sets_b: 0,
+          live_completed_sets: [{ a: 11, b: 6 }],
+          live_serving_side: 'a',
+          live_server_number: 2,
+          live_history_count: 5,
+          is_featured_on_tv: true,
+        },
+        {
+          id: 'tm-2',
+          tournament_id: 't-2',
+          tournament_title: 'Gensan Open',
+          division_label: 'Mixed Doubles',
+          format: 'round_robin',
+          team_size: 2,
+          match_format: 'single_game',
+          round_label: 'Round 2',
+          court_id: 'c-2',
+          court_name: 'Court B',
+          team_a_name: 'Ace Pair',
+          team_b_name: 'Drop Shotters',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'playing',
+          live_scoring_mode: 'rally',
+          live_target_points: 15,
+          live_win_by_two: true,
+          live_score_a: 12,
+          live_score_b: 10,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_serving_side: 'b',
+          live_server_number: 1,
+          live_history_count: 3,
+          is_featured_on_tv: false,
+        },
+      ],
+      up_next: [
+        {
+          id: 'tm-3',
+          tournament_id: 't-2',
+          tournament_title: 'Gensan Open',
+          division_label: 'Mixed Doubles',
+          format: 'round_robin',
+          team_size: 2,
+          round_label: 'Round 3',
+          court_name: 'Court B',
+          team_a_name: 'Team Next A',
+          team_b_name: 'Team Next B',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'ready',
+          live_scoring_mode: 'rally',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_score_a: 0,
+          live_score_b: 0,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_serving_side: 'a',
+          live_server_number: 1,
+          live_history_count: 0,
+          is_featured_on_tv: false,
+        },
+      ],
+      recent_results: [
+        {
+          id: 'tm-0',
+          tournament_id: 't-1',
+          tournament_title: 'Gensan Open',
+          division_label: "Men's Open",
+          format: 'single_elimination',
+          team_size: 2,
+          round_label: 'Semifinals',
+          team_a_name: 'Smash Bros',
+          team_b_name: 'Early Exit',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'completed',
+          winner_side: 'a',
+          score_a: 11,
+          score_b: 4,
+          live_scoring_mode: 'rally',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_score_a: 11,
+          live_score_b: 4,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_serving_side: 'a',
+          live_server_number: 1,
+          live_history_count: 0,
+          is_featured_on_tv: false,
+        },
+      ],
+    }
+
+    vi.mocked(api.publicClubLiveScoreboard).mockResolvedValueOnce(boardPayload)
+    const tvView = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?venue=v-1']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<TvBoard />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+        <Where />
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Live scores/i }))
+    await waitFor(() => expect(api.publicClubLiveScoreboard).toHaveBeenCalledWith('rally-point-gensan', 'v-1'))
+    expect(screen.getByTestId('where').textContent).toContain('view=live')
+    expect(screen.getByTestId('where').textContent).toContain('venue=v-1')
+
+    expect(await screen.findByText('FEATURED LIVE')).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Featured live match')).getByText(/Smash Bros/i)).toBeInTheDocument()
+    expect(screen.getByText(/Drop Shotters/i)).toBeInTheDocument()
+    expect(screen.getByText(/Team Next A vs Team Next B/i)).toBeInTheDocument()
+    expect(screen.getByText('11–4')).toBeInTheDocument()
+    tvView.unmount()
+
+    vi.mocked(api.publicClubLiveScoreboard).mockResolvedValueOnce({
+      club: publicClub,
+      updated_at: '2026-12-17T12:00:00Z',
+      featured_match: null,
+      live_matches: [],
+      up_next: [],
+      recent_results: [],
+    })
+    const emptyTv = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?view=live']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<TvBoard />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/No live matches on court right now/i)).toBeInTheDocument()
+    emptyTv.unmount()
   })
 })

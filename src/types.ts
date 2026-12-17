@@ -1178,6 +1178,9 @@ export type TournamentRegistrationStatus =
   | 'cancelled'
 export type TournamentRegistrationMode = 'solo' | 'create_invite' | 'partner_code' | 'free_agent'
 export type TournamentRegistrationDecision = 'confirm' | 'promote' | 'reject'
+export type LiveScoringMode = 'rally' | 'side_out'
+export type LiveTargetPoints = 11 | 15 | 21
+export type LivePointAction = 'rally_a' | 'rally_b' | 'point_a' | 'point_b' | 'switch_serve' | 'end_set'
 
 export interface TournamentRegistration {
   id: string
@@ -1285,6 +1288,21 @@ export interface TournamentMatch {
   club_match_id?: string | null
   completed_at?: string | null
   created_at: string
+  live_scoring_mode?: LiveScoringMode
+  live_target_points?: LiveTargetPoints
+  live_win_by_two?: boolean
+  live_score_a?: number
+  live_score_b?: number
+  live_set_number?: number
+  live_sets_a?: number
+  live_sets_b?: number
+  live_completed_sets?: TournamentSetScore[]
+  live_serving_side?: MatchSide
+  live_server_number?: 1 | 2
+  live_history_count?: number
+  live_started_at?: string | null
+  live_updated_at?: string | null
+  is_featured_on_tv?: boolean
 }
 
 export interface TournamentTeamStanding {
@@ -1533,6 +1551,71 @@ export interface ScoreTournamentMatchInput {
   set_scores?: TournamentSetScore[] | null
   court_id?: string | null
   is_walkover?: boolean
+}
+
+export interface StartLiveMatchInput {
+  tournament_id: string
+  match_id: string
+  scoring_mode?: LiveScoringMode
+  target_points?: LiveTargetPoints
+  win_by_two?: boolean
+  serving_side?: MatchSide
+  court_id?: string | null
+}
+
+export interface PublicLiveScoreboardMatch {
+  id: string
+  tournament_id: string
+  tournament_title: string
+  division_label?: string | null
+  event_id?: string | null
+  event_title?: string | null
+  format: TournamentFormat
+  team_size: 1 | 2
+  match_format?: TournamentMatchFormat
+  round_label: string
+  stage?: TournamentMatchStage
+  pool_label?: string | null
+  court_id?: string | null
+  court_name?: string | null
+  venue_id?: string | null
+  team_a_name?: string | null
+  team_b_name?: string | null
+  team_a_seed?: number | null
+  team_b_seed?: number | null
+  team_a_players: LeaderboardPlayerSummary[]
+  team_b_players: LeaderboardPlayerSummary[]
+  status: TournamentMatchStatus
+  winner_side?: MatchSide | null
+  score_a?: number | null
+  score_b?: number | null
+  set_scores?: TournamentSetScore[] | null
+  is_walkover?: boolean
+  completed_at?: string | null
+  live_scoring_mode: LiveScoringMode
+  live_target_points: LiveTargetPoints
+  live_win_by_two: boolean
+  live_score_a: number
+  live_score_b: number
+  live_set_number: number
+  live_sets_a: number
+  live_sets_b: number
+  live_completed_sets: TournamentSetScore[]
+  live_serving_side: MatchSide
+  live_server_number: 1 | 2
+  live_history_count: number
+  live_started_at?: string | null
+  live_updated_at?: string | null
+  is_featured_on_tv: boolean
+}
+
+export interface PublicClubLiveScoreboard {
+  club: PublicClub
+  updated_at: string
+  featured_match: PublicLiveScoreboardMatch | null
+  live_matches: PublicLiveScoreboardMatch[]
+  up_next: PublicLiveScoreboardMatch[]
+  recent_results: PublicLiveScoreboardMatch[]
 }
 
 export function qrPayload(memberCode: string, token: string) {

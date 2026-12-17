@@ -1,6 +1,6 @@
 import type { DemoFeeBill, DemoFeePayment, DemoFeeReminder } from './platformFees'
 import type { PlatformFeePayTo } from '../../types'
-import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, Profile, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
+import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, Profile, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
 
 /** Platform role, granted by trusted provisioning only. */
 export interface DemoPlatformRole {
@@ -248,6 +248,17 @@ export interface DemoTournamentTeam {
   created_at: string
 }
 
+export interface DemoLiveMatchSnapshot {
+  a: number
+  b: number
+  set_number: number
+  sets_a: number
+  sets_b: number
+  completed_sets: TournamentSetScore[]
+  serving_side: MatchSide
+  server_number: 1 | 2
+}
+
 export interface DemoTournamentMatch {
   id: string
   club_id: string
@@ -278,6 +289,22 @@ export interface DemoTournamentMatch {
   recorded_by: string | null
   completed_at: string | null
   created_at: string
+  live_scoring_mode?: LiveScoringMode
+  live_target_points?: LiveTargetPoints
+  live_win_by_two?: boolean
+  live_score_a?: number
+  live_score_b?: number
+  live_set_number?: number
+  live_sets_a?: number
+  live_sets_b?: number
+  live_completed_sets?: TournamentSetScore[]
+  live_serving_side?: MatchSide
+  live_server_number?: 1 | 2
+  live_history?: DemoLiveMatchSnapshot[]
+  live_started_at?: string | null
+  live_updated_at?: string | null
+  live_scorer_id?: string | null
+  is_featured_on_tv?: boolean
 }
 
 export interface DemoTournamentScorer {

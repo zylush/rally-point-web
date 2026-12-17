@@ -311,6 +311,68 @@ export function TournamentAdminControls({
     setCustomTeamName('')
   }
 
+  async function handleAutoPairRemaining() {
+    if (actionBusy || typeof api.upsertTournamentTeam !== 'function') return
+    const teamSize = tournament.team_size
+    if (unassignedEntries.length < teamSize) return
+    const remainingSlots = Math.max(0, 32 - detail.teams.length)
+    if (remainingSlots === 0) {
+      setActionError('Tournaments support up to 32 teams.')
+      return
+    }
+    const shuffled = unassignedEntries.slice()
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+    }
+    const pairCount = Math.min(Math.floor(shuffled.length / teamSize), remainingSlots)
+    if (pairCount <= 0) return
+
+    setActionBusy('team-auto-pair')
+    setActionError(null)
+    let lastDetail: TournamentDetail | null = null
+    let createdCount = 0
+    try {
+      for (let i = 0; i < pairCount; i += 1) {
+        const e1 = shuffled[i * teamSize]
+        const e2 = teamSize === 2 ? shuffled[i * 2 + 1] : null
+        lastDetail = await api.upsertTournamentTeam(
+          {
+            tournament_id: tournament.id,
+            entry_1_id: e1.entry_id,
+            entry_2_id: e2 ? e2.entry_id : null,
+            team_name: null,
+          },
+          clubSlug,
+        )
+        createdCount += 1
+      }
+      if (lastDetail) onDetailChange(lastDetail)
+      setTeamEntry1Id('')
+      setTeamEntry2Id('')
+      setCustomTeamName('')
+      const leftover = shuffled.length - createdCount * teamSize
+      const unit = createdCount === 1 ? 'team' : 'teams'
+      const leftoverText = leftover > 0
+        ? ` (${leftover} ${leftover === 1 ? 'player' : 'players'} left unassigned)`
+        : ''
+      if (teamSize === 2) {
+        onToast(
+          leftover > 0
+            ? `Paired ${createdCount} ${unit}${leftoverText}.`
+            : `Auto-paired ${createdCount} ${unit}.`,
+        )
+      } else {
+        onToast(`Added ${createdCount} ${unit}${leftoverText}.`)
+      }
+    } catch (cause) {
+      if (lastDetail) onDetailChange(lastDetail)
+      setActionError(errorMessage(cause, 'Could not auto-pair remaining players.'))
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
   async function moveSeed(index: number, direction: -1 | 1) {
     if (actionBusy || typeof api.reorderTournamentSeeds !== 'function') return
     const targetIndex = index + direction
@@ -767,7 +829,23 @@ export function TournamentAdminControls({
 
         {structured && typeof api.upsertTournamentTeam === 'function' ? (
           <div className="space-y-3 border-t border-line pt-3">
-            <p className="text-subtitle font-semibold text-ink">Teams & seed order</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-subtitle font-semibold text-ink">Teams & seed order</p>
+              {unassignedEntries.length >= tournament.team_size ? (
+                <button
+                  type="button"
+                  disabled={Boolean(actionBusy)}
+                  aria-busy={actionBusy === 'team-auto-pair'}
+                  onClick={() => void handleAutoPairRemaining()}
+                  className="btn-secondary shrink-0"
+                >
+                  <Shuffle size={16} aria-hidden />
+                  {actionBusy === 'team-auto-pair'
+                    ? (tournament.team_size === 2 ? 'Auto-pairing…' : 'Adding teams…')
+                    : (tournament.team_size === 2 ? 'Auto-pair remaining' : 'Auto-add remaining')}
+                </button>
+              ) : null}
+            </div>
 
             {unassignedEntries.length >= tournament.team_size ? (
               <div className="space-y-2 rounded-xl border border-line p-3 bg-slate-50/50">

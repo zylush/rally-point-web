@@ -2514,4 +2514,81 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     expect(await screen.findByText(/No live matches on court right now/i)).toBeInTheDocument()
     emptyTv.unmount()
   })
+
+  it('auto-pairs remaining unassigned players during fixed-team setup while keeping existing teams', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }
+
+    vi.mocked(api.upsertTournamentTeam).mockClear()
+
+    const rrSetupDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: {
+        ...bracketSummary,
+        format: 'round_robin',
+        status: 'setup',
+        team_mode: 'fixed',
+        active_matches: 0,
+      },
+      entries: [
+        { entry_id: 'en-1', member_id: 'mem-1', is_guest: false, is_active: true, full_name: 'Mia Member' },
+        { entry_id: 'en-2', member_id: 'mem-2', is_guest: false, is_active: true, full_name: 'Jonah Cruz' },
+        { entry_id: 'en-3', member_id: 'mem-3', is_guest: false, is_active: true, full_name: 'Kyla Tan' },
+        { entry_id: 'en-4', member_id: 'mem-4', is_guest: false, is_active: true, full_name: 'Marco Reyes' },
+        { entry_id: 'en-5', member_id: 'mem-5', is_guest: false, is_active: true, full_name: 'Paolo Lim' },
+      ],
+      teams: [
+        {
+          id: 'team-1',
+          seed: 1,
+          name: 'Team Alpha',
+          entry_ids: ['en-1', 'en-2'],
+          players: [
+            { member_id: 'mem-1', entry_id: 'en-1', full_name: 'Mia Member', nickname: null, photo_url: null },
+            { member_id: 'mem-2', entry_id: 'en-2', full_name: 'Jonah Cruz', nickname: null, photo_url: null },
+          ],
+        },
+      ],
+    }
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(rrSetupDetail)
+    vi.mocked(api.upsertTournamentTeam).mockImplementationOnce(async (input) => ({
+      ...rrSetupDetail,
+      teams: [
+        ...rrSetupDetail.teams,
+        {
+          id: 'team-2',
+          seed: 2,
+          name: 'Auto Pair',
+          entry_ids: [input.entry_1_id, input.entry_2_id!],
+          players: [],
+        },
+      ],
+    }))
+
+    render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const autoPairBtn = await screen.findByRole('button', { name: /Auto-pair remaining/i })
+    await user.click(autoPairBtn)
+
+    await waitFor(() => expect(api.upsertTournamentTeam).toHaveBeenCalledTimes(1))
+    const [callInput, callSlug] = vi.mocked(api.upsertTournamentTeam).mock.calls[0]
+    expect(callSlug).toBe('rally-point-gensan')
+    expect(callInput.tournament_id).toBe('t-bracket')
+    expect(callInput.team_name).toBeNull()
+    expect(['en-3', 'en-4', 'en-5']).toContain(callInput.entry_1_id)
+    expect(['en-3', 'en-4', 'en-5']).toContain(callInput.entry_2_id)
+    expect(callInput.entry_1_id).not.toBe(callInput.entry_2_id)
+
+    expect(await screen.findByText(/Auto Pair/i)).toBeInTheDocument()
+    expect(screen.getByText(/Paired 1 team \(1 player left unassigned\)\./i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Auto-pair remaining/i })).not.toBeInTheDocument()
+  })
 })

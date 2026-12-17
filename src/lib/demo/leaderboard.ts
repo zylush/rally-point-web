@@ -14,6 +14,7 @@ import { activeClub, activeClubBySlug, clubRoleFor } from './access'
 import { todayISO, uid } from './common'
 import type { DemoClubMatch, DemoDB } from './model'
 import { load, save } from './persistence'
+import { voidTournamentMatchInDb } from './tournamentVoid'
 
 export function tidyText(value: string | null | undefined) {
   return (value ?? '').replace(/\s+/g, ' ').trim()
@@ -406,39 +407,7 @@ export const leaderboardOperations = {
       (row) => row.club_id === club.id && row.club_match_id === matchId,
     )
     if (tm) {
-      const tournament = (db.clubTournaments ?? []).find((t) => t.id === tm.tournament_id && t.club_id === club.id)
-      if (tournament?.format === 'single_elimination') {
-        if (tm.next_match_id) {
-          const nextMatch = (db.clubTournamentMatches ?? []).find(
-            (nm) => nm.id === tm.next_match_id && nm.club_id === club.id,
-          )
-          if (nextMatch) {
-            if (nextMatch.status === 'completed') {
-              throw new Error('Cannot void a bracket match after the next round has been played')
-            }
-            if (tm.next_match_side === 'a') {
-              nextMatch.team_a_id = null
-              nextMatch.team_a_player_ids = []
-            } else {
-              nextMatch.team_b_id = null
-              nextMatch.team_b_player_ids = []
-            }
-            nextMatch.status = 'pending'
-          }
-        } else if (tournament.status === 'completed') {
-          tournament.status = 'live'
-          tournament.completed_at = null
-        }
-        tm.status = 'ready'
-        tm.winner_side = null
-        tm.score_a = null
-        tm.score_b = null
-        tm.club_match_id = null
-        tm.completed_at = null
-      } else {
-        tm.status = 'voided'
-        tm.club_match_id = null
-      }
+      voidTournamentMatchInDb(db, club.id, tm)
     }
 
     match.status = 'voided'

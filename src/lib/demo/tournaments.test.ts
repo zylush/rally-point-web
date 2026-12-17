@@ -476,3 +476,273 @@ describe('tournament review fixes (demo)', () => {
       .toThrow('A tournament can have at most 64 players')
   })
 })
+
+describe('Phase 1 tournament events, formats, guests, seeding & live edits', () => {
+  beforeEach(() => {
+    demoStore.reset()
+    setActiveClubId(null)
+    demoStore.login('admin@brinely.info', 'admin123')
+  })
+
+  it('creates multi-division events, fixed doubles teams with walk-in guests, manual seeds, Best-of-3 & Bronze match', () => {
+    const ev = demoStore.createTournamentEvent({
+      title: 'Gensan Open Cup',
+      venue_id: DEMO_VENUE_ID,
+      scheduled_at: '2026-12-20T08:00:00+08:00',
+      notes: 'Annual club championship',
+      divisions: [
+        {
+          division_label: 'Mens Doubles 3.5',
+          format: 'single_elimination',
+          team_size: 2,
+          team_mode: 'fixed',
+          match_format: 'best_of_3',
+          has_third_place: true,
+          counts_for_leaderboard: true,
+        },
+        {
+          division_label: 'Open Singles',
+          format: 'round_robin',
+          team_size: 1,
+          team_mode: 'fixed',
+          match_format: 'single_game',
+          counts_for_leaderboard: false,
+        },
+      ],
+    })
+    expect(ev.divisions).toHaveLength(2)
+    expect(demoStore.publicTournamentEvent('rally-point-gensan', ev.event.id)?.divisions).toHaveLength(2)
+
+    const divId = ev.divisions[0].id
+    demoStore.setTournamentPlayers(divId, ['mem_001', 'mem_002', 'mem_003', 'mem_004', 'mem_005', 'mem_006'])
+    demoStore.addTournamentGuest(divId, 'Walk-in Marco')
+    const withGuests = demoStore.addTournamentGuest(divId, 'Walk-in Bea')
+    const entries = withGuests.entries!
+    expect(entries).toHaveLength(8)
+
+    const byMember = (mid: string) => entries.find((e) => e.member_id === mid)!.entry_id
+    const guests = entries.filter((e) => e.is_guest)
+    demoStore.upsertTournamentTeam({ tournament_id: divId, entry_1_id: byMember('mem_001'), entry_2_id: byMember('mem_002'), team_name: 'Seed One' })
+    demoStore.upsertTournamentTeam({ tournament_id: divId, entry_1_id: byMember('mem_003'), entry_2_id: byMember('mem_004'), team_name: 'Seed Two' })
+    demoStore.upsertTournamentTeam({ tournament_id: divId, entry_1_id: byMember('mem_005'), entry_2_id: byMember('mem_006'), team_name: 'Seed Three' })
+    const teamed = demoStore.upsertTournamentTeam({ tournament_id: divId, entry_1_id: guests[0].entry_id, entry_2_id: guests[1].entry_id, team_name: 'Guest Pair' })
+
+    const reordered = demoStore.reorderTournamentSeeds(
+      divId,
+      ['Guest Pair', 'Seed One', 'Seed Two', 'Seed Three'].map((n) => teamed.teams.find((t) => t.name === n)!.id),
+    )
+    expect(reordered.teams[0]).toMatchObject({ seed: 1, name: 'Guest Pair' })
+
+    demoStore.generateTournamentDraw(divId)
+    const live = demoStore.startTournament(divId)
+    const semis = live.matches.filter((m) => m.round_number === 1 && m.status === 'ready')
+    expect(semis).toHaveLength(2)
+
+    const lbBefore = demoStore.publicClubLeaderboard('rally-point-gensan', 'month', 'all', 50)!.total_matches
+    expect(() =>
+      demoStore.scoreTournamentMatch({
+        tournament_id: divId,
+        match_id: semis[0].id,
+        winner_side: 'a',
+        set_scores: [{ a: 11, b: 5 }],
+      }),
+    ).toThrow(/2 or 3 set scores/i)
+
+    // Semi 1 has Guest Pair -> skips club_matches leaderboard; Semi 2 has members -> records to leaderboard
+    demoStore.scoreTournamentMatch({
+      tournament_id: divId,
+      match_id: semis[0].id,
+      winner_side: 'a',
+      set_scores: [{ a: 11, b: 8 }, { a: 9, b: 11 }, { a: 11, b: 6 }],
+    })
+    const afterSemis = demoStore.scoreTournamentMatch({
+      tournament_id: divId,
+      match_id: semis[1].id,
+      winner_side: 'a',
+      set_scores: [{ a: 11, b: 4 }, { a: 11, b: 7 }],
+    })
+    expect(demoStore.publicClubLeaderboard('rally-point-gensan', 'month', 'all', 50)!.total_matches).toBe(lbBefore + 1)
+
+    const finals = afterSemis.matches.find((m) => m.stage === 'main' && m.round_number === 2)!
+    const bronze = afterSemis.matches.find((m) => m.stage === 'third_place')!
+    expect(bronze.status).toBe('ready')
+
+    demoStore.scoreTournamentMatch({
+      tournament_id: divId,
+      match_id: finals.id,
+      winner_side: 'a',
+      set_scores: [{ a: 11, b: 5 }, { a: 11, b: 6 }],
+    })
+    const done = demoStore.scoreTournamentMatch({
+      tournament_id: divId,
+      match_id: bronze.id,
+      winner_side: 'b',
+      set_scores: [{ a: 8, b: 11 }, { a: 7, b: 11 }],
+    })
+    expect(done.tournament.status).toBe('completed')
+    expect(done.tournament.champion_label).toBe('Guest Pair')
+  })
+
+  it('runs 5-player Double Elimination with BYEs, Grand Finals Reset, and undo', () => {
+    const de = demoStore.createTournament({
+      title: 'Double Elim 5',
+      format: 'double_elimination',
+      team_size: 1,
+      team_mode: 'fixed',
+      counts_for_leaderboard: false,
+      player_ids: ['mem_001', 'mem_002', 'mem_003', 'mem_004', 'mem_005'],
+    })
+    demoStore.generateTournamentDraw(de.tournament.id)
+    let state = demoStore.startTournament(de.tournament.id)
+
+    for (let step = 0; step < 20; step++) {
+      const next = state.matches.find((m) => m.status === 'ready')
+      if (!next) break
+      const winnerSide = next.stage === 'grand_finals' ? 'b' : 'a'
+      state = demoStore.scoreTournamentMatch({
+        tournament_id: de.tournament.id,
+        match_id: next.id,
+        winner_side: winnerSide,
+        score_a: winnerSide === 'a' ? 11 : 9,
+        score_b: winnerSide === 'b' ? 11 : 6,
+      })
+    }
+
+    expect(state.tournament.status).toBe('completed')
+    const resetMatch = state.matches.find((m) => m.stage === 'grand_finals_reset')!
+    expect(resetMatch.status).toBe('completed')
+
+    const reopened = demoStore.voidTournamentMatch(de.tournament.id, resetMatch.id)
+    expect(reopened.tournament.status).toBe('live')
+    expect(reopened.matches.find((m) => m.id === resetMatch.id)?.status).toBe('ready')
+  })
+
+  it('ranks Round Robin ties by Head-to-Head and protects Pools after advancing to Knockout', () => {
+    const rr = demoStore.createTournament({
+      title: 'Round Robin 3',
+      format: 'round_robin',
+      team_size: 1,
+      team_mode: 'fixed',
+      counts_for_leaderboard: false,
+      player_ids: ['mem_001', 'mem_002', 'mem_003'],
+    })
+    let state = demoStore.startTournament(rr.tournament.id)
+    const [t1, t2, t3] = state.teams.map((t) => t.id)
+
+    for (const m of state.matches.filter((row) => row.status === 'ready')) {
+      let winner: 'a' | 'b' = 'a'
+      let sa = 11
+      let sb = 9
+      if (m.team_a_id === t3 && m.team_b_id === t1) { winner = 'a'; sa = 11; sb = 9 }
+      else if (m.team_a_id === t1 && m.team_b_id === t3) { winner = 'b'; sa = 9; sb = 11 }
+      else if (m.team_a_id === t3 && m.team_b_id === t2) { winner = 'a'; sa = 11; sb = 2 }
+      else if (m.team_a_id === t2 && m.team_b_id === t3) { winner = 'b'; sa = 2; sb = 11 }
+      else if (m.team_a_id === t2 && m.team_b_id === t1) { winner = 'a'; sa = 11; sb = 10 }
+      else { winner = 'b'; sa = 10; sb = 11 }
+      state = demoStore.scoreTournamentMatch({ tournament_id: rr.tournament.id, match_id: m.id, winner_side: winner, score_a: sa, score_b: sb })
+    }
+
+    expect(state.tournament.status).toBe('completed')
+    expect(state.team_standings![1].team_id).toBe(t2)
+
+    // Pools -> Knockout
+    const pk = demoStore.createTournament({
+      title: 'Pools Cup',
+      format: 'pools_knockout',
+      team_size: 1,
+      team_mode: 'fixed',
+      pool_count: 2,
+      qualifiers_per_pool: 2,
+      counts_for_leaderboard: false,
+      player_ids: ['mem_001', 'mem_002', 'mem_003', 'mem_004', 'mem_005', 'mem_006', 'mem_007', 'mem_008'],
+    })
+    let pkState = demoStore.startTournament(pk.tournament.id)
+    expect(pkState.pool_standings).toHaveLength(2)
+
+    for (const m of pkState.matches.filter((row) => row.stage === 'pool' && row.status === 'ready')) {
+      pkState = demoStore.scoreTournamentMatch({ tournament_id: pk.tournament.id, match_id: m.id, winner_side: 'a', score_a: 11, score_b: 5 })
+    }
+    const ko = demoStore.advancePoolsToKnockout(pk.tournament.id)
+    expect(ko.matches.some((m) => m.stage === 'main')).toBe(true)
+
+    const firstPoolMatch = ko.matches.find((m) => m.stage === 'pool')!
+    expect(() => demoStore.voidTournamentMatch(pk.tournament.id, firstPoolMatch.id)).toThrow(/knockout bracket has started/i)
+  })
+
+  it('runs Swiss rounds avoiding rematches and King of the Court with streak cap and paused players', () => {
+    const sw = demoStore.createTournament({
+      title: 'Swiss 5',
+      format: 'swiss',
+      team_size: 1,
+      team_mode: 'fixed',
+      swiss_rounds: 3,
+      counts_for_leaderboard: false,
+      player_ids: ['mem_001', 'mem_002', 'mem_003', 'mem_004', 'mem_005'],
+    })
+    let swState = demoStore.startTournament(sw.tournament.id)
+    expect(swState.matches.filter((m) => m.round_number === 1 && m.status === 'bye')).toHaveLength(1)
+
+    for (const m of swState.matches.filter((row) => row.status === 'ready')) {
+      swState = demoStore.scoreTournamentMatch({ tournament_id: sw.tournament.id, match_id: m.id, winner_side: 'a', score_a: 11, score_b: 7 })
+    }
+    const r2 = demoStore.generateNextSwissRound(sw.tournament.id)
+    expect(r2.matches.filter((m) => m.round_number === 2)).toHaveLength(3)
+
+    // King of the Court
+    const kotc = demoStore.createTournament({
+      title: 'Friday KOTC',
+      format: 'king_of_the_court',
+      team_size: 1,
+      kotc_win_streak_cap: 2,
+      counts_for_leaderboard: false,
+      player_ids: ['mem_001', 'mem_002', 'mem_003', 'mem_004'],
+    })
+    const kLive = demoStore.startTournament(kotc.tournament.id)
+    const m1 = kLive.matches.find((m) => m.status === 'ready')!
+    const winnerEntry = kLive.entries!.find((e) => e.member_id === m1.team_a_players[0].member_id)!
+    const pauseTarget = kLive.entries!.find((e) => e.entry_id !== winnerEntry.entry_id)!
+    demoStore.toggleQueuePlayerActive(kotc.tournament.id, pauseTarget.entry_id, false)
+    demoStore.scoreTournamentMatch({ tournament_id: kotc.tournament.id, match_id: m1.id, winner_side: 'a', score_a: 11, score_b: 4 })
+    const m2State = demoStore.drawTournamentQueueMatch(kotc.tournament.id, null)
+    const m2 = m2State.matches.find((m) => m.status === 'ready')!
+    expect(m2.team_a_players[0].entry_id).toBe(winnerEntry.entry_id)
+    expect((m2.match_meta as { king_streak?: number }).king_streak).toBe(1)
+    expect(m2.team_b_players[0].entry_id).not.toBe(pauseTarget.entry_id)
+  })
+
+  it('supports live player substitution, unplayed swap guards, and walkover advancement', () => {
+    const lv = demoStore.createTournament({
+      title: 'Live Edits Open',
+      format: 'single_elimination',
+      team_size: 1,
+      team_mode: 'fixed',
+      counts_for_leaderboard: false,
+      player_ids: ['mem_001', 'mem_002', 'mem_003', 'mem_004'],
+    })
+    demoStore.generateTournamentDraw(lv.tournament.id)
+    let state = demoStore.startTournament(lv.tournament.id)
+    const [t1, t2, , t4] = state.teams
+
+    state = demoStore.swapUnplayedMatchTeams(lv.tournament.id, t1.id, t2.id)
+    const m1 = state.matches.find((m) => m.round_number === 1 && m.match_order === 1)!
+    const m2 = state.matches.find((m) => m.round_number === 1 && m.match_order === 2)!
+
+    state = demoStore.scoreTournamentMatch({ tournament_id: lv.tournament.id, match_id: m1.id, winner_side: 'a', score_a: 11, score_b: 4 })
+    expect(() => demoStore.swapUnplayedMatchTeams(lv.tournament.id, t2.id, t4.id)).toThrow(/played or started a match/i)
+
+    const t2Entry = state.teams.find((t) => t.id === t2.id)!.entry_ids![0]
+    state = demoStore.substituteTournamentPlayer({
+      tournament_id: lv.tournament.id,
+      team_id: t2.id,
+      old_entry_id: t2Entry,
+      new_guest_name: 'Sub Player',
+    })
+    expect(state.teams.find((t) => t.id === t2.id)?.name).toBe('Sub Player')
+    // Completed match keeps original player label while Finals receives Sub Player
+    expect(state.matches.find((m) => m.id === m1.id)?.team_a_players[0].full_name).not.toBe('Sub Player')
+    expect(state.matches.find((m) => m.round_number === 2)?.team_a_players[0].full_name).toBe('Sub Player')
+
+    const afterWo = demoStore.setTeamWalkover(lv.tournament.id, t1.id)
+    expect(afterWo.matches.find((m) => m.id === m2.id)).toMatchObject({ status: 'completed', is_walkover: true })
+  })
+})

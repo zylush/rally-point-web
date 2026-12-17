@@ -80,15 +80,26 @@ import type {
   LeaderboardPlayerSummary,
   LeaderboardScorerStaff,
   RecordMatchInput,
+  AddEventDivisionInput,
+  CreateTournamentEventInput,
   CreateTournamentInput,
-  ScoreTournamentMatchInput,
-  TournamentDetail,
-  TournamentMatch,
-  TournamentScorerStaff,
-  TournamentSummary,
+  PublicTournamentEventSummary,
   PublicTournamentFilter,
   PublicTournamentSummary,
+  ScoreTournamentMatchInput,
+  SubstituteTournamentPlayerInput,
+  TournamentDetail,
+  TournamentEntry,
+  TournamentEventDetail,
+  TournamentEventSummary,
+  TournamentMatch,
+  TournamentPoolStandings,
+  TournamentScorerStaff,
+  TournamentSummary,
   TournamentTeam,
+  TournamentTeamStanding,
+  UpdateTournamentEventInput,
+  UpsertTournamentTeamInput,
 } from '../types'
 import {
   CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, DEFAULT_BOOKING_FEE, MANAGED_STATE_LABEL, checkoutState, fmtDateTime, fmtTime, isCourtType,
@@ -2741,15 +2752,377 @@ export const api = {
         emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
         return detail
       }
-      const { data, error } = await supabase!.rpc('admin_create_tournament', {
+      const usesV2 =
+        (input.format !== 'single_elimination' && input.format !== 'random_queue')
+        || input.team_mode !== undefined
+        || input.match_format !== undefined
+        || input.pool_count != null
+        || input.qualifiers_per_pool != null
+        || Boolean(input.has_third_place)
+        || input.swiss_rounds != null
+        || input.kotc_win_streak_cap != null
+
+      const { data, error } = usesV2
+        ? await supabase!.rpc('admin_create_tournament_v2', {
+            p_title: input.title,
+            p_format: input.format,
+            p_team_size: input.team_size,
+            p_venue_id: input.venue_id ?? null,
+            p_counts_for_leaderboard: input.counts_for_leaderboard ?? true,
+            p_scheduled_at: input.scheduled_at ?? null,
+            p_notes: input.notes ?? null,
+            p_player_ids: input.player_ids ?? [],
+            p_team_mode: input.team_mode ?? 'random_pairs',
+            p_match_format: input.match_format ?? 'single_game',
+            p_pool_count: input.pool_count ?? null,
+            p_qualifiers_per_pool: input.qualifiers_per_pool ?? null,
+            p_has_third_place: Boolean(input.has_third_place),
+            p_swiss_rounds: input.swiss_rounds ?? null,
+            p_kotc_win_streak_cap: input.kotc_win_streak_cap ?? null,
+          })
+        : await supabase!.rpc('admin_create_tournament', {
+            p_title: input.title,
+            p_format: input.format,
+            p_team_size: input.team_size,
+            p_venue_id: input.venue_id ?? null,
+            p_counts_for_leaderboard: input.counts_for_leaderboard ?? true,
+            p_scheduled_at: input.scheduled_at ?? null,
+            p_notes: input.notes ?? null,
+            p_player_ids: input.player_ids ?? [],
+          })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async listPublicTournamentEvents(
+      status: PublicTournamentFilter = null,
+      limit = 30,
+    ): Promise<PublicTournamentEventSummary[]> {
+      if (isDemoMode) return demoStore.listPublicTournamentEvents(status, limit)
+      const { data, error } = await supabase!.rpc('list_public_tournament_events', {
+        p_status: status,
+        p_limit: limit,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as PublicTournamentEventSummary[]).map((row) => ({
+        ...normalizeTournamentEventSummary(row),
+        club: { slug: String(row.club?.slug ?? ''), name: String(row.club?.name ?? ''), city: row.club?.city ?? null },
+      })).filter((row) => row.club.slug !== '')
+    },
+
+    async listPublicClubTournamentEvents(slug: string, limit = 20): Promise<TournamentEventSummary[] | null> {
+      if (isDemoMode) return demoStore.listPublicClubTournamentEvents(slug, limit)
+      const { data, error } = await supabase!.rpc('list_public_club_tournament_events', {
+        p_slug: slug,
+        p_limit: limit,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return data ? (data as TournamentEventSummary[]).map(normalizeTournamentEventSummary) : null
+    },
+
+    async publicTournamentEvent(slug: string, eventId: string): Promise<TournamentEventDetail | null> {
+      if (isDemoMode) return demoStore.publicTournamentEvent(slug, eventId)
+      const { data, error } = await supabase!.rpc('get_public_tournament_event', {
+        p_slug: slug,
+        p_event_id: eventId,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return null
+        throw error
+      }
+      return data ? normalizeTournamentEventDetail(data as TournamentEventDetail) : null
+    },
+
+    async listClubTournamentEvents(limit = 50): Promise<TournamentEventSummary[]> {
+      if (isDemoMode) return demoStore.listClubTournamentEvents(limit)
+      const { data, error } = await supabase!.rpc('list_club_tournament_events', { p_limit: limit })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as TournamentEventSummary[]).map(normalizeTournamentEventSummary)
+    },
+
+    async clubTournamentEvent(eventId: string): Promise<TournamentEventDetail> {
+      if (isDemoMode) return demoStore.clubTournamentEvent(eventId)
+      const { data, error } = await supabase!.rpc('get_club_tournament_event', { p_event_id: eventId })
+      if (error) throw error
+      return normalizeTournamentEventDetail(data as TournamentEventDetail)
+    },
+
+    async createTournamentEvent(input: CreateTournamentEventInput, clubSlug?: string): Promise<TournamentEventDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.createTournamentEvent(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_create_tournament_event', {
         p_title: input.title,
-        p_format: input.format,
-        p_team_size: input.team_size,
         p_venue_id: input.venue_id ?? null,
-        p_counts_for_leaderboard: input.counts_for_leaderboard ?? true,
         p_scheduled_at: input.scheduled_at ?? null,
         p_notes: input.notes ?? null,
-        p_player_ids: input.player_ids ?? [],
+        p_divisions: input.divisions,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentEventDetail(data as TournamentEventDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async updateTournamentEvent(input: UpdateTournamentEventInput, clubSlug?: string): Promise<TournamentEventDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.updateTournamentEvent(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_update_tournament_event', {
+        p_event_id: input.event_id,
+        p_title: input.title,
+        p_venue_id: input.venue_id ?? null,
+        p_scheduled_at: input.scheduled_at ?? null,
+        p_notes: input.notes ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentEventDetail(data as TournamentEventDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async addEventDivision(input: AddEventDivisionInput, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.addEventDivision(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_add_event_division', {
+        p_event_id: input.event_id,
+        p_division_label: input.division_label,
+        p_format: input.format,
+        p_team_size: input.team_size,
+        p_team_mode: input.team_mode ?? 'fixed',
+        p_match_format: input.match_format ?? 'single_game',
+        p_counts_for_leaderboard: input.counts_for_leaderboard ?? true,
+        p_pool_count: input.pool_count ?? null,
+        p_qualifiers_per_pool: input.qualifiers_per_pool ?? null,
+        p_has_third_place: Boolean(input.has_third_place),
+        p_swiss_rounds: input.swiss_rounds ?? null,
+        p_kotc_win_streak_cap: input.kotc_win_streak_cap ?? null,
+        p_notes: input.notes ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async addTournamentGuest(tournamentId: string, guestName: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.addTournamentGuest(tournamentId, guestName)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_add_tournament_guest', {
+        p_tournament_id: tournamentId,
+        p_guest_name: guestName,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async removeTournamentEntry(tournamentId: string, entryId: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.removeTournamentEntry(tournamentId, entryId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_remove_tournament_entry', {
+        p_tournament_id: tournamentId,
+        p_entry_id: entryId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async upsertTournamentTeam(input: UpsertTournamentTeamInput, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.upsertTournamentTeam(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_upsert_tournament_team', {
+        p_tournament_id: input.tournament_id,
+        p_entry_1_id: input.entry_1_id,
+        p_entry_2_id: input.entry_2_id ?? null,
+        p_team_name: input.team_name ?? null,
+        p_team_id: input.team_id ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async removeTournamentTeam(tournamentId: string, teamId: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.removeTournamentTeam(tournamentId, teamId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_remove_tournament_team', {
+        p_tournament_id: tournamentId,
+        p_team_id: teamId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async reorderTournamentSeeds(tournamentId: string, teamIds: string[], clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.reorderTournamentSeeds(tournamentId, teamIds)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_reorder_tournament_seeds', {
+        p_tournament_id: tournamentId,
+        p_team_ids: teamIds,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async shuffleTournamentSeeds(tournamentId: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.shuffleTournamentSeeds(tournamentId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_shuffle_tournament_seeds', {
+        p_tournament_id: tournamentId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async advancePoolsToKnockout(tournamentId: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.advancePoolsToKnockout(tournamentId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_advance_pools_to_knockout', {
+        p_tournament_id: tournamentId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async generateNextSwissRound(tournamentId: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.generateNextSwissRound(tournamentId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_generate_next_swiss_round', {
+        p_tournament_id: tournamentId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async substituteTournamentPlayer(input: SubstituteTournamentPlayerInput, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.substituteTournamentPlayer(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_substitute_tournament_player', {
+        p_tournament_id: input.tournament_id,
+        p_team_id: input.team_id,
+        p_old_entry_id: input.old_entry_id,
+        p_new_member_id: input.new_member_id ?? null,
+        p_new_guest_name: input.new_guest_name ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async swapUnplayedMatchTeams(
+      tournamentId: string,
+      teamId1: string,
+      teamId2: string,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.swapUnplayedMatchTeams(tournamentId, teamId1, teamId2)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_swap_unplayed_match_teams', {
+        p_tournament_id: tournamentId,
+        p_team_id_1: teamId1,
+        p_team_id_2: teamId2,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async setTeamWalkover(tournamentId: string, teamId: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.setTeamWalkover(tournamentId, teamId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_set_team_walkover', {
+        p_tournament_id: tournamentId,
+        p_team_id: teamId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+      return detail
+    },
+
+    async toggleQueuePlayerActive(
+      tournamentId: string,
+      entryId: string,
+      isActive: boolean,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.toggleQueuePlayerActive(tournamentId, entryId, isActive)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_toggle_queue_player_active', {
+        p_tournament_id: tournamentId,
+        p_entry_id: entryId,
+        p_is_active: isActive,
       })
       if (error) throw error
       const detail = normalizeTournamentDetail(data as TournamentDetail)
@@ -2951,14 +3324,26 @@ export const api = {
         emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
         return detail
       }
-      const { data, error } = await supabase!.rpc('staff_score_tournament_match', {
-        p_tournament_id: input.tournament_id,
-        p_match_id: input.match_id,
-        p_winner_side: input.winner_side,
-        p_score_a: input.score_a ?? null,
-        p_score_b: input.score_b ?? null,
-        p_court_id: input.court_id ?? null,
-      })
+      const usesV2 = input.set_scores != null || Boolean(input.is_walkover)
+      const { data, error } = usesV2
+        ? await supabase!.rpc('staff_score_tournament_match_v2', {
+            p_tournament_id: input.tournament_id,
+            p_match_id: input.match_id,
+            p_winner_side: input.winner_side,
+            p_score_a: input.score_a ?? null,
+            p_score_b: input.score_b ?? null,
+            p_set_scores: input.set_scores ?? null,
+            p_court_id: input.court_id ?? null,
+            p_is_walkover: Boolean(input.is_walkover),
+          })
+        : await supabase!.rpc('staff_score_tournament_match', {
+            p_tournament_id: input.tournament_id,
+            p_match_id: input.match_id,
+            p_winner_side: input.winner_side,
+            p_score_a: input.score_a ?? null,
+            p_score_b: input.score_b ?? null,
+            p_court_id: input.court_id ?? null,
+          })
       if (error) throw error
       const detail = normalizeTournamentDetail(data as TournamentDetail)
       emitClubLiveUpdate([detail.club?.id, getActiveClubId(), clubSlug])
@@ -3281,10 +3666,28 @@ function normalizeLeaderboardSnapshot(raw: ClubLeaderboardSnapshot): ClubLeaderb
   }
 }
 
+function normalizeTournamentEntry(entry: TournamentEntry): TournamentEntry {
+  const path = entry.photo_path ?? null
+  return {
+    ...entry,
+    member_id: entry.member_id ?? null,
+    is_guest: Boolean(entry.is_guest ?? entry.member_id == null),
+    is_active: entry.is_active !== false,
+    seed_order: entry.seed_order == null ? undefined : Number(entry.seed_order),
+    photo_url: entry.photo_url ?? (path ? memberPhotoUrl(path) : null),
+  }
+}
+
 function normalizeTournamentSummary(raw: TournamentSummary): TournamentSummary {
   return {
     ...raw,
+    division_order: raw.division_order == null ? 1 : Number(raw.division_order),
     team_size: Number(raw.team_size) === 1 ? 1 : 2,
+    pool_count: raw.pool_count == null ? null : Number(raw.pool_count),
+    qualifiers_per_pool: raw.qualifiers_per_pool == null ? null : Number(raw.qualifiers_per_pool),
+    has_third_place: Boolean(raw.has_third_place),
+    swiss_rounds: raw.swiss_rounds == null ? null : Number(raw.swiss_rounds),
+    kotc_win_streak_cap: raw.kotc_win_streak_cap == null ? null : Number(raw.kotc_win_streak_cap),
     player_count: Number(raw.player_count ?? 0),
     team_count: Number(raw.team_count ?? 0),
     active_matches: Number(raw.active_matches ?? 0),
@@ -3297,6 +3700,7 @@ function normalizeTournamentTeam(raw: TournamentTeam): TournamentTeam {
   return {
     ...raw,
     seed: Number(raw.seed),
+    is_withdrawn: Boolean(raw.is_withdrawn),
     players: (raw.players ?? []).map(normalizeLeaderboardPlayer),
   }
 }
@@ -3310,19 +3714,68 @@ function normalizeTournamentMatch(raw: TournamentMatch): TournamentMatch {
     team_b_seed: raw.team_b_seed == null ? null : Number(raw.team_b_seed),
     score_a: raw.score_a == null ? null : Number(raw.score_a),
     score_b: raw.score_b == null ? null : Number(raw.score_b),
+    set_scores: Array.isArray(raw.set_scores)
+      ? raw.set_scores.map((s) => ({ a: Number(s.a), b: Number(s.b) }))
+      : null,
+    is_walkover: Boolean(raw.is_walkover),
     team_a_players: (raw.team_a_players ?? []).map(normalizeLeaderboardPlayer),
     team_b_players: (raw.team_b_players ?? []).map(normalizeLeaderboardPlayer),
+  }
+}
+
+function normalizeTournamentTeamStanding(raw: TournamentTeamStanding): TournamentTeamStanding {
+  return {
+    ...raw,
+    rank: Number(raw.rank),
+    seed: Number(raw.seed),
+    is_withdrawn: Boolean(raw.is_withdrawn),
+    wins: Number(raw.wins ?? 0),
+    losses: Number(raw.losses ?? 0),
+    byes: Number(raw.byes ?? 0),
+    games_played: Number(raw.games_played ?? 0),
+    win_pct: Number(raw.win_pct ?? 0),
+    points_for: Number(raw.points_for ?? 0),
+    points_against: Number(raw.points_against ?? 0),
+    score_diff: Number(raw.score_diff ?? 0),
+    points: Number(raw.points ?? 0),
+    players: (raw.players ?? []).map(normalizeTournamentEntry),
+  }
+}
+
+function normalizeTournamentEventSummary(raw: TournamentEventSummary): TournamentEventSummary {
+  return {
+    ...raw,
+    division_count: Number(raw.division_count ?? 0),
+    total_players: Number(raw.total_players ?? 0),
+    divisions: raw.divisions ? raw.divisions.map(normalizeTournamentSummary) : undefined,
+  }
+}
+
+function normalizeTournamentEventDetail(raw: TournamentEventDetail): TournamentEventDetail {
+  return {
+    ...raw,
+    event: normalizeTournamentEventSummary(raw.event),
+    divisions: (raw.divisions ?? []).map(normalizeTournamentSummary),
   }
 }
 
 function normalizeTournamentDetail(raw: TournamentDetail): TournamentDetail {
   return {
     ...raw,
+    event: raw.event ? normalizeTournamentEventSummary(raw.event) : null,
     tournament: normalizeTournamentSummary(raw.tournament),
     players: (raw.players ?? []).map(normalizeLeaderboardPlayer),
+    entries: raw.entries ? raw.entries.map(normalizeTournamentEntry) : undefined,
     teams: (raw.teams ?? []).map(normalizeTournamentTeam),
     matches: (raw.matches ?? []).map(normalizeTournamentMatch),
     standings: (raw.standings ?? []).map(normalizeLeaderboardEntry),
+    team_standings: raw.team_standings ? raw.team_standings.map(normalizeTournamentTeamStanding) : undefined,
+    pool_standings: raw.pool_standings
+      ? (raw.pool_standings as TournamentPoolStandings[]).map((p) => ({
+          pool_label: p.pool_label,
+          standings: (p.standings ?? []).map(normalizeTournamentTeamStanding),
+        }))
+      : undefined,
     scorers: (raw.scorers ?? []) as TournamentScorerStaff[],
   }
 }

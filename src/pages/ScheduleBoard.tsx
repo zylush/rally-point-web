@@ -535,7 +535,9 @@ export function ScheduleBoard({
                   onChange={(event) => updateTvParams(tvVenueId, 'tournament', event.target.value)}
                 >
                   {trList.map((item) => (
-                    <option key={item.id} value={item.id}>{item.title}</option>
+                    <option key={item.id} value={item.id}>
+                      {item.status === 'live' ? `${item.title} · Live` : item.status === 'completed' ? `${item.title} · Finished` : item.title}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -598,7 +600,7 @@ export function ScheduleBoard({
         ) : (
           <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center text-slate-300">
             <p className="text-title font-bold text-white">No live tournament on this board yet</p>
-            <p className="text-body mt-1">Once an admin starts a bracket or queue mixer, it will show up here live.</p>
+            <p className="text-body mt-1">Once an admin starts a tournament, it will show up here live.</p>
           </section>
         )
       ) : (

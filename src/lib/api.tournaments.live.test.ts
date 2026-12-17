@@ -268,3 +268,103 @@ describe('tournament result corrections (live adapter)', () => {
     expect(live.rpc).toHaveBeenLastCalledWith('staff_void_tournament_match', { p_tournament_id: 'tour-1', p_match_id: 'm-1', p_reason: null })
   })
 })
+
+describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => {
+  beforeEach(() => {
+    live.rpc.mockReset()
+  })
+
+  it('routes v2 tournament creation and Best-of-3 scoring to v2 RPCs', async () => {
+    live.rpc.mockResolvedValueOnce({ data: { ...sampleDetail }, error: null })
+    await api.createTournament({
+      title: 'Swiss Masters',
+      format: 'swiss',
+      team_size: 2,
+      team_mode: 'fixed',
+      match_format: 'best_of_3',
+      swiss_rounds: 4,
+    }, 'rally-point-gensan')
+    expect(live.rpc).toHaveBeenCalledWith('admin_create_tournament_v2', expect.objectContaining({
+      p_title: 'Swiss Masters',
+      p_format: 'swiss',
+      p_team_mode: 'fixed',
+      p_match_format: 'best_of_3',
+      p_swiss_rounds: 4,
+    }))
+
+    live.rpc.mockResolvedValueOnce({ data: { ...sampleDetail }, error: null })
+    await api.scoreTournamentMatch({
+      tournament_id: 'tour-1',
+      match_id: 'tm-1',
+      winner_side: 'a',
+      set_scores: [{ a: 11, b: 8 }, { a: 11, b: 6 }],
+    })
+    expect(live.rpc).toHaveBeenCalledWith('staff_score_tournament_match_v2', {
+      p_tournament_id: 'tour-1',
+      p_match_id: 'tm-1',
+      p_winner_side: 'a',
+      p_score_a: null,
+      p_score_b: null,
+      p_set_scores: [{ a: 11, b: 8 }, { a: 11, b: 6 }],
+      p_court_id: null,
+      p_is_walkover: false,
+    })
+  })
+
+  it('calls event, guest, team, seed, pool/swiss progression, and live edit RPCs and handles missing event RPCs cleanly', async () => {
+    live.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'not found' } })
+    await expect(api.listPublicTournamentEvents()).resolves.toEqual([])
+
+    const sampleEvent = {
+      id: 'ev-1',
+      club_id: 'club-1',
+      title: 'Club Open',
+      status: 'setup',
+      created_at: '2026-12-17T00:00:00Z',
+      division_count: '1',
+      total_players: '4',
+    }
+    live.rpc.mockResolvedValueOnce({
+      data: { club: sampleDetail.club, event: sampleEvent, divisions: [sampleSummary], can_manage: true },
+      error: null,
+    })
+    const createdEv = await api.createTournamentEvent({
+      title: 'Club Open',
+      divisions: [{ division_label: 'Open Doubles', format: 'pools_knockout', team_size: 2 }],
+    })
+    expect(createdEv.event.division_count).toBe(1)
+    expect(createdEv.divisions[0].team_size).toBe(2)
+
+    live.rpc.mockResolvedValue({ data: { ...sampleDetail }, error: null })
+    await api.addTournamentGuest('tour-1', 'Walk-in Leo')
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_add_tournament_guest', { p_tournament_id: 'tour-1', p_guest_name: 'Walk-in Leo' })
+
+    await api.reorderTournamentSeeds('tour-1', ['t2', 't1'])
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_reorder_tournament_seeds', { p_tournament_id: 'tour-1', p_team_ids: ['t2', 't1'] })
+
+    await api.advancePoolsToKnockout('tour-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_advance_pools_to_knockout', { p_tournament_id: 'tour-1' })
+
+    await api.generateNextSwissRound('tour-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_generate_next_swiss_round', { p_tournament_id: 'tour-1' })
+
+    await api.substituteTournamentPlayer({ tournament_id: 'tour-1', team_id: 'team-1', old_entry_id: 'e-1', new_guest_name: 'Sub' })
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_substitute_tournament_player', {
+      p_tournament_id: 'tour-1',
+      p_team_id: 'team-1',
+      p_old_entry_id: 'e-1',
+      p_new_member_id: null,
+      p_new_guest_name: 'Sub',
+    })
+
+    await api.swapUnplayedMatchTeams('tour-1', 'team-1', 'team-2')
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_swap_unplayed_match_teams', {
+      p_tournament_id: 'tour-1',
+      p_team_id_1: 'team-1',
+      p_team_id_2: 'team-2',
+    })
+
+    await api.setTeamWalkover('tour-1', 'team-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_set_team_walkover', { p_tournament_id: 'tour-1', p_team_id: 'team-1' })
+  })
+})

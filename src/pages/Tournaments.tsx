@@ -1,24 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Check,
   ChevronLeft,
-  Maximize2,
-  Play,
   Plus,
-  Search,
   ShieldCheck,
-  Shuffle,
   Trophy,
-  UserPlus,
 } from 'lucide-react'
 import { BackButton } from '../components/BackButton'
 import { CreateTournamentModal } from '../components/CreateTournamentModal'
 import { PublicFrame } from '../components/PublicFrame'
 import { AppHeader, AppShell, SignOutButton, Toast } from '../components/Shell'
 import { SkeletonCard, SkeletonLine } from '../components/Skeleton'
+import { TournamentAdminControls } from '../components/TournamentAdminControls'
+import {
+  isQueueLikeFormat,
+  isStructuredTeamFormat,
+  TOURNAMENT_FORMAT_LABEL,
+} from '../lib/tournamentFormats'
 import {
   ScoreTournamentMatchModal,
+  TournamentEventListCard,
   TournamentListCard,
   TournamentLiveView,
 } from '../components/TournamentView'
@@ -26,24 +28,40 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { useClubLiveRefresh } from '../lib/livePulse'
 import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
+import { fmtDateTime } from '../types'
 import type {
   Court,
+  CreateTournamentEventInput,
   CreateTournamentInput,
   Member,
   PublicClub,
+  PublicTournamentEventSummary,
   PublicTournamentFilter,
   PublicTournamentSummary,
   ScoreTournamentMatchInput,
   TournamentDetail,
+  TournamentEventDetail,
+  TournamentEventSummary,
+  TournamentFormat,
   TournamentMatch,
+  TournamentMatchFormat,
   TournamentScorerStaff,
+  TournamentStatus,
   TournamentSummary,
+  TournamentTeamMode,
 } from '../types'
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message
   const message = (error as { message?: unknown } | null)?.message
   return typeof message === 'string' && message ? message : fallback
+}
+
+function eventStatusBadge(status: TournamentStatus): { label: string; className: string } {
+  if (status === 'live') return { label: 'Live', className: 'pill-ok' }
+  if (status === 'setup') return { label: 'Setup', className: 'pill-brand' }
+  if (status === 'completed') return { label: 'Finished', className: 'bg-slate-200 text-slate-800' }
+  return { label: 'Cancelled', className: 'pill-warn' }
 }
 
 function TournamentsListLoading() {
@@ -77,6 +95,7 @@ const PUBLIC_SECTIONS: { status: TournamentSummary['status'], heading: string }[
 export function PublicTournamentsPage() {
   const [filter, setFilter] = useState<PublicTournamentFilter>(null)
   const [tournaments, setTournaments] = useState<PublicTournamentSummary[]>([])
+  const [events, setEvents] = useState<PublicTournamentEventSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const latestRequest = useRef(0)
@@ -86,11 +105,13 @@ export function PublicTournamentsPage() {
     if (!quiet) setLoading(true)
     setError(null)
     try {
-      const rows = typeof api.listPublicTournaments === 'function'
-        ? await api.listPublicTournaments(filter, 60)
-        : []
+      const [rows, eventRows] = await Promise.all([
+        typeof api.listPublicTournaments === 'function' ? api.listPublicTournaments(filter, 60) : Promise.resolve([]),
+        typeof api.listPublicTournamentEvents === 'function' ? api.listPublicTournamentEvents(filter, 30) : Promise.resolve([]),
+      ])
       if (req !== latestRequest.current) return
       setTournaments(rows ?? [])
+      setEvents(eventRows ?? [])
     } catch (cause) {
       if (req === latestRequest.current) setError(errorMessage(cause, 'Could not load tournaments.'))
     } finally {
@@ -102,14 +123,27 @@ export function PublicTournamentsPage() {
     void load(false)
   }, [load])
 
-  const clubSlugs = useMemo(() => [...new Set(tournaments.map((t) => t.club.slug))].sort(), [tournaments])
+  const clubSlugs = useMemo(
+    () => [...new Set([...tournaments.map((t) => t.club.slug), ...events.map((e) => e.club.slug)])].sort(),
+    [tournaments, events],
+  )
   useClubLiveRefresh(['public-tournaments', ...clubSlugs], () => {
     void load(true)
   }, 30000)
 
+  const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events])
+  const standaloneTournaments = useMemo(
+    () => tournaments.filter((t) => !t.event_id || !eventIds.has(t.event_id)),
+    [tournaments, eventIds],
+  )
+
   const sections = PUBLIC_SECTIONS
-    .map((section) => ({ ...section, rows: tournaments.filter((t) => t.status === section.status) }))
-    .filter((section) => section.rows.length > 0)
+    .map((section) => ({
+      ...section,
+      events: events.filter((e) => e.status === section.status),
+      rows: standaloneTournaments.filter((t) => t.status === section.status),
+    }))
+    .filter((section) => section.events.length > 0 || section.rows.length > 0)
   const emptyText = filter === 'live'
     ? 'No tournament is being played right now.'
     : filter === 'setup'
@@ -134,7 +168,7 @@ export function PublicTournamentsPage() {
           ))}
         </div>
 
-        {loading && tournaments.length === 0 ? (
+        {loading && tournaments.length === 0 && events.length === 0 ? (
           <TournamentsListLoading />
         ) : error ? (
           <section role="alert" className="notice notice-error space-y-3">
@@ -155,6 +189,14 @@ export function PublicTournamentsPage() {
               <h2 id={`tournaments-${section.status}`} className="text-heading-3 font-semibold text-ink">
                 {section.heading}
               </h2>
+              {section.events.map((ev) => (
+                <TournamentEventListCard
+                  key={ev.id}
+                  event={ev}
+                  club={ev.club}
+                  to={`/clubs/${ev.club.slug}/events/${ev.id}`}
+                />
+              ))}
               {section.rows.map((t) => (
                 <TournamentListCard
                   key={t.id}
@@ -175,6 +217,7 @@ export function PublicClubTournamentsPage() {
   const { slug = '' } = useParams()
   const [club, setClub] = useState<PublicClub | null | undefined>(undefined)
   const [tournaments, setTournaments] = useState<TournamentSummary[]>([])
+  const [events, setEvents] = useState<TournamentEventSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const latestRequest = useRef(0)
@@ -190,13 +233,20 @@ export function PublicClubTournamentsPage() {
       setClub(foundClub)
       if (!foundClub) {
         setTournaments([])
+        setEvents([])
         return
       }
-      const rows = typeof api.listPublicClubTournaments === 'function'
-        ? await api.listPublicClubTournaments(slug, 20)
-        : []
+      const [rows, eventRows] = await Promise.all([
+        typeof api.listPublicClubTournaments === 'function'
+          ? api.listPublicClubTournaments(slug, 20)
+          : Promise.resolve([]),
+        typeof api.listPublicClubTournamentEvents === 'function'
+          ? api.listPublicClubTournamentEvents(slug, 20)
+          : Promise.resolve([]),
+      ])
       if (req !== latestRequest.current) return
       setTournaments(rows ?? [])
+      setEvents(eventRows ?? [])
     } catch (cause) {
       if (req === latestRequest.current) {
         setError(errorMessage(cause, 'Could not load club tournaments.'))
@@ -213,6 +263,12 @@ export function PublicClubTournamentsPage() {
   useClubLiveRefresh([club?.id, slug], () => {
     void load(true)
   }, 15000)
+
+  const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events])
+  const standaloneTournaments = useMemo(
+    () => tournaments.filter((t) => !t.event_id || !eventIds.has(t.event_id)),
+    [tournaments, eventIds],
+  )
 
   const back = (
     <Link to={`/clubs/${slug}`} className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle">
@@ -235,7 +291,7 @@ export function PublicClubTournamentsPage() {
   return (
     <PublicFrame
       title={club ? `${club.name} tournaments` : 'Club tournaments'}
-      subtitle="Live knockout brackets and random queue mixers"
+      subtitle="Live brackets, events, and queue mixers"
       back={back}
     >
       <div className="space-y-4">
@@ -247,7 +303,7 @@ export function PublicClubTournamentsPage() {
           Club leaderboard
         </Link>
 
-        {loading && tournaments.length === 0 ? (
+        {loading && tournaments.length === 0 && events.length === 0 ? (
           <TournamentsListLoading />
         ) : error ? (
           <section role="alert" className="notice notice-error space-y-3">
@@ -256,7 +312,7 @@ export function PublicClubTournamentsPage() {
               Try again
             </button>
           </section>
-        ) : tournaments.length === 0 ? (
+        ) : events.length === 0 && standaloneTournaments.length === 0 ? (
           <section className="card p-4 text-center space-y-2">
             <p className="text-subtitle font-semibold text-ink">No tournaments listed yet</p>
             <p className="text-body text-muted">
@@ -265,7 +321,14 @@ export function PublicClubTournamentsPage() {
           </section>
         ) : (
           <div className="space-y-3">
-            {tournaments.map((t) => (
+            {events.map((ev) => (
+              <TournamentEventListCard
+                key={ev.id}
+                event={ev}
+                to={`/clubs/${slug}/events/${ev.id}`}
+              />
+            ))}
+            {standaloneTournaments.map((t) => (
               <TournamentListCard
                 key={t.id}
                 tournament={t}
@@ -334,12 +397,22 @@ export function PublicTournamentDetailPage() {
       subtitle={club ? `${club.name} · Live updates` : undefined}
       back={back}
     >
-      <TournamentLiveView
-        detail={detail}
-        loading={loading}
-        error={error}
-        onRetry={() => void load(false)}
-      />
+      <div className="space-y-4">
+        {detail?.event ? (
+          <Link
+            to={`/clubs/${slug}/events/${detail.event.id}`}
+            className="card flex items-center justify-between gap-2 p-3 text-body font-semibold text-brand-800"
+          >
+            <span>Part of {detail.event.title} · View all divisions</span>
+          </Link>
+        ) : null}
+        <TournamentLiveView
+          detail={detail}
+          loading={loading}
+          error={error}
+          onRetry={() => void load(false)}
+        />
+      </div>
     </PublicFrame>
   )
 }
@@ -348,6 +421,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
   const { activeClub } = useAuth()
   const nav = useNavigate()
   const [tournaments, setTournaments] = useState<TournamentSummary[]>([])
+  const [events, setEvents] = useState<TournamentEventSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
@@ -365,9 +439,13 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
     if (!quiet) setLoading(true)
     setError(null)
     try {
-      const rows = typeof api.listClubTournaments === 'function' ? await api.listClubTournaments(50) : []
+      const [rows, eventRows] = await Promise.all([
+        typeof api.listClubTournaments === 'function' ? api.listClubTournaments(50) : Promise.resolve([]),
+        typeof api.listClubTournamentEvents === 'function' ? api.listClubTournamentEvents(50) : Promise.resolve([]),
+      ])
       if (req !== latestRequest.current) return
       setTournaments(rows)
+      setEvents(eventRows)
     } catch (cause) {
       if (req === latestRequest.current) {
         setError(errorMessage(cause, 'Could not load club tournaments.'))
@@ -386,11 +464,23 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
   }, 15000)
 
   const clubSlug = activeClub?.slug ?? DEFAULT_CLUB_SLUG
+  const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events])
+  const standaloneTournaments = useMemo(
+    () => tournaments.filter((t) => !t.event_id || !eventIds.has(t.event_id)),
+    [tournaments, eventIds],
+  )
 
   async function handleCreate(input: CreateTournamentInput) {
     const created = await api.createTournament(input, clubSlug)
     setToast('Tournament created.')
     nav(`/admin/tournaments/${created.tournament.id}`)
+  }
+
+  async function handleCreateEvent(input: CreateTournamentEventInput) {
+    if (typeof api.createTournamentEvent !== 'function') return
+    const created = await api.createTournamentEvent(input, clubSlug)
+    setToast('Event created.')
+    nav(`/admin/events/${created.event.id}`)
   }
 
   return (
@@ -422,7 +512,7 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
           </Link>
         </div>
 
-        {loading && tournaments.length === 0 ? (
+        {loading && tournaments.length === 0 && events.length === 0 ? (
           <TournamentsListLoading />
         ) : error ? (
           <section role="alert" className="notice notice-error space-y-3">
@@ -431,18 +521,25 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
               Try again
             </button>
           </section>
-        ) : tournaments.length === 0 ? (
+        ) : events.length === 0 && standaloneTournaments.length === 0 ? (
           <section className="card p-4 text-center space-y-2">
             <p className="text-subtitle font-semibold text-ink">No tournaments yet</p>
             <p className="text-body text-muted">
               {role === 'admin'
-                ? 'Tap New tournament above to set up a bracket or random queue mixer.'
+                ? 'Tap New tournament above to set up a bracket, event, or queue mixer.'
                 : 'Brackets and queue mixers created by your club appear here.'}
             </p>
           </section>
         ) : (
           <div className="space-y-3">
-            {tournaments.map((t) => (
+            {events.map((ev) => (
+              <TournamentEventListCard
+                key={ev.id}
+                event={ev}
+                to={`/${role}/events/${ev.id}`}
+              />
+            ))}
+            {standaloneTournaments.map((t) => (
               <TournamentListCard
                 key={t.id}
                 tournament={t}
@@ -458,10 +555,64 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onCreate={handleCreate}
+          onCreateEvent={typeof api.createTournamentEvent === 'function' ? handleCreateEvent : undefined}
         />
       ) : null}
       <Toast message={toast} />
     </AppShell>
+  )
+}
+
+function TournamentScorersCard({
+  scorers,
+  busyKey,
+  onToggle,
+}: {
+  scorers: TournamentScorerStaff[]
+  busyKey: string | null
+  onToggle: (staff: TournamentScorerStaff) => void
+}) {
+  return (
+    <section className="card p-4 space-y-3" aria-labelledby="tournament-scorers-heading">
+      <div className="flex items-start gap-2.5">
+        <ShieldCheck size={20} className="shrink-0 text-brand-700 mt-0.5" aria-hidden />
+        <div>
+          <h2 id="tournament-scorers-heading" className="text-subtitle font-semibold text-ink">
+            Tournament scorers
+          </h2>
+          <p className="text-body text-muted">
+            Club admins and club-wide scorers can always score. Add extra staff just for this event if needed.
+          </p>
+        </div>
+      </div>
+      {scorers.length === 0 ? (
+        <p className="text-body text-muted">No active staff accounts in this club yet.</p>
+      ) : (
+        <div className="divide-y divide-line">
+          {scorers.map((staff) => (
+            <div key={staff.user_id} className="list-row">
+              <div className="flex-1 min-w-0">
+                <p className="text-subtitle font-semibold text-ink">{staff.full_name}</p>
+                <p className="text-body text-muted break-words">{staff.email}</p>
+              </div>
+              {staff.is_club_scorer ? (
+                <span className="pill pill-ok shrink-0">Club-wide scorer</span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(busyKey)}
+                  aria-busy={busyKey === `scorer-${staff.user_id}`}
+                  onClick={() => onToggle(staff)}
+                  className="btn-compact shrink-0 max-w-[50%]!"
+                >
+                  {staff.can_score ? 'Can score — remove' : 'Allow scoring'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -473,15 +624,9 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
   const [roster, setRoster] = useState<Member[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [actionBusy, setActionBusy] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [scorerBusy, setScorerBusy] = useState<string | null>(null)
+  const [scorerError, setScorerError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
-
-  const [editingRoster, setEditingRoster] = useState(false)
-  const [rosterSearch, setRosterSearch] = useState('')
-  const [editedPlayerIds, setEditedPlayerIds] = useState<string[]>([])
-  const [latePlayerId, setLatePlayerId] = useState('')
-  const [confirmCancel, setConfirmCancel] = useState(false)
   const [scoringMatch, setScoringMatch] = useState<TournamentMatch | null>(null)
   const latestRequest = useRef(0)
 
@@ -536,74 +681,18 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
     return matching.length > 0 ? matching : courts
   }, [courts, detail?.tournament.venue_id])
 
-  const filteredRoster = useMemo(() => {
-    const q = rosterSearch.trim().toLowerCase()
-    if (!q) return roster
-    return roster.filter(
-      (m) => m.full_name.toLowerCase().includes(q) || m.member_code.toLowerCase().includes(q),
-    )
-  }, [roster, rosterSearch])
-
-  const availableLatePlayers = useMemo(() => {
-    const current = new Set((detail?.players ?? []).map((p) => p.member_id))
-    return roster.filter((m) => !current.has(m.id))
-  }, [roster, detail?.players])
-
-  async function runAdminAction(key: string, fn: () => Promise<TournamentDetail>, successToast: string) {
-    if (actionBusy) return
-    setActionBusy(key)
-    setActionError(null)
-    try {
-      const updated = await fn()
-      setDetail(updated)
-      setToast(successToast)
-    } catch (cause) {
-      setActionError(errorMessage(cause, 'Action could not be completed.'))
-    } finally {
-      setActionBusy(null)
-    }
-  }
-
-  function startEditingRoster() {
-    setEditedPlayerIds((detail?.players ?? []).map((p) => p.member_id))
-    setRosterSearch('')
-    setActionError(null)
-    setEditingRoster(true)
-  }
-
-  async function saveRoster() {
-    if (actionBusy || !detail) return
-    await runAdminAction(
-      'roster',
-      () => api.setTournamentPlayers(detail.tournament.id, editedPlayerIds, clubSlug),
-      'Player roster updated.',
-    )
-    setEditingRoster(false)
-  }
-
-  async function addLatePlayer() {
-    if (!detail || !latePlayerId || actionBusy) return
-    const nextIds = [...detail.players.map((p) => p.member_id), latePlayerId]
-    await runAdminAction(
-      'late-player',
-      () => api.setTournamentPlayers(detail.tournament.id, nextIds, clubSlug),
-      'Player added to queue.',
-    )
-    setLatePlayerId('')
-  }
-
   async function toggleTournamentScorer(staff: TournamentScorerStaff) {
-    if (!detail || staff.is_club_scorer || actionBusy) return
-    setActionBusy(`scorer-${staff.user_id}`)
-    setActionError(null)
+    if (!detail || staff.is_club_scorer || scorerBusy) return
+    setScorerBusy(`scorer-${staff.user_id}`)
+    setScorerError(null)
     try {
       await api.setTournamentScorer(detail.tournament.id, staff.user_id, !staff.can_score, clubSlug)
       setToast(!staff.can_score ? `${staff.full_name} can score this tournament.` : `Removed tournament scoring for ${staff.full_name}.`)
       await load(true)
     } catch (cause) {
-      setActionError(errorMessage(cause, 'Could not update scorer access.'))
+      setScorerError(errorMessage(cause, 'Could not update scorer access.'))
     } finally {
-      setActionBusy(null)
+      setScorerBusy(null)
     }
   }
 
@@ -643,19 +732,6 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
 
   const tournament = detail?.tournament
   const canManage = role === 'admin' && Boolean(detail?.can_manage ?? true)
-  const rosterHint = tournament && tournament.status === 'setup'
-    ? tournament.format === 'single_elimination' && tournament.team_size === 2
-      ? (detail.players.length < 4 || detail.players.length % 2 !== 0
-          ? 'Doubles brackets need an even number of players (at least 4).'
-          : `${detail.players.length / 2} randomized teams will enter the bracket.`)
-      : tournament.format === 'single_elimination' && tournament.team_size === 1
-        ? (detail.players.length < 2
-            ? 'Singles brackets need at least 2 players.'
-            : `${detail.players.length} players ready for randomized seeding.`)
-        : detail.players.length < tournament.team_size * 2
-          ? `Add at least ${tournament.team_size * 2} players before starting the queue.`
-          : `${detail.players.length} players ready to rotate.`
-    : null
 
   return (
     <AppShell role={role}>
@@ -666,223 +742,23 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
         right={<SignOutButton />}
       />
       <main className="safe-bottom px-4 pt-4 space-y-4">
-        {canManage && tournament && tournament.status === 'setup' ? (
-          <section className="card p-4 space-y-3" aria-label="Tournament setup controls">
-            <div className="space-y-1">
-              <p className="text-subtitle font-bold text-ink">Setup controls</p>
-              {rosterHint ? <p className="text-body text-muted">{rosterHint}</p> : null}
-            </div>
-
-            {actionError ? (
-              <p role="alert" className="text-body font-semibold text-red-700">{actionError}</p>
-            ) : null}
-
-            {editingRoster ? (
-              <div className="space-y-3 rounded-2xl border border-line p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-body font-semibold text-ink">Select players ({editedPlayerIds.length})</p>
-                  <button
-                    type="button"
-                    onClick={() => setEditingRoster(false)}
-                    className="control-feedback play-quiet"
-                  >
-                    Close
-                  </button>
-                </div>
-                <div className="relative">
-                  <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
-                  <input
-                    type="search"
-                    aria-label="Filter club players"
-                    placeholder="Search players…"
-                    className="input input-with-icon"
-                    value={rosterSearch}
-                    onChange={(e) => setRosterSearch(e.target.value)}
-                  />
-                </div>
-                <div className="max-h-48 overflow-y-auto divide-y divide-line rounded-xl border border-line">
-                  {filteredRoster.map((m) => {
-                    const checked = editedPlayerIds.includes(m.id)
-                    return (
-                      <label key={m.id} className="flex items-center gap-3 px-3 py-2 min-h-12 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setEditedPlayerIds((prev) =>
-                              prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
-                            )
-                          }
-                          className="h-5 w-5 rounded border-field accent-brand-700"
-                        />
-                        <span className="text-subtitle font-medium text-ink">{m.full_name}</span>
-                      </label>
-                    )
-                  })}
-                </div>
-                <button
-                  type="button"
-                  disabled={Boolean(actionBusy)}
-                  aria-busy={actionBusy === 'roster'}
-                  onClick={() => void saveRoster()}
-                  className="btn-primary max-sm:w-full"
-                >
-                  <Check size={18} aria-hidden />
-                  Save roster
-                </button>
-              </div>
-            ) : null}
-
-            <div className="action-row">
-              {!editingRoster ? (
-                <button
-                  type="button"
-                  disabled={Boolean(actionBusy)}
-                  onClick={startEditingRoster}
-                  className="btn-secondary"
-                >
-                  <UserPlus size={18} aria-hidden />
-                  Edit players
-                </button>
-              ) : null}
-              {tournament.format === 'single_elimination' ? (
-                <button
-                  type="button"
-                  disabled={Boolean(actionBusy)}
-                  aria-busy={actionBusy === 'draw'}
-                  onClick={() =>
-                    void runAdminAction(
-                      'draw',
-                      () => api.generateTournamentDraw(tournament.id, clubSlug),
-                      'Randomized teams and bracket ready.',
-                    )
-                  }
-                  className="btn-secondary"
-                >
-                  <Shuffle size={18} aria-hidden />
-                  Randomize teams & bracket
-                </button>
-              ) : null}
-            </div>
-
-            <button
-              type="button"
-              disabled={Boolean(actionBusy)}
-              aria-busy={actionBusy === 'start'}
-              onClick={() =>
-                void runAdminAction(
-                  'start',
-                  () => api.startTournament(tournament.id, clubSlug),
-                  'Tournament is live!',
-                )
-              }
-              className="btn-primary"
-            >
-              <Play size={18} aria-hidden />
-              Start tournament
-            </button>
-
-            <div className="pt-1 flex justify-end">
-              {confirmCancel ? (
-                <div className="action-row">
-                  <button
-                    type="button"
-                    disabled={Boolean(actionBusy)}
-                    onClick={() =>
-                      void runAdminAction(
-                        'cancel',
-                        () => api.cancelTournament(tournament.id, clubSlug),
-                        'Tournament cancelled.',
-                      )
-                    }
-                    className="btn-primary btn-primary-danger"
-                  >
-                    Confirm cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(actionBusy)}
-                    onClick={() => setConfirmCancel(false)}
-                    className="btn-secondary"
-                  >
-                    Keep
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={Boolean(actionBusy)}
-                  onClick={() => setConfirmCancel(true)}
-                  className="btn-compact btn-compact-danger"
-                >
-                  Cancel tournament
-                </button>
-              )}
-            </div>
-          </section>
+        {detail?.event ? (
+          <Link
+            to={`/${role}/events/${detail.event.id}?division=${detail.tournament.id}`}
+            className="card flex items-center justify-between gap-2 p-3 text-body font-semibold text-brand-800"
+          >
+            <span>Part of {detail.event.title} · View all divisions</span>
+          </Link>
         ) : null}
 
-        {canManage && tournament && tournament.status === 'live' ? (
-          <section className="card p-4 space-y-3" aria-label="Live tournament admin controls">
-            {actionError ? (
-              <p role="alert" className="text-body font-semibold text-red-700">{actionError}</p>
-            ) : null}
-
-            <div className="action-row">
-              <Link
-                to={`/board/tv/${clubSlug}?view=tournament&tournament=${tournament.id}`}
-                target="_blank"
-                className="btn-secondary"
-              >
-                <Maximize2 size={16} aria-hidden />
-                TV view
-              </Link>
-              {tournament.format === 'random_queue' ? (
-                <button
-                  type="button"
-                  disabled={Boolean(actionBusy)}
-                  aria-busy={actionBusy === 'complete'}
-                  onClick={() =>
-                    void runAdminAction(
-                      'complete',
-                      () => api.completeTournament(tournament.id, clubSlug),
-                      'Tournament finished!',
-                    )
-                  }
-                  className="btn-secondary"
-                >
-                  <Check size={16} aria-hidden />
-                  Finish tournament
-                </button>
-              ) : null}
-            </div>
-
-            {tournament.format === 'random_queue' && availableLatePlayers.length > 0 ? (
-              <div className="flex gap-2 items-center pt-1">
-                <label className="sr-only" htmlFor="add-late-player">Add player to queue</label>
-                <select
-                  id="add-late-player"
-                  className="input min-w-0 flex-1 sm:max-w-[320px]"
-                  value={latePlayerId}
-                  onChange={(e) => setLatePlayerId(e.target.value)}
-                >
-                  <option value="">Add late player…</option>
-                  {availableLatePlayers.map((m) => (
-                    <option key={m.id} value={m.id}>{m.full_name}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!latePlayerId || Boolean(actionBusy)}
-                  onClick={() => void addLatePlayer()}
-                  className="btn-secondary shrink-0"
-                >
-                  <UserPlus size={16} aria-hidden />
-                  Add
-                </button>
-              </div>
-            ) : null}
-          </section>
+        {canManage && detail ? (
+          <TournamentAdminControls
+            detail={detail}
+            roster={roster}
+            clubSlug={clubSlug}
+            onDetailChange={setDetail}
+            onToast={setToast}
+          />
         ) : null}
 
         {role === 'staff' && detail && !detail.can_score && detail.tournament.status === 'live' ? (
@@ -905,46 +781,16 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
         />
 
         {canManage && detail && (detail.tournament.status === 'setup' || detail.tournament.status === 'live') ? (
-          <section className="card p-4 space-y-3" aria-labelledby="tournament-scorers-heading">
-            <div className="flex items-start gap-2.5">
-              <ShieldCheck size={20} className="shrink-0 text-brand-700 mt-0.5" aria-hidden />
-              <div>
-                <h2 id="tournament-scorers-heading" className="text-subtitle font-semibold text-ink">
-                  Tournament scorers
-                </h2>
-                <p className="text-body text-muted">
-                  Club admins and club-wide scorers can always score. Add extra staff just for this event if needed.
-                </p>
-              </div>
-            </div>
-            {(detail.scorers ?? []).length === 0 ? (
-              <p className="text-body text-muted">No active staff accounts in this club yet.</p>
-            ) : (
-              <div className="divide-y divide-line">
-                {(detail.scorers ?? []).map((staff) => (
-                  <div key={staff.user_id} className="list-row">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-subtitle font-semibold text-ink">{staff.full_name}</p>
-                      <p className="text-body text-muted break-words">{staff.email}</p>
-                    </div>
-                    {staff.is_club_scorer ? (
-                      <span className="pill pill-ok shrink-0">Club-wide scorer</span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={Boolean(actionBusy)}
-                        aria-busy={actionBusy === `scorer-${staff.user_id}`}
-                        onClick={() => void toggleTournamentScorer(staff)}
-                        className="btn-compact shrink-0 max-w-[50%]!"
-                      >
-                        {staff.can_score ? 'Can score — remove' : 'Allow scoring'}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+          <>
+            {scorerError ? (
+              <p role="alert" className="text-body font-semibold text-red-700">{scorerError}</p>
+            ) : null}
+            <TournamentScorersCard
+              scorers={detail.scorers ?? []}
+              busyKey={scorerBusy}
+              onToggle={(staff) => void toggleTournamentScorer(staff)}
+            />
+          </>
         ) : null}
       </main>
 
@@ -954,6 +800,7 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
           tournamentId={detail.tournament.id}
           match={scoringMatch}
           courts={scopedCourts}
+          matchFormat={detail.tournament.match_format}
           onClose={() => setScoringMatch(null)}
           onSubmit={handleScoreMatch}
         />
@@ -961,6 +808,612 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
       <Toast message={toast} />
     </AppShell>
   )
+}
+
+function EventDivisionTabs({
+  divisions,
+  activeId,
+  onSelect,
+}: {
+  divisions: TournamentSummary[]
+  activeId: string
+  onSelect: (divisionId: string) => void
+}) {
+  if (divisions.length === 0) return null
+  return (
+    <div
+      role="tablist"
+      aria-label="Event divisions"
+      className="flex flex-wrap gap-2"
+    >
+      {divisions.map((div) => {
+        const selected = div.id === activeId
+        const status = eventStatusBadge(div.status)
+        return (
+          <button
+            key={div.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onSelect(div.id)}
+            className={`control-feedback flex items-center gap-2 rounded-xl border px-3 py-2 min-h-12 text-left ${
+              selected
+                ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700'
+                : 'border-line bg-white text-ink'
+            }`}
+          >
+            <span className="text-subtitle font-semibold">{div.division_label ?? div.title}</span>
+            <span className={`pill ${status.className}`}>{status.label}</span>
+            <span className="text-caption text-muted">{div.player_count}p</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+export function PublicTournamentEventDetailPage() {
+  const { slug = '', eventId = '' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [club, setClub] = useState<PublicClub | null | undefined>(undefined)
+  const [eventDetail, setEventDetail] = useState<TournamentEventDetail | null>(null)
+  const [divisionDetail, setDivisionDetail] = useState<TournamentDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [divisionLoading, setDivisionLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const latestEventReq = useRef(0)
+  const latestDivReq = useRef(0)
+
+  const requestedDiv = searchParams.get('division') ?? ''
+
+  const loadEvent = useCallback(async (quiet = false) => {
+    if (!slug || !eventId) return
+    const req = ++latestEventReq.current
+    if (!quiet) setLoading(true)
+    setError(null)
+    try {
+      const foundClub = typeof api.publicClub === 'function' ? await api.publicClub(slug) : null
+      if (req !== latestEventReq.current) return
+      setClub(foundClub)
+      if (!foundClub) {
+        setEventDetail(null)
+        return
+      }
+      const next = typeof api.publicTournamentEvent === 'function'
+        ? await api.publicTournamentEvent(slug, eventId)
+        : null
+      if (req !== latestEventReq.current) return
+      setEventDetail(next)
+    } catch (cause) {
+      if (req === latestEventReq.current) {
+        setError(errorMessage(cause, 'Could not load event.'))
+      }
+    } finally {
+      if (req === latestEventReq.current) setLoading(false)
+    }
+  }, [slug, eventId])
+
+  useEffect(() => {
+    void loadEvent(false)
+  }, [loadEvent])
+
+  const activeDivisionId = useMemo(() => {
+    const divs = eventDetail?.divisions ?? []
+    if (divs.length === 0) return ''
+    return divs.find((d) => d.id === requestedDiv)?.id ?? divs[0].id
+  }, [eventDetail?.divisions, requestedDiv])
+
+  const loadDivision = useCallback(async (quiet = false) => {
+    if (!slug || !activeDivisionId || typeof api.publicTournament !== 'function') {
+      setDivisionDetail(null)
+      return
+    }
+    const req = ++latestDivReq.current
+    if (!quiet) setDivisionLoading(true)
+    try {
+      const next = await api.publicTournament(slug, activeDivisionId)
+      if (req !== latestDivReq.current) return
+      setDivisionDetail(next)
+    } catch (cause) {
+      if (req === latestDivReq.current) {
+        setError(errorMessage(cause, 'Could not load division.'))
+      }
+    } finally {
+      if (req === latestDivReq.current) setDivisionLoading(false)
+    }
+  }, [slug, activeDivisionId])
+
+  useEffect(() => {
+    void loadDivision(false)
+  }, [loadDivision])
+
+  useClubLiveRefresh([club?.id, slug], () => {
+    void loadEvent(true)
+    void loadDivision(true)
+  }, 12000)
+
+  const back = (
+    <Link to={`/clubs/${slug}/tournaments`} className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle">
+      <ChevronLeft size={18} aria-hidden /> All tournaments
+    </Link>
+  )
+
+  const ev = eventDetail?.event
+  const status = ev ? eventStatusBadge(ev.status) : null
+
+  return (
+    <PublicFrame
+      title={ev?.title ?? (club ? `${club.name} event` : 'Tournament event')}
+      subtitle={club ? `${club.name} · Event divisions` : undefined}
+      back={back}
+    >
+      <div className="space-y-4">
+        {loading && !eventDetail ? (
+          <TournamentsListLoading />
+        ) : error && !eventDetail ? (
+          <section role="alert" className="notice notice-error space-y-3">
+            <p className="text-subtitle font-semibold">{error}</p>
+            <button type="button" onClick={() => void loadEvent(false)} className="btn-secondary">
+              Try again
+            </button>
+          </section>
+        ) : !eventDetail || !ev ? (
+          <section className="card p-6 text-center text-slate-600">
+            <p className="text-subtitle font-semibold">Event not found.</p>
+          </section>
+        ) : (
+          <>
+            <section className="card p-3.5 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {status ? <span className={`pill ${status.className}`}>{status.label}</span> : null}
+                {ev.venue_name ? <span className="text-body text-muted">{ev.venue_name}</span> : null}
+                {ev.scheduled_at ? <span className="text-body text-muted">· {fmtDateTime(ev.scheduled_at)}</span> : null}
+              </div>
+              {ev.notes ? <p className="text-body text-muted">{ev.notes}</p> : null}
+            </section>
+
+            <EventDivisionTabs
+              divisions={eventDetail.divisions}
+              activeId={activeDivisionId}
+              onSelect={(id) => setSearchParams({ division: id }, { replace: true })}
+            />
+
+            <TournamentLiveView
+              detail={divisionDetail}
+              loading={divisionLoading}
+              error={error}
+              onRetry={() => void loadDivision(false)}
+            />
+          </>
+        )}
+      </div>
+    </PublicFrame>
+  )
+}
+
+function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 'admin' }) {
+  const { eventId = '' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { activeClub } = useAuth()
+  const [eventDetail, setEventDetail] = useState<TournamentEventDetail | null>(null)
+  const [detail, setDetail] = useState<TournamentDetail | null>(null)
+  const [courts, setCourts] = useState<Court[]>([])
+  const [roster, setRoster] = useState<Member[]>([])
+  const [loading, setLoading] = useState(true)
+  const [divLoading, setDivLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [scoringMatch, setScoringMatch] = useState<TournamentMatch | null>(null)
+  const [scorerBusy, setScorerBusy] = useState<string | null>(null)
+  const [scorerError, setScorerError] = useState<string | null>(null)
+
+  const [addDivOpen, setAddDivOpen] = useState(false)
+  const [divLabel, setDivLabel] = useState('')
+  const [divFormat, setDivFormat] = useState<TournamentFormat>('single_elimination')
+  const [divTeamSize, setDivTeamSize] = useState<1 | 2>(2)
+  const [divTeamMode, setDivTeamMode] = useState<TournamentTeamMode>('fixed')
+  const [divMatchFormat, setDivMatchFormat] = useState<TournamentMatchFormat>('single_game')
+  const [divPools, setDivPools] = useState('2')
+  const [divQualifiers, setDivQualifiers] = useState('2')
+  const [divThirdPlace, setDivThirdPlace] = useState(false)
+  const [divSwissRounds, setDivSwissRounds] = useState('')
+  const [divKotcCap, setDivKotcCap] = useState('')
+  const [addingDiv, setAddingDiv] = useState(false)
+  const [addDivError, setAddDivError] = useState<string | null>(null)
+
+  const latestEventReq = useRef(0)
+  const latestDivReq = useRef(0)
+  const requestedDiv = searchParams.get('division') ?? ''
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 3200)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  const loadEvent = useCallback(async (quiet = false) => {
+    if (!eventId || typeof api.clubTournamentEvent !== 'function') return
+    const req = ++latestEventReq.current
+    if (!quiet) setLoading(true)
+    setError(null)
+    try {
+      const [ev, courtList, memberList] = await Promise.all([
+        api.clubTournamentEvent(eventId),
+        (role === 'staff' || role === 'admin') && typeof api.listCourts === 'function'
+          ? api.listCourts()
+          : Promise.resolve([] as Court[]),
+        role === 'admin' && typeof api.memberRoster === 'function'
+          ? api.memberRoster()
+          : Promise.resolve([] as Member[]),
+      ])
+      if (req !== latestEventReq.current) return
+      setEventDetail(ev)
+      setCourts(courtList)
+      setRoster(memberList)
+    } catch (cause) {
+      if (req === latestEventReq.current) {
+        setError(errorMessage(cause, 'Could not load event.'))
+      }
+    } finally {
+      if (req === latestEventReq.current) setLoading(false)
+    }
+  }, [eventId, role])
+
+  useEffect(() => {
+    void loadEvent(false)
+  }, [loadEvent])
+
+  const activeDivisionId = useMemo(() => {
+    const divs = eventDetail?.divisions ?? []
+    if (divs.length === 0) return ''
+    return divs.find((d) => d.id === requestedDiv)?.id ?? divs[0].id
+  }, [eventDetail?.divisions, requestedDiv])
+
+  const loadDivision = useCallback(async (quiet = false) => {
+    if (!activeDivisionId || typeof api.clubTournament !== 'function') {
+      setDetail(null)
+      return
+    }
+    const req = ++latestDivReq.current
+    if (!quiet) setDivLoading(true)
+    try {
+      const next = await api.clubTournament(activeDivisionId)
+      if (req !== latestDivReq.current) return
+      setDetail(next)
+    } catch (cause) {
+      if (req === latestDivReq.current) {
+        setError(errorMessage(cause, 'Could not load division.'))
+      }
+    } finally {
+      if (req === latestDivReq.current) setDivLoading(false)
+    }
+  }, [activeDivisionId])
+
+  useEffect(() => {
+    void loadDivision(false)
+  }, [loadDivision])
+
+  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug], () => {
+    void loadEvent(true)
+    void loadDivision(true)
+  }, 12000)
+
+  const clubSlug = activeClub?.slug ?? eventDetail?.club?.slug ?? DEFAULT_CLUB_SLUG
+  const canManage = role === 'admin' && Boolean(eventDetail?.can_manage ?? detail?.can_manage ?? true)
+
+  const scopedCourts = useMemo(() => {
+    const venueId = detail?.tournament.venue_id ?? eventDetail?.event.venue_id
+    if (!venueId) return courts
+    const matching = courts.filter((c) => !c.venue_id || c.venue_id === venueId)
+    return matching.length > 0 ? matching : courts
+  }, [courts, detail?.tournament.venue_id, eventDetail?.event.venue_id])
+
+  async function handleDivisionUpdated(updated: TournamentDetail) {
+    setDetail(updated)
+    void loadEvent(true)
+  }
+
+  async function handleDrawQueue(courtId: string | null) {
+    if (!detail) return
+    const updated = await api.drawTournamentQueueMatch(detail.tournament.id, courtId, clubSlug)
+    await handleDivisionUpdated(updated)
+    setToast('Next random match ready.')
+  }
+
+  async function handleAssignCourt(matchId: string, courtId: string | null) {
+    if (!detail) return
+    const updated = await api.assignTournamentMatchCourt(detail.tournament.id, matchId, courtId, clubSlug)
+    await handleDivisionUpdated(updated)
+    setToast('Court updated.')
+  }
+
+  async function handleCancelQueueMatch(matchId: string) {
+    if (!detail) return
+    const updated = await api.cancelTournamentQueueMatch(detail.tournament.id, matchId, clubSlug)
+    await handleDivisionUpdated(updated)
+    setToast('Queue match cancelled.')
+  }
+
+  async function handleUndoResult(matchId: string) {
+    if (!detail) return
+    const updated = await api.undoTournamentMatch(detail.tournament.id, matchId, undefined, clubSlug)
+    await handleDivisionUpdated(updated)
+    setToast('Result undone. The match can be scored again.')
+  }
+
+  async function handleScoreMatch(input: ScoreTournamentMatchInput) {
+    const updated = await api.scoreTournamentMatch(input, clubSlug)
+    await handleDivisionUpdated(updated)
+    setToast('Match score saved!')
+  }
+
+  async function toggleTournamentScorer(staff: TournamentScorerStaff) {
+    if (!detail || staff.is_club_scorer || scorerBusy) return
+    setScorerBusy(`scorer-${staff.user_id}`)
+    setScorerError(null)
+    try {
+      await api.setTournamentScorer(detail.tournament.id, staff.user_id, !staff.can_score, clubSlug)
+      setToast(!staff.can_score ? `${staff.full_name} can score this division.` : `Removed tournament scoring for ${staff.full_name}.`)
+      await loadDivision(true)
+    } catch (cause) {
+      setScorerError(errorMessage(cause, 'Could not update scorer access.'))
+    } finally {
+      setScorerBusy(null)
+    }
+  }
+
+  async function submitAddDivision() {
+    if (!eventDetail || addingDiv || typeof api.addEventDivision !== 'function') return
+    const clean = divLabel.trim()
+    if (!clean) {
+      setAddDivError('Enter a division name.')
+      return
+    }
+    setAddingDiv(true)
+    setAddDivError(null)
+    try {
+      const added = await api.addEventDivision({
+        event_id: eventDetail.event.id,
+        division_label: clean,
+        format: divFormat,
+        team_size: divTeamSize,
+        team_mode: isQueueLikeFormat(divFormat) || divTeamSize === 1 ? 'random_pairs' : divTeamMode,
+        match_format: divMatchFormat,
+        pool_count: divFormat === 'pools_knockout' ? (Number(divPools) || 2) : null,
+        qualifiers_per_pool: divFormat === 'pools_knockout' ? (Number(divQualifiers) || 2) : null,
+        has_third_place: (divFormat === 'single_elimination' || divFormat === 'pools_knockout') ? divThirdPlace : false,
+        swiss_rounds: divFormat === 'swiss' && divSwissRounds.trim() ? Number(divSwissRounds) : null,
+        kotc_win_streak_cap: divFormat === 'king_of_the_court' && divKotcCap.trim() ? Number(divKotcCap) : null,
+      }, clubSlug)
+      setAddDivOpen(false)
+      setDivLabel('')
+      setDetail(added)
+      await loadEvent(true)
+      setSearchParams({ division: added.tournament.id }, { replace: true })
+      setToast(`${clean} added.`)
+    } catch (cause) {
+      setAddDivError(errorMessage(cause, 'Could not add division.'))
+    } finally {
+      setAddingDiv(false)
+    }
+  }
+
+  const ev = eventDetail?.event
+  const status = ev ? eventStatusBadge(ev.status) : null
+
+  return (
+    <AppShell role={role}>
+      <AppHeader
+        title={ev?.title ?? 'Event'}
+        subtitle={activeClub?.name ?? eventDetail?.club?.name ?? 'Tournament event'}
+        left={<BackButton />}
+        right={<SignOutButton />}
+      />
+      <main className="safe-bottom px-4 pt-4 space-y-4">
+        {loading && !eventDetail ? (
+          <TournamentsListLoading />
+        ) : error && !eventDetail ? (
+          <section role="alert" className="notice notice-error space-y-3">
+            <p className="text-subtitle font-semibold">{error}</p>
+            <button type="button" onClick={() => void loadEvent(false)} className="btn-secondary">
+              Try again
+            </button>
+          </section>
+        ) : eventDetail && ev ? (
+          <>
+            <section className="card p-3.5 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {status ? <span className={`pill ${status.className}`}>{status.label}</span> : null}
+                {ev.venue_name ? <span className="text-body text-muted">{ev.venue_name}</span> : null}
+                {ev.scheduled_at ? <span className="text-body text-muted">· {fmtDateTime(ev.scheduled_at)}</span> : null}
+              </div>
+              {ev.notes ? <p className="text-body text-muted">{ev.notes}</p> : null}
+            </section>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <EventDivisionTabs
+                divisions={eventDetail.divisions}
+                activeId={activeDivisionId}
+                onSelect={(id) => setSearchParams({ division: id }, { replace: true })}
+              />
+              {canManage && typeof api.addEventDivision === 'function' ? (
+                <button
+                  type="button"
+                  onClick={() => { setAddDivOpen((v) => !v); setAddDivError(null) }}
+                  className="btn-secondary shrink-0"
+                >
+                  <Plus size={16} aria-hidden />
+                  Add division
+                </button>
+              ) : null}
+            </div>
+
+            {addDivOpen && canManage ? (
+              <section className="card p-4 space-y-3" aria-label="Add division form">
+                <p className="text-subtitle font-bold text-ink">New division</p>
+                <div>
+                  <label className="label" htmlFor="add-div-name">Division name</label>
+                  <input
+                    id="add-div-name"
+                    className="input"
+                    placeholder="Women's Doubles"
+                    maxLength={80}
+                    value={divLabel}
+                    onChange={(e) => setDivLabel(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label" htmlFor="add-div-format">Format</label>
+                  <select
+                    id="add-div-format"
+                    className="input"
+                    value={divFormat}
+                    onChange={(e) => setDivFormat(e.target.value as TournamentFormat)}
+                  >
+                    {(Object.keys(TOURNAMENT_FORMAT_LABEL) as TournamentFormat[]).map((fmt) => (
+                      <option key={fmt} value={fmt}>{TOURNAMENT_FORMAT_LABEL[fmt]}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="segmented">
+                    <button type="button" aria-pressed={divTeamSize === 2} onClick={() => setDivTeamSize(2)}>Doubles (2v2)</button>
+                    <button type="button" aria-pressed={divTeamSize === 1} onClick={() => setDivTeamSize(1)}>Singles (1v1)</button>
+                  </div>
+                  <div className="segmented">
+                    <button type="button" aria-pressed={divMatchFormat === 'single_game'} onClick={() => setDivMatchFormat('single_game')}>1 game</button>
+                    <button type="button" aria-pressed={divMatchFormat === 'best_of_3'} onClick={() => setDivMatchFormat('best_of_3')}>Best of 3</button>
+                  </div>
+                </div>
+                {isStructuredTeamFormat(divFormat) && divTeamSize === 2 ? (
+                  <div className="segmented">
+                    <button type="button" aria-pressed={divTeamMode === 'fixed'} onClick={() => setDivTeamMode('fixed')}>Fixed teams</button>
+                    <button type="button" aria-pressed={divTeamMode === 'random_pairs'} onClick={() => setDivTeamMode('random_pairs')}>Random pairs</button>
+                  </div>
+                ) : null}
+                {divFormat === 'pools_knockout' ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="label" htmlFor="add-div-pools">Pools</label>
+                      <input id="add-div-pools" type="number" min={2} max={8} className="input" value={divPools} onChange={(e) => setDivPools(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="add-div-qual">Advance / pool</label>
+                      <input id="add-div-qual" type="number" min={1} max={4} className="input" value={divQualifiers} onChange={(e) => setDivQualifiers(e.target.value)} />
+                    </div>
+                  </div>
+                ) : null}
+                {(divFormat === 'single_elimination' || divFormat === 'pools_knockout') ? (
+                  <label className="flex items-center gap-2.5 min-h-12 cursor-pointer">
+                    <input type="checkbox" checked={divThirdPlace} onChange={(e) => setDivThirdPlace(e.target.checked)} className="h-5 w-5 rounded border-field accent-brand-700" />
+                    <span className="text-body font-medium text-ink">3rd-place Bronze match</span>
+                  </label>
+                ) : null}
+                {divFormat === 'swiss' ? (
+                  <div>
+                    <label className="label" htmlFor="add-div-swiss">Swiss rounds (optional)</label>
+                    <input id="add-div-swiss" type="number" min={1} max={10} className="input" value={divSwissRounds} onChange={(e) => setDivSwissRounds(e.target.value)} />
+                  </div>
+                ) : null}
+                {divFormat === 'king_of_the_court' ? (
+                  <div>
+                    <label className="label" htmlFor="add-div-kotc">Win streak cap (optional)</label>
+                    <input id="add-div-kotc" type="number" min={1} max={20} className="input" value={divKotcCap} onChange={(e) => setDivKotcCap(e.target.value)} />
+                  </div>
+                ) : null}
+                {addDivError ? <p role="alert" className="text-body font-semibold text-red-700">{addDivError}</p> : null}
+                <div className="action-row">
+                  <button
+                    type="button"
+                    disabled={addingDiv}
+                    aria-busy={addingDiv}
+                    onClick={() => void submitAddDivision()}
+                    className="btn-primary"
+                  >
+                    <Check size={16} aria-hidden />
+                    {addingDiv ? 'Saving…' : 'Save division'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={addingDiv}
+                    onClick={() => setAddDivOpen(false)}
+                    className="btn-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            ) : null}
+
+            {canManage && detail ? (
+              <TournamentAdminControls
+                detail={detail}
+                roster={roster}
+                clubSlug={clubSlug}
+                onDetailChange={(updated) => void handleDivisionUpdated(updated)}
+                onToast={setToast}
+              />
+            ) : null}
+
+            {role === 'staff' && detail && !detail.can_score && detail.tournament.status === 'live' ? (
+              <section className="notice text-body text-slate-700" role="note">
+                View only. Ask a club admin to assign you as a scorer for this division.
+              </section>
+            ) : null}
+
+            <TournamentLiveView
+              detail={detail ? { ...detail, can_score: (role === 'staff' || role === 'admin') && Boolean(detail.can_score) } : null}
+              loading={divLoading}
+              error={error}
+              courts={scopedCourts}
+              onRetry={() => void loadDivision(false)}
+              onScoreMatch={role === 'staff' || role === 'admin' ? setScoringMatch : undefined}
+              onDrawQueueMatch={(role === 'staff' || role === 'admin') && detail?.can_score ? handleDrawQueue : undefined}
+              onAssignCourt={(role === 'staff' || role === 'admin') && detail?.can_score ? handleAssignCourt : undefined}
+              onCancelQueueMatch={(role === 'staff' || role === 'admin') && detail?.can_score ? handleCancelQueueMatch : undefined}
+              onUndoResult={(role === 'staff' || role === 'admin') && detail?.can_score ? handleUndoResult : undefined}
+            />
+
+            {canManage && detail && (detail.tournament.status === 'setup' || detail.tournament.status === 'live') ? (
+              <>
+                {scorerError ? (
+                  <p role="alert" className="text-body font-semibold text-red-700">{scorerError}</p>
+                ) : null}
+                <TournamentScorersCard
+                  scorers={detail.scorers ?? []}
+                  busyKey={scorerBusy}
+                  onToggle={(staff) => void toggleTournamentScorer(staff)}
+                />
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </main>
+
+      {detail ? (
+        <ScoreTournamentMatchModal
+          open={Boolean(scoringMatch)}
+          tournamentId={detail.tournament.id}
+          match={scoringMatch}
+          courts={scopedCourts}
+          matchFormat={detail.tournament.match_format}
+          onClose={() => setScoringMatch(null)}
+          onSubmit={handleScoreMatch}
+        />
+      ) : null}
+      <Toast message={toast} />
+    </AppShell>
+  )
+}
+
+export function MemberTournamentEventDetailPage() {
+  return <ClubTournamentEventDetailScreen role="member" />
+}
+export function StaffTournamentEventDetailPage() {
+  return <ClubTournamentEventDetailScreen role="staff" />
+}
+export function AdminTournamentEventDetailPage() {
+  return <ClubTournamentEventDetailScreen role="admin" />
 }
 
 export function MemberTournamentsPage() {

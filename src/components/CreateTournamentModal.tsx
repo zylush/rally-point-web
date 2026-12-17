@@ -21,6 +21,7 @@ interface CreateTournamentModalProps {
   onClose: () => void
   onCreate: (input: CreateTournamentInput) => Promise<void>
   onCreateEvent?: (input: CreateTournamentEventInput) => Promise<void>
+  platformClubId?: string
 }
 
 interface DivisionDraft {
@@ -156,7 +157,13 @@ function parseOptionalInt(raw: string, min: number, max: number, label: string):
   return n
 }
 
-export function CreateTournamentModal({ open, onClose, onCreate, onCreateEvent }: CreateTournamentModalProps) {
+export function CreateTournamentModal({
+  open,
+  onClose,
+  onCreate,
+  onCreateEvent,
+  platformClubId,
+}: CreateTournamentModalProps) {
   const [roster, setRoster] = useState<Member[]>([])
   const [venues, setVenues] = useState<Venue[]>([])
   const [loadingLists, setLoadingLists] = useState(false)
@@ -214,10 +221,19 @@ export function CreateTournamentModal({ open, onClose, onCreate, onCreateEvent }
     setError(null)
     setLoadingLists(true)
 
-    void Promise.all([
-      api.memberRoster(),
-      typeof api.listVenues === 'function' ? api.listVenues(undefined, 'admin') : Promise.resolve([] as Venue[]),
-    ])
+    void (platformClubId
+      ? Promise.all([
+          typeof api.platformTournamentRoster === 'function'
+            ? api.platformTournamentRoster(platformClubId)
+            : Promise.resolve([] as Member[]),
+          typeof api.platformOpenPlayOptions === 'function'
+            ? api.platformOpenPlayOptions(platformClubId).then((r) => r.venues)
+            : Promise.resolve([] as Venue[]),
+        ])
+      : Promise.all([
+          api.memberRoster(),
+          typeof api.listVenues === 'function' ? api.listVenues(undefined, 'admin') : Promise.resolve([] as Venue[]),
+        ]))
       .then(([members, venueList]) => {
         if (!active) return
         setRoster(members)
@@ -233,7 +249,7 @@ export function CreateTournamentModal({ open, onClose, onCreate, onCreateEvent }
     return () => {
       active = false
     }
-  }, [open])
+  }, [open, platformClubId])
 
   useModalDialog(open, {
     dialogRef,

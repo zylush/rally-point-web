@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Check,
@@ -11,7 +11,7 @@ import { BackButton } from '../components/BackButton'
 import { CreateTournamentModal } from '../components/CreateTournamentModal'
 import { LiveScorekeeperModal } from '../components/LiveScorekeeperModal'
 import { PublicFrame } from '../components/PublicFrame'
-import { AppHeader, AppShell, SignOutButton, Toast } from '../components/Shell'
+import { AppHeader, AppShell, LoadingBlock, SignOutButton, Toast } from '../components/Shell'
 import { SkeletonCard, SkeletonLine } from '../components/Skeleton'
 import { TournamentAdminControls } from '../components/TournamentAdminControls'
 import {
@@ -33,6 +33,7 @@ import {
 } from '../components/TournamentView'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
+import { setPlatformScopeClubId } from '../lib/clubContext'
 import { useClubLiveRefresh } from '../lib/livePulse'
 import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
 import { fmtDateTime } from '../types'
@@ -58,6 +59,7 @@ import type {
   TournamentStatus,
   TournamentSummary,
   TournamentTeamMode,
+  PlatformClub,
 } from '../types'
 
 function errorMessage(error: unknown, fallback: string) {
@@ -445,7 +447,19 @@ export function PublicTournamentDetailPage() {
   )
 }
 
-function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin' }) {
+export function ClubTournamentsListScreen({
+  role,
+  platformClubId,
+  platformClubSlug,
+  platformClubName,
+  embedded = false,
+}: {
+  role: 'member' | 'staff' | 'admin'
+  platformClubId?: string
+  platformClubSlug?: string
+  platformClubName?: string
+  embedded?: boolean
+}) {
   const { activeClub } = useAuth()
   const nav = useNavigate()
   const [tournaments, setTournaments] = useState<TournamentSummary[]>([])
@@ -456,6 +470,16 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
   const [createOpen, setCreateOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const latestRequest = useRef(0)
+
+  if (platformClubId) setPlatformScopeClubId(platformClubId)
+
+  useEffect(() => {
+    if (!platformClubId) return
+    setPlatformScopeClubId(platformClubId)
+    return () => {
+      setPlatformScopeClubId(null)
+    }
+  }, [platformClubId])
 
   useEffect(() => {
     if (!toast) return
@@ -468,10 +492,11 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
     if (!quiet) setLoading(true)
     setError(null)
     try {
+      if (platformClubId) setPlatformScopeClubId(platformClubId)
       const [rows, eventRows, myRegs] = await Promise.all([
         typeof api.listClubTournaments === 'function' ? api.listClubTournaments(50) : Promise.resolve([]),
         typeof api.listClubTournamentEvents === 'function' ? api.listClubTournamentEvents(50) : Promise.resolve([]),
-        role === 'member' && typeof api.myTournamentRegistrations === 'function'
+        !platformClubId && role === 'member' && typeof api.myTournamentRegistrations === 'function'
           ? api.myTournamentRegistrations()
           : Promise.resolve([] as MyTournamentRegistration[]),
       ])
@@ -486,17 +511,19 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
     } finally {
       if (req === latestRequest.current) setLoading(false)
     }
-  }, [role])
+  }, [platformClubId, role])
 
   useEffect(() => {
     void load(false)
   }, [load])
 
-  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug], () => {
+  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug, platformClubId, platformClubSlug], () => {
     void load(true)
   }, 15000)
 
-  const clubSlug = activeClub?.slug ?? DEFAULT_CLUB_SLUG
+  const clubSlug = platformClubSlug ?? activeClub?.slug ?? DEFAULT_CLUB_SLUG
+  const routePrefix = platformClubId ? '/superadmin' : `/${role}`
+  const clubQuery = platformClubId ? `?club=${encodeURIComponent(platformClubId)}` : ''
   const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events])
   const standaloneTournaments = useMemo(
     () => tournaments.filter((t) => !t.event_id || !eventIds.has(t.event_id)),
@@ -504,48 +531,43 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
   )
 
   async function handleCreate(input: CreateTournamentInput) {
+    if (platformClubId) setPlatformScopeClubId(platformClubId)
     const created = await api.createTournament(input, clubSlug)
     setToast('Tournament created.')
-    nav(`/admin/tournaments/${created.tournament.id}`)
+    nav(`${routePrefix}/tournaments/${created.tournament.id}${clubQuery}`)
   }
 
   async function handleCreateEvent(input: CreateTournamentEventInput) {
     if (typeof api.createTournamentEvent !== 'function') return
+    if (platformClubId) setPlatformScopeClubId(platformClubId)
     const created = await api.createTournamentEvent(input, clubSlug)
     setToast('Event created.')
-    nav(`/admin/events/${created.event.id}`)
+    nav(`${routePrefix}/events/${created.event.id}${clubQuery}`)
   }
 
-  return (
-    <AppShell role={role}>
-      <AppHeader
-        title="Tournaments"
-        subtitle={activeClub?.name ?? 'Club tournaments'}
-        left={<BackButton />}
-        right={<SignOutButton />}
-      />
-      <main className="safe-bottom px-4 pt-4 space-y-4">
-        <div className="action-row">
-          {role === 'admin' ? (
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="btn-primary"
-            >
-              <Plus size={18} aria-hidden />
-              New tournament
-            </button>
-          ) : null}
-          <Link
-            to={`/${role}/leaderboard`}
-            className="btn-compact"
+  const content = (
+    <>
+      <div className="action-row">
+        {role === 'admin' ? (
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="btn-primary"
           >
-            <Trophy size={18} aria-hidden />
-            Leaderboard
-          </Link>
-        </div>
+            <Plus size={18} aria-hidden />
+            New tournament
+          </button>
+        ) : null}
+        <Link
+          to={platformClubId ? `/superadmin/leaderboard?club=${encodeURIComponent(platformClubId)}` : `/${role}/leaderboard`}
+          className="btn-compact"
+        >
+          <Trophy size={18} aria-hidden />
+          Leaderboard
+        </Link>
+      </div>
 
-        {role === 'member' && myRegistrations.length > 0 ? (
+      {!platformClubId && role === 'member' && myRegistrations.length > 0 ? (
           <section className="card p-4 space-y-2.5" aria-labelledby="my-tournament-regs-heading">
             <h2 id="my-tournament-regs-heading" className="text-subtitle font-semibold text-ink">
               My registrations
@@ -611,29 +633,57 @@ function ClubTournamentsListScreen({ role }: { role: 'member' | 'staff' | 'admin
               <TournamentEventListCard
                 key={ev.id}
                 event={ev}
-                to={`/${role}/events/${ev.id}`}
+                to={`${routePrefix}/events/${ev.id}${clubQuery}`}
               />
             ))}
             {standaloneTournaments.map((t) => (
               <TournamentListCard
                 key={t.id}
                 tournament={t}
-                to={`/${role}/tournaments/${t.id}`}
+                to={`${routePrefix}/tournaments/${t.id}${clubQuery}`}
               />
             ))}
           </div>
         )}
-      </main>
+    </>
+  )
 
+  const modalAndToast = (
+    <>
       {role === 'admin' ? (
         <CreateTournamentModal
           open={createOpen}
+          platformClubId={platformClubId}
           onClose={() => setCreateOpen(false)}
           onCreate={handleCreate}
           onCreateEvent={typeof api.createTournamentEvent === 'function' ? handleCreateEvent : undefined}
         />
       ) : null}
       <Toast message={toast} />
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div className="space-y-4">
+        {content}
+        {modalAndToast}
+      </div>
+    )
+  }
+
+  return (
+    <AppShell role={role}>
+      <AppHeader
+        title="Tournaments"
+        subtitle={platformClubName ?? activeClub?.name ?? 'Club tournaments'}
+        left={<BackButton />}
+        right={<SignOutButton />}
+      />
+      <main className="safe-bottom px-4 pt-4 space-y-4">
+        {content}
+      </main>
+      {modalAndToast}
     </AppShell>
   )
 }
@@ -691,8 +741,19 @@ function TournamentScorersCard({
   )
 }
 
-function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admin' }) {
+function ClubTournamentDetailScreen({
+  role,
+  platformClubId,
+  platformClubSlug,
+  platformClubName,
+}: {
+  role: 'member' | 'staff' | 'admin'
+  platformClubId?: string
+  platformClubSlug?: string
+  platformClubName?: string
+}) {
   const { tournamentId = '' } = useParams()
+  const nav = useNavigate()
   const { user, activeClub } = useAuth()
   const [detail, setDetail] = useState<TournamentDetail | null>(null)
   const [registrations, setRegistrations] = useState<TournamentRegistration[]>([])
@@ -707,6 +768,16 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
   const [liveScoreMatchId, setLiveScoreMatchId] = useState<string | null>(null)
   const latestRequest = useRef(0)
 
+  if (platformClubId) setPlatformScopeClubId(platformClubId)
+
+  useEffect(() => {
+    if (!platformClubId) return
+    setPlatformScopeClubId(platformClubId)
+    return () => {
+      setPlatformScopeClubId(null)
+    }
+  }, [platformClubId])
+
   useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(null), 3200)
@@ -719,14 +790,23 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
     if (!quiet) setLoading(true)
     setError(null)
     try {
+      if (platformClubId) setPlatformScopeClubId(platformClubId)
       const [nextDetail, courtList, memberList, regList] = await Promise.all([
         api.clubTournament(tournamentId),
-        (role === 'staff' || role === 'admin') && typeof api.listCourts === 'function'
-          ? api.listCourts()
-          : Promise.resolve([] as Court[]),
-        role === 'admin' && typeof api.memberRoster === 'function'
-          ? api.memberRoster()
-          : Promise.resolve([] as Member[]),
+        platformClubId
+          ? (typeof api.platformOpenPlayOptions === 'function'
+              ? api.platformOpenPlayOptions(platformClubId).then((r) => r.courts)
+              : Promise.resolve([] as Court[]))
+          : ((role === 'staff' || role === 'admin') && typeof api.listCourts === 'function'
+              ? api.listCourts()
+              : Promise.resolve([] as Court[])),
+        platformClubId
+          ? (typeof api.platformTournamentRoster === 'function'
+              ? api.platformTournamentRoster(platformClubId)
+              : Promise.resolve([] as Member[]))
+          : (role === 'admin' && typeof api.memberRoster === 'function'
+              ? api.memberRoster()
+              : Promise.resolve([] as Member[])),
         (role === 'staff' || role === 'admin') && typeof api.listTournamentRegistrations === 'function'
           ? api.listTournamentRegistrations(tournamentId)
           : Promise.resolve(null),
@@ -743,17 +823,18 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
     } finally {
       if (req === latestRequest.current) setLoading(false)
     }
-  }, [tournamentId, role])
+  }, [platformClubId, tournamentId, role])
 
   useEffect(() => {
     void load(false)
   }, [load])
 
-  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug], () => {
+  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug, platformClubId, platformClubSlug], () => {
     void load(true)
   }, 12000)
 
-  const clubSlug = activeClub?.slug ?? detail?.club?.slug ?? DEFAULT_CLUB_SLUG
+  const clubSlug = platformClubSlug ?? activeClub?.slug ?? detail?.club?.slug ?? DEFAULT_CLUB_SLUG
+  const routePrefix = platformClubId ? '/superadmin' : `/${role}`
 
   const scopedCourts = useMemo(() => {
     const venueId = detail?.tournament.venue_id
@@ -819,17 +900,21 @@ function ClubTournamentDetailScreen({ role }: { role: 'member' | 'staff' | 'admi
   )
 
   return (
-    <AppShell role={role}>
+    <AppShell role={platformClubId ? 'superadmin' : role}>
       <AppHeader
         title={tournament?.title ?? 'Tournament'}
-        subtitle={activeClub?.name ?? detail?.club?.name ?? 'Tournament'}
-        left={<BackButton />}
+        subtitle={platformClubName ?? activeClub?.name ?? detail?.club?.name ?? 'Tournament'}
+        left={
+          <BackButton
+            onClick={platformClubId ? () => nav(`/superadmin/tournaments?club=${encodeURIComponent(platformClubId)}`) : undefined}
+          />
+        }
         right={<SignOutButton />}
       />
       <main className="safe-bottom px-4 pt-4 space-y-4">
         {detail?.event ? (
           <Link
-            to={`/${role}/events/${detail.event.id}?division=${detail.tournament.id}`}
+            to={`${routePrefix}/events/${detail.event.id}?${platformClubId ? `club=${encodeURIComponent(platformClubId)}&` : ''}division=${detail.tournament.id}`}
             className="card flex items-center justify-between gap-2 p-3 text-body font-semibold text-brand-800"
           >
             <span>Part of {detail.event.title} · View all divisions</span>
@@ -1139,8 +1224,19 @@ export function PublicTournamentEventDetailPage() {
   )
 }
 
-function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 'admin' }) {
+function ClubTournamentEventDetailScreen({
+  role,
+  platformClubId,
+  platformClubSlug,
+  platformClubName,
+}: {
+  role: 'member' | 'staff' | 'admin'
+  platformClubId?: string
+  platformClubSlug?: string
+  platformClubName?: string
+}) {
   const { eventId = '' } = useParams()
+  const nav = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { user, activeClub } = useAuth()
   const [eventDetail, setEventDetail] = useState<TournamentEventDetail | null>(null)
@@ -1175,6 +1271,16 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
   const latestDivReq = useRef(0)
   const requestedDiv = searchParams.get('division') ?? ''
 
+  if (platformClubId) setPlatformScopeClubId(platformClubId)
+
+  useEffect(() => {
+    if (!platformClubId) return
+    setPlatformScopeClubId(platformClubId)
+    return () => {
+      setPlatformScopeClubId(null)
+    }
+  }, [platformClubId])
+
   useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(null), 3200)
@@ -1187,14 +1293,23 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
     if (!quiet) setLoading(true)
     setError(null)
     try {
+      if (platformClubId) setPlatformScopeClubId(platformClubId)
       const [ev, courtList, memberList] = await Promise.all([
         api.clubTournamentEvent(eventId),
-        (role === 'staff' || role === 'admin') && typeof api.listCourts === 'function'
-          ? api.listCourts()
-          : Promise.resolve([] as Court[]),
-        role === 'admin' && typeof api.memberRoster === 'function'
-          ? api.memberRoster()
-          : Promise.resolve([] as Member[]),
+        platformClubId
+          ? (typeof api.platformOpenPlayOptions === 'function'
+              ? api.platformOpenPlayOptions(platformClubId).then((r) => r.courts)
+              : Promise.resolve([] as Court[]))
+          : ((role === 'staff' || role === 'admin') && typeof api.listCourts === 'function'
+              ? api.listCourts()
+              : Promise.resolve([] as Court[])),
+        platformClubId
+          ? (typeof api.platformTournamentRoster === 'function'
+              ? api.platformTournamentRoster(platformClubId)
+              : Promise.resolve([] as Member[]))
+          : (role === 'admin' && typeof api.memberRoster === 'function'
+              ? api.memberRoster()
+              : Promise.resolve([] as Member[])),
       ])
       if (req !== latestEventReq.current) return
       setEventDetail(ev)
@@ -1207,7 +1322,7 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
     } finally {
       if (req === latestEventReq.current) setLoading(false)
     }
-  }, [eventId, role])
+  }, [eventId, platformClubId, role])
 
   useEffect(() => {
     void loadEvent(false)
@@ -1228,6 +1343,7 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
     const req = ++latestDivReq.current
     if (!quiet) setDivLoading(true)
     try {
+      if (platformClubId) setPlatformScopeClubId(platformClubId)
       const [next, regList] = await Promise.all([
         api.clubTournament(activeDivisionId),
         (role === 'staff' || role === 'admin') && typeof api.listTournamentRegistrations === 'function'
@@ -1244,18 +1360,18 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
     } finally {
       if (req === latestDivReq.current) setDivLoading(false)
     }
-  }, [activeDivisionId, role])
+  }, [activeDivisionId, platformClubId, role])
 
   useEffect(() => {
     void loadDivision(false)
   }, [loadDivision])
 
-  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug], () => {
+  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug, platformClubId, platformClubSlug], () => {
     void loadEvent(true)
     void loadDivision(true)
   }, 12000)
 
-  const clubSlug = activeClub?.slug ?? eventDetail?.club?.slug ?? DEFAULT_CLUB_SLUG
+  const clubSlug = platformClubSlug ?? activeClub?.slug ?? eventDetail?.club?.slug ?? DEFAULT_CLUB_SLUG
   const canManage = role === 'admin' && Boolean(eventDetail?.can_manage ?? detail?.can_manage ?? true)
   const activeLiveMatch = useMemo(
     () => (liveScoreMatchId ? detail?.matches.find((m) => m.id === liveScoreMatchId) ?? null : null),
@@ -1350,7 +1466,11 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
       setDivLabel('')
       setDetail(added)
       await loadEvent(true)
-      setSearchParams({ division: added.tournament.id }, { replace: true })
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev)
+        next.set('division', added.tournament.id)
+        return next
+      }, { replace: true })
       setToast(`${clean} added.`)
     } catch (cause) {
       setAddDivError(errorMessage(cause, 'Could not add division.'))
@@ -1363,11 +1483,15 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
   const status = ev ? eventStatusBadge(ev.status) : null
 
   return (
-    <AppShell role={role}>
+    <AppShell role={platformClubId ? 'superadmin' : role}>
       <AppHeader
         title={ev?.title ?? 'Event'}
-        subtitle={activeClub?.name ?? eventDetail?.club?.name ?? 'Tournament event'}
-        left={<BackButton />}
+        subtitle={platformClubName ?? activeClub?.name ?? eventDetail?.club?.name ?? 'Tournament event'}
+        left={
+          <BackButton
+            onClick={platformClubId ? () => nav(`/superadmin/tournaments?club=${encodeURIComponent(platformClubId)}`) : undefined}
+          />
+        }
         right={<SignOutButton />}
       />
       <main className="safe-bottom px-4 pt-4 space-y-4">
@@ -1395,7 +1519,13 @@ function ClubTournamentEventDetailScreen({ role }: { role: 'member' | 'staff' | 
               <EventDivisionTabs
                 divisions={eventDetail.divisions}
                 activeId={activeDivisionId}
-                onSelect={(id) => setSearchParams({ division: id }, { replace: true })}
+                onSelect={(id) => {
+                  setSearchParams((prev) => {
+                    const next = new URLSearchParams(prev)
+                    next.set('division', id)
+                    return next
+                  }, { replace: true })
+                }}
               />
               {canManage && typeof api.addEventDivision === 'function' ? (
                 <button
@@ -1638,4 +1768,93 @@ export function StaffTournamentDetailPage() {
 }
 export function AdminTournamentDetailPage() {
   return <ClubTournamentDetailScreen role="admin" />
+}
+
+function SuperadminClubScopeShell({
+  title,
+  children,
+}: {
+  title: string
+  children: (club: PlatformClub | null, clubId: string) => ReactNode
+}) {
+  const [searchParams] = useSearchParams()
+  const clubId = searchParams.get('club') ?? ''
+  const [club, setClub] = useState<PlatformClub | null>(null)
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    if (!clubId) {
+      setLoaded(true)
+      return
+    }
+    let active = true
+    api.platformClubs()
+      .then((rows) => {
+        if (!active) return
+        setClub(rows.find((r) => r.club_id === clubId) ?? null)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoaded(true)
+      })
+    return () => { active = false }
+  }, [clubId])
+
+  if (!clubId) {
+    return (
+      <AppShell role="superadmin">
+        <AppHeader title={title} subtitle="bRineLy platform" left={<BackButton />} right={<SignOutButton />} />
+        <main className="safe-bottom px-4 pt-4 space-y-3">
+          <section className="card p-4 space-y-3">
+            <p className="text-subtitle font-semibold text-ink">Select a club first</p>
+            <p className="text-body text-muted">Choose a club in Platform Tournaments before opening a tournament.</p>
+            <Link to="/superadmin/tournaments" className="btn-primary">Go to Tournaments</Link>
+          </section>
+        </main>
+      </AppShell>
+    )
+  }
+
+  if (!loaded) {
+    return (
+      <AppShell role="superadmin">
+        <AppHeader title={title} subtitle="bRineLy platform" left={<BackButton />} right={<SignOutButton />} />
+        <main className="safe-bottom px-4 pt-4">
+          <LoadingBlock label="Loading club…" />
+        </main>
+      </AppShell>
+    )
+  }
+
+  return <>{children(club, clubId)}</>
+}
+
+export function SuperadminTournamentDetailPage() {
+  return (
+    <SuperadminClubScopeShell title="Tournament">
+      {(club, clubId) => (
+        <ClubTournamentDetailScreen
+          role="admin"
+          platformClubId={clubId}
+          platformClubSlug={club?.slug}
+          platformClubName={club?.name}
+        />
+      )}
+    </SuperadminClubScopeShell>
+  )
+}
+
+export function SuperadminTournamentEventDetailPage() {
+  return (
+    <SuperadminClubScopeShell title="Tournament event">
+      {(club, clubId) => (
+        <ClubTournamentEventDetailScreen
+          role="admin"
+          platformClubId={clubId}
+          platformClubSlug={club?.slug}
+          platformClubName={club?.name}
+        />
+      )}
+    </SuperadminClubScopeShell>
+  )
 }

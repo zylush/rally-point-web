@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { setActiveClubId } from '../clubContext'
+import { setActiveClubId, setPlatformScopeClubId } from '../clubContext'
 import { demoStore } from '../demoStore'
 import { load, save } from './persistence'
 import { setDemoPassword } from './credentials'
@@ -9,6 +9,7 @@ describe('tournaments demo operations (Phase 2)', () => {
   beforeEach(() => {
     demoStore.reset()
     setActiveClubId(null)
+    setPlatformScopeClubId(null)
   })
 
   it('exposes seeded live bracket & queue tournaments without private member fields', () => {
@@ -995,7 +996,7 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
     demoStore.login('superadmin@brinely.info', 'superadmin123')
     expect(() =>
       demoStore.startLiveMatch({ tournament_id: tourId, match_id: m1.id }),
-    ).toThrow(/scorers/i)
+    ).toThrow(/select a club first/i)
 
     // Designate staff scorer -> start Rally match on court 1
     demoStore.login('admin@brinely.info', 'admin123')
@@ -1157,5 +1158,78 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
     const afterTv = demoStore.publicClubLiveScoreboard('rally-point-gensan')!
     expect(afterTv.featured_match).toBeNull()
     expect(afterTv.recent_results.some((m) => m.id === finals.id)).toBe(true)
+  })
+
+  it('allows audited superadmin open play & tournament management across clubs while enforcing boundaries', () => {
+    // Member and club admin cannot call platform* open play or roster helpers
+    demoStore.login('member@brinely.info', 'member123')
+    expect(() => demoStore.platformOpenPlayOptions(DEMO_CLUB_ID)).toThrow(/platform access/i)
+    expect(() => demoStore.platformListOpenPlays(DEMO_CLUB_ID)).toThrow(/platform access/i)
+
+    demoStore.login('admin@brinely.info', 'admin123')
+    expect(() => demoStore.platformTournamentRoster(DEMO_CLUB_ID)).toThrow(/platform access/i)
+
+    // Superadmin without explicit club scope is refused on tournament read & write
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+    setPlatformScopeClubId(null)
+    expect(() => demoStore.listClubTournaments(20)).toThrow(/select a club first/i)
+    expect(() =>
+      demoStore.createTournament({
+        title: 'Blocked Without Club',
+        format: 'round_robin',
+        team_size: 2,
+      }),
+    ).toThrow(/select a club first/i)
+
+    // Pick Davao club explicitly and verify PII-free roster + Open Play + Tournament lifecycle + audit
+    setPlatformScopeClubId(DEMO_DAVAO_CLUB_ID)
+    const opts = demoStore.platformOpenPlayOptions(DEMO_DAVAO_CLUB_ID)
+    expect(opts.venues.length).toBeGreaterThan(0)
+    const createdOp = demoStore.platformCreateOpenPlay(DEMO_DAVAO_CLUB_ID, {
+      title: 'Davao Superadmin Drop-in',
+      venue_id: opts.venues[0].id,
+      court_id: opts.courts[0]?.id,
+      start_at: '2026-12-20T10:00:00.000Z',
+      end_at: '2026-12-20T12:00:00.000Z',
+      capacity: 12,
+      fee: 200,
+      skill_level: 'all',
+    })
+    expect(createdOp.title).toBe('Davao Superadmin Drop-in')
+    expect(demoStore.platformListOpenPlays(DEMO_DAVAO_CLUB_ID, true).some((o) => o.id === createdOp.id)).toBe(true)
+
+    const davaoRoster = demoStore.platformTournamentRoster(DEMO_DAVAO_CLUB_ID)
+    expect(davaoRoster.length).toBeGreaterThanOrEqual(3)
+    expect(davaoRoster.every((m) => m.email === null && m.phone === null)).toBe(true)
+
+    const createdTour = demoStore.createTournament({
+      title: 'Davao Superadmin Cup',
+      format: 'round_robin',
+      team_size: 2,
+      team_mode: 'random_pairs',
+      player_ids: davaoRoster.slice(0, 2).map((m) => m.id),
+    })
+    expect(createdTour.can_manage).toBe(true)
+    expect(createdTour.can_score).toBe(true)
+    expect(demoStore.listClubTournaments(20).some((t) => t.id === createdTour.tournament.id)).toBe(true)
+
+    demoStore.addTournamentGuest(createdTour.tournament.id, 'Superadmin Guest 1')
+    demoStore.addTournamentGuest(createdTour.tournament.id, 'Superadmin Guest 2')
+    const started = demoStore.startTournament(createdTour.tournament.id)
+    const firstMatch = started.matches[0]
+    demoStore.startLiveMatch({ tournament_id: createdTour.tournament.id, match_id: firstMatch.id })
+    demoStore.recordLivePoint(createdTour.tournament.id, firstMatch.id, 'rally_a')
+    demoStore.finalizeLiveMatch(createdTour.tournament.id, firstMatch.id)
+
+    const actions = demoStore.platformRecentActions(50)
+    expect(actions.some((a) => a.club_id === DEMO_DAVAO_CLUB_ID && a.action === 'open_play.create')).toBe(true)
+    expect(actions.some((a) => a.club_id === DEMO_DAVAO_CLUB_ID && a.action === 'tournament.create')).toBe(true)
+    expect(actions.some((a) => a.club_id === DEMO_DAVAO_CLUB_ID && a.action === 'tournament.start')).toBe(true)
+    expect(actions.some((a) => a.club_id === DEMO_DAVAO_CLUB_ID && a.action === 'tournament.match_operate')).toBe(true)
+
+    // Still cannot register as a tournament player
+    expect(() =>
+      demoStore.registerForTournament({ tournament_id: createdTour.tournament.id, mode: 'solo' }),
+    ).toThrow(/platform accounts/i)
   })
 })

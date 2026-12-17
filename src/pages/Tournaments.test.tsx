@@ -19,6 +19,8 @@ import type {
 } from '../types'
 import { ClubDetailPage } from './Clubs'
 import { TvBoard } from './ScheduleBoard'
+import { SuperadminOpenPlay } from './SuperadminOpenPlay'
+import { SuperadminTournaments } from './SuperadminTournaments'
 import {
   AdminTournamentDetailPage,
   AdminTournamentEventDetailPage,
@@ -31,6 +33,7 @@ import {
   PublicTournamentsPage,
   StaffTournamentDetailPage,
   StaffTournamentsPage,
+  SuperadminTournamentDetailPage,
 } from './Tournaments'
 import { api } from '../lib/api'
 
@@ -113,6 +116,11 @@ vi.mock('../lib/api', () => ({
     memberRoster: vi.fn(),
     listCourts: vi.fn(),
     listVenues: vi.fn(),
+    platformClubs: vi.fn(),
+    platformOpenPlayOptions: vi.fn(),
+    platformListOpenPlays: vi.fn(),
+    platformCreateOpenPlay: vi.fn(),
+    platformTournamentRoster: vi.fn(),
   },
 }))
 
@@ -2590,5 +2598,86 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     expect(await screen.findByText(/Auto Pair/i)).toBeInTheDocument()
     expect(screen.getByText(/Paired 1 team \(1 player left unassigned\)\./i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Auto-pair remaining/i })).not.toBeInTheDocument()
+  })
+
+  it('lets platform superadmin manage Open Play and Tournaments per club via Club picker', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-sa', email: 'superadmin@brinely.info', full_name: 'Morgan Superadmin', role: 'superadmin', created_at: '2026-01-01' }
+    auth.activeClub = null
+
+    const saClubs = [
+      { club_id: 'club-gensan', name: 'Rally Point Gensan', slug: 'rally-point-gensan', status: 'active' },
+      { club_id: 'club-davao', name: 'Rally Point Davao', slug: 'rally-point-davao', status: 'active' },
+    ]
+    vi.mocked(api.platformClubs).mockResolvedValue(saClubs as never)
+    vi.mocked(api.platformOpenPlayOptions).mockResolvedValue({ venues, courts })
+    vi.mocked(api.platformListOpenPlays).mockResolvedValue([])
+    vi.mocked(api.platformCreateOpenPlay).mockResolvedValue({
+      id: 'op-sa-1',
+      club_id: 'club-davao',
+      venue_id: 'v-1',
+      court_id: 'c-1',
+      title: 'Evening Open Play',
+      start_at: '2026-12-20T10:00:00.000Z',
+      end_at: '2026-12-20T12:00:00.000Z',
+      capacity: 8,
+      fee: 250,
+      skill_level: 'all',
+      status: 'open',
+      created_at: '2026-12-18T00:00:00Z',
+    })
+
+    const opView = render(
+      <MemoryRouter initialEntries={['/superadmin/open']}>
+        <Routes>
+          <Route path="/superadmin/open" element={<SuperadminOpenPlay />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const clubSelect = await screen.findByLabelText('Club')
+    await user.selectOptions(clubSelect, 'club-davao')
+    await waitFor(() => expect(api.platformListOpenPlays).toHaveBeenCalledWith('club-davao', true, 'v-1'))
+    await user.click(await screen.findByRole('button', { name: /New session/i }))
+    await user.click(screen.getByRole('button', { name: /Publish session/i }))
+    await waitFor(() =>
+      expect(api.platformCreateOpenPlay).toHaveBeenCalledWith('club-davao', expect.objectContaining({ title: 'Evening Open Play' })),
+    )
+    opView.unmount()
+
+    vi.mocked(api.listClubTournaments).mockResolvedValue([{ ...bracketSummary, club_id: 'club-davao' }])
+    vi.mocked(api.listClubTournamentEvents).mockResolvedValue([])
+    vi.mocked(api.platformTournamentRoster).mockResolvedValue(roster)
+    vi.mocked(api.clubTournament).mockResolvedValue({
+      ...bracketDetail,
+      club: { id: 'club-davao', slug: 'rally-point-davao', name: 'Rally Point Davao' },
+      tournament: { ...bracketSummary, club_id: 'club-davao', status: 'setup', team_mode: 'fixed' },
+      registrations: [],
+      can_score: true,
+      can_manage: true,
+    })
+
+    const tourListView = render(
+      <MemoryRouter initialEntries={['/superadmin/tournaments?club=club-davao']}>
+        <Routes>
+          <Route path="/superadmin/tournaments" element={<SuperadminTournaments />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Sunday Bracket')).toBeInTheDocument()
+    const cardLink = screen.getByRole('link', { name: /Sunday Bracket/i })
+    expect(cardLink).toHaveAttribute('href', '/superadmin/tournaments/t-bracket?club=club-davao')
+    tourListView.unmount()
+
+    const detailView = render(
+      <MemoryRouter initialEntries={['/superadmin/tournaments/t-bracket?club=club-davao']}>
+        <Routes>
+          <Route path="/superadmin/tournaments/:tournamentId" element={<SuperadminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Setup controls/i)).toBeInTheDocument()
+    expect(api.platformTournamentRoster).toHaveBeenCalledWith('club-davao')
+    detailView.unmount()
   })
 })

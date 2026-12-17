@@ -1,9 +1,10 @@
-import type { OpenPlaySession, OpenPlaySignup, SkillLevel } from '../../types'
+import type { Court, OpenPlaySession, OpenPlaySignup, SkillLevel, Venue } from '../../types'
 import { fmtDateTime } from '../../types'
 import { activeClubId } from './access'
 import { todayISO, uid } from './common'
 import type { DemoDB } from './model'
 import { load, save } from './persistence'
+import { audit, findClub, requirePlatform } from './platform'
 
 export const openPlayOperations = {
   hydrateOpenPlay(db: DemoDB, op: OpenPlaySession): OpenPlaySession {
@@ -146,5 +147,79 @@ export const openPlayOperations = {
       .sort((a, b) => +new Date(a.created_at) - +new Date(b.created_at))[0]
     if (wait) wait.status = 'joined'
     save(db)
+  },
+  platformOpenPlayOptions(clubId: string): { venues: Venue[]; courts: Court[] } {
+    const db = load()
+    requirePlatform(db)
+    findClub(db, clubId)
+    const venues = db.venues
+      .filter((v) => v.club_id === clubId && v.is_active)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const courts = db.courts
+      .filter((c) => c.club_id === clubId)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+    return { venues, courts }
+  },
+  platformListOpenPlays(clubId: string, includePast = false, venueId?: string): OpenPlaySession[] {
+    const db = load()
+    requirePlatform(db)
+    findClub(db, clubId)
+    const now = Date.now() - 30 * 60000
+    return db.openPlays
+      .filter((op) => op.club_id === clubId && (!venueId || op.venue_id === venueId) && (includePast || (op.status !== 'cancelled' && new Date(op.end_at).getTime() >= now)))
+      .sort((a, b) => +new Date(a.start_at) - +new Date(b.start_at))
+      .map((op) => this.hydrateOpenPlay(db, op))
+  },
+  platformCreateOpenPlay(
+    clubId: string,
+    input: {
+      title: string
+      court_id?: string
+      venue_id?: string
+      start_at: string
+      end_at: string
+      capacity: number
+      fee: number
+      skill_level: SkillLevel
+      notes?: string
+      created_by?: string
+    },
+  ): OpenPlaySession {
+    const db = load()
+    const actorId = requirePlatform(db)
+    findClub(db, clubId)
+    const court = input.court_id ? db.courts.find((candidate) => candidate.id === input.court_id && candidate.club_id === clubId) : undefined
+    if (input.court_id && !court) throw new Error('Court not found in this club')
+    if (court?.status === 'maintenance') throw new Error('This court is out of service. Pick another court.')
+    const venueId = input.venue_id ?? court?.venue_id ?? db.venues.find((v) => v.club_id === clubId && v.is_active)?.id
+    if (!venueId) throw new Error('Active location not found in this club')
+    if (court && court.venue_id && court.venue_id !== venueId) throw new Error('Court belongs to another venue')
+    const op: OpenPlaySession = {
+      id: uid('op'),
+      club_id: clubId,
+      venue_id: venueId,
+      title: input.title.trim(),
+      court_id: input.court_id ?? null,
+      start_at: input.start_at,
+      end_at: input.end_at,
+      capacity: input.capacity,
+      fee: input.fee,
+      skill_level: input.skill_level,
+      status: 'open',
+      notes: input.notes ?? null,
+      created_by: input.created_by ?? actorId,
+      created_at: todayISO(),
+    }
+    db.openPlays.unshift(op)
+    audit(db, actorId, 'open_play.create', clubId, {
+      open_play_id: op.id,
+      venue_id: venueId,
+      court_id: input.court_id ?? null,
+      title: op.title,
+    })
+    save(db)
+    return this.hydrateOpenPlay(db, op)
   },
 }

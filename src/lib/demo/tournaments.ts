@@ -46,6 +46,7 @@ import type {
   UpdateTournamentRegistrationSettingsInput,
   UpsertTournamentTeamInput,
 } from '../../types'
+import { getPlatformScopeClubId } from '../clubContext'
 import { activeClub, clubRoleFor } from './access'
 import { todayISO, uid } from './common'
 import {
@@ -68,6 +69,7 @@ import type {
   DemoTournamentTeam,
 } from './model'
 import { load, save } from './persistence'
+import { audit, findClub, requirePlatform } from './platform'
 import { refreshEventStatusInDb, voidTournamentMatchInDb } from './tournamentVoid'
 
 const STATUS_ORDER: Record<DemoTournament['status'], number> = {
@@ -112,7 +114,49 @@ function clampLimit(limit: number | undefined, fallback: number, max: number) {
   return Math.min(Math.max(n, 1), max)
 }
 
-function requireClubAdmin(db: DemoDB) {
+function resolveSuperadminScopedClub(db: DemoDB): Club {
+  const clubId = getPlatformScopeClubId()
+  if (!clubId) throw new Error('Select a club first')
+  const club = findClub(db, clubId)
+  if (!club.is_active) throw new Error('Club not found')
+  return club
+}
+
+function auditIfSuperadmin(
+  db: DemoDB,
+  action: string,
+  clubId: string,
+  details: Record<string, unknown> = {},
+) {
+  if (isPlatformSuperadmin(db, db.sessionUserId)) {
+    audit(db, db.sessionUserId!, action, clubId, details)
+  }
+}
+
+function resolveTournamentViewer(db: DemoDB): {
+  club: Club
+  isAdminView: boolean
+  isSuperadmin: boolean
+  userId: string
+} {
+  if (!db.sessionUserId) throw new Error('Sign in to view club tournaments')
+  if (isPlatformSuperadmin(db, db.sessionUserId)) {
+    const club = resolveSuperadminScopedClub(db)
+    return { club, isAdminView: true, isSuperadmin: true, userId: db.sessionUserId }
+  }
+  const club = activeClub(db)
+  if (!club) throw new Error('Sign in to view club tournaments')
+  const role = clubRoleFor(db, db.sessionUserId, club.id)
+  if (!role) throw new Error('You do not belong to this club')
+  return { club, isAdminView: role === 'admin', isSuperadmin: false, userId: db.sessionUserId }
+}
+
+function requireClubAdmin(db: DemoDB, auditAction?: string, details?: Record<string, unknown>) {
+  if (isPlatformSuperadmin(db, db.sessionUserId)) {
+    const club = resolveSuperadminScopedClub(db)
+    if (auditAction) audit(db, db.sessionUserId!, auditAction, club.id, details ?? {})
+    return club
+  }
   const club = activeClub(db)
   if (!club || !db.sessionUserId || clubRoleFor(db, db.sessionUserId, club.id) !== 'admin') {
     throw new Error('Only club admins can manage tournaments')
@@ -121,6 +165,10 @@ function requireClubAdmin(db: DemoDB) {
 }
 
 function requireClubStaffOrAdmin(db: DemoDB) {
+  if (isPlatformSuperadmin(db, db.sessionUserId)) {
+    const club = resolveSuperadminScopedClub(db)
+    return { club, role: 'admin' as const }
+  }
   const club = activeClub(db)
   const role = club && db.sessionUserId ? clubRoleFor(db, db.sessionUserId, club.id) : null
   if (!club || !db.sessionUserId || (role !== 'staff' && role !== 'admin')) {
@@ -354,6 +402,13 @@ function sortRegistrations(list: DemoTournamentRegistration[]): DemoTournamentRe
 }
 
 function requireTournamentScorer(db: DemoDB, tournamentId: string) {
+  if (isPlatformSuperadmin(db, db.sessionUserId)) {
+    const club = resolveSuperadminScopedClub(db)
+    const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
+    if (!tournament) throw new Error('Tournament not found')
+    audit(db, db.sessionUserId!, 'tournament.match_operate', club.id, { tournament_id: tournamentId })
+    return { club, tournament }
+  }
   const club = activeClub(db)
   if (
     !club
@@ -2214,6 +2269,14 @@ function assertCourtCanTake(
 
 function buildAuthenticatedDetail(db: DemoDB, club: Club, tournament: DemoTournament): TournamentDetail {
   const userId = db.sessionUserId!
+  if (isPlatformSuperadmin(db, userId) && getPlatformScopeClubId() === club.id) {
+    return buildDetail(db, club, tournament, {
+      myMemberId: null,
+      canScore: true,
+      canManage: true,
+      includeAdmin: true,
+    })
+  }
   const role = clubRoleFor(db, userId, club.id)
   const myMember = db.members.find((m) => m.club_id === club.id && m.user_id === userId)
   return buildDetail(db, club, tournament, {
@@ -2677,13 +2740,10 @@ export const tournamentOperations = {
 
   listClubTournaments(limit = 50): TournamentSummary[] {
     const db = load()
-    const club = activeClub(db)
-    if (!db.sessionUserId || !club) throw new Error('Sign in to view club tournaments')
-    const role = clubRoleFor(db, db.sessionUserId, club.id)
-    if (!role) throw new Error('You do not belong to this club')
+    const { club, isAdminView } = resolveTournamentViewer(db)
     const max = clampLimit(limit, 50, 100)
     return (db.clubTournaments ?? [])
-      .filter((t) => t.club_id === club.id && (role === 'admin' || t.status !== 'cancelled'))
+      .filter((t) => t.club_id === club.id && (isAdminView || t.status !== 'cancelled'))
       .slice()
       .sort((a, b) =>
         STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
@@ -2696,10 +2756,7 @@ export const tournamentOperations = {
 
   clubTournament(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = activeClub(db)
-    if (!db.sessionUserId || !club) throw new Error('Sign in to view tournament details')
-    const role = clubRoleFor(db, db.sessionUserId, club.id)
-    if (!role) throw new Error('You do not belong to this club')
+    const { club } = resolveTournamentViewer(db)
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     return buildAuthenticatedDetail(db, club, tournament)
@@ -2707,13 +2764,10 @@ export const tournamentOperations = {
 
   listClubTournamentEvents(limit = 50): TournamentEventSummary[] {
     const db = load()
-    const club = activeClub(db)
-    if (!db.sessionUserId || !club) throw new Error('Sign in to view club tournament events')
-    const role = clubRoleFor(db, db.sessionUserId, club.id)
-    if (!role) throw new Error('You do not belong to this club')
+    const { club, isAdminView } = resolveTournamentViewer(db)
     const max = clampLimit(limit, 50, 100)
     return (db.clubTournamentEvents ?? [])
-      .filter((e) => e.club_id === club.id && (role === 'admin' || e.status !== 'cancelled'))
+      .filter((e) => e.club_id === club.id && (isAdminView || e.status !== 'cancelled'))
       .slice()
       .sort((a, b) =>
         STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
@@ -2724,7 +2778,7 @@ export const tournamentOperations = {
       .map((event) => ({
         ...buildEventSummary(db, event),
         divisions: (db.clubTournaments ?? [])
-          .filter((t) => t.club_id === club.id && t.event_id === event.id && (role === 'admin' || t.status !== 'cancelled'))
+          .filter((t) => t.club_id === club.id && t.event_id === event.id && (isAdminView || t.status !== 'cancelled'))
           .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1))
           .map((t) => buildSummary(db, t)),
       }))
@@ -2732,15 +2786,12 @@ export const tournamentOperations = {
 
   clubTournamentEvent(eventId: string): TournamentEventDetail {
     const db = load()
-    const club = activeClub(db)
-    if (!db.sessionUserId || !club) throw new Error('Sign in to view tournament event')
-    const role = clubRoleFor(db, db.sessionUserId, club.id)
-    if (!role) throw new Error('You do not belong to this club')
+    const { club, isAdminView } = resolveTournamentViewer(db)
     const event = (db.clubTournamentEvents ?? []).find((e) => e.id === eventId && e.club_id === club.id)
     if (!event) throw new Error('Tournament event not found')
     return buildEventDetail(db, club, event, {
-      includeCancelled: role === 'admin',
-      canManage: role === 'admin',
+      includeCancelled: isAdminView,
+      canManage: isAdminView,
     })
   },
 
@@ -2810,6 +2861,7 @@ export const tournamentOperations = {
         created_at: now,
       })
     })
+    auditIfSuperadmin(db, 'tournament.create', club.id, { tournament_id: tournament.id, title })
     save(db)
     return buildAuthenticatedDetail(db, club, tournament)
   },
@@ -2909,13 +2961,14 @@ export const tournamentOperations = {
       })
     })
 
+    auditIfSuperadmin(db, 'tournament.event_create', club.id, { event_id: event.id, title, divisions: input.divisions.length })
     save(db)
     return buildEventDetail(db, club, event, { includeCancelled: true, canManage: true })
   },
 
   updateTournamentEvent(input: UpdateTournamentEventInput): TournamentEventDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.event_update', { event_id: input.event_id })
     const event = (db.clubTournamentEvents ?? []).find((e) => e.id === input.event_id && e.club_id === club.id)
     if (!event) throw new Error('Tournament event not found')
     const title = tidyText(input.title)
@@ -2985,13 +3038,14 @@ export const tournamentOperations = {
     }
     db.clubTournaments = [tournament, ...(db.clubTournaments ?? [])]
     refreshEventStatusInDb(db, club.id, event.id)
+    auditIfSuperadmin(db, 'tournament.division_add', club.id, { event_id: event.id, tournament_id: tournament.id, label })
     save(db)
     return buildAuthenticatedDetail(db, club, tournament)
   },
 
   setTournamentPlayers(tournamentId: string, playerIds: string[]): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.players_set', { tournament_id: tournamentId })
     ensureTournamentEntriesMigrated(db)
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
@@ -3074,7 +3128,7 @@ export const tournamentOperations = {
 
   addTournamentGuest(tournamentId: string, guestName: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.guest_add', { tournament_id: tournamentId })
     ensureTournamentEntriesMigrated(db)
     const name = tidyText(guestName)
     if (!name || name.length > 80) throw new Error('Enter a guest player name (up to 80 characters)')
@@ -3109,7 +3163,7 @@ export const tournamentOperations = {
 
   removeTournamentEntry(tournamentId: string, entryId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.entry_remove', { tournament_id: tournamentId, entry_id: entryId })
     ensureTournamentEntriesMigrated(db)
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
@@ -3132,7 +3186,7 @@ export const tournamentOperations = {
 
   upsertTournamentTeam(input: UpsertTournamentTeamInput): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.team_upsert', { tournament_id: input.tournament_id })
     ensureTournamentEntriesMigrated(db)
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === input.tournament_id && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
@@ -3212,7 +3266,7 @@ export const tournamentOperations = {
 
   removeTournamentTeam(tournamentId: string, teamId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.team_remove', { tournament_id: tournamentId, team_id: teamId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     if (tournament.status !== 'setup') throw new Error('Teams can only be removed before the tournament starts')
@@ -3230,7 +3284,7 @@ export const tournamentOperations = {
 
   reorderTournamentSeeds(tournamentId: string, teamIds: string[]): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.seeds_reorder', { tournament_id: tournamentId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     if (tournament.status !== 'setup') throw new Error('Seed order can only be changed before the tournament starts')
@@ -3259,7 +3313,7 @@ export const tournamentOperations = {
 
   shuffleTournamentSeeds(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.seeds_shuffle', { tournament_id: tournamentId })
     const teams = (db.clubTournamentTeams ?? []).filter(
       (tt) => tt.club_id === club.id && tt.tournament_id === tournamentId,
     )
@@ -3269,7 +3323,7 @@ export const tournamentOperations = {
 
   generateTournamentDraw(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.draw_generate', { tournament_id: tournamentId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     buildBracketDrawInDb(db, tournament)
@@ -3279,7 +3333,7 @@ export const tournamentOperations = {
 
   startTournament(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.start', { tournament_id: tournamentId })
     ensureTournamentEntriesMigrated(db)
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
@@ -3311,7 +3365,7 @@ export const tournamentOperations = {
 
   advancePoolsToKnockout(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.pools_advance', { tournament_id: tournamentId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     if (tournament.format !== 'pools_knockout') {
@@ -3365,7 +3419,7 @@ export const tournamentOperations = {
 
   generateNextSwissRound(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.swiss_next_round', { tournament_id: tournamentId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     if (tournament.format !== 'swiss') throw new Error('Next round pairing only applies to Swiss tournaments')
@@ -3389,7 +3443,7 @@ export const tournamentOperations = {
 
   substituteTournamentPlayer(input: SubstituteTournamentPlayerInput): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.player_substitute', { tournament_id: input.tournament_id, team_id: input.team_id })
     ensureTournamentEntriesMigrated(db)
     const guestName = tidyText(input.new_guest_name) || null
     const newMemberId = input.new_member_id ?? null
@@ -3483,7 +3537,7 @@ export const tournamentOperations = {
 
   swapUnplayedMatchTeams(tournamentId: string, teamId1: string, teamId2: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.teams_swap', { tournament_id: tournamentId })
     if (!teamId1 || !teamId2 || teamId1 === teamId2) {
       throw new Error('Choose two different teams to swap')
     }
@@ -3563,7 +3617,7 @@ export const tournamentOperations = {
 
   setTeamWalkover(tournamentId: string, teamId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.team_walkover', { tournament_id: tournamentId, team_id: teamId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     if (tournament.status !== 'live') throw new Error('Walkovers can only be recorded in a live tournament')
@@ -3600,7 +3654,7 @@ export const tournamentOperations = {
 
   toggleQueuePlayerActive(tournamentId: string, entryId: string, isActive: boolean): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.queue_player_toggle', { tournament_id: tournamentId, entry_id: entryId, is_active: isActive })
     ensureTournamentEntriesMigrated(db)
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
@@ -3618,7 +3672,7 @@ export const tournamentOperations = {
 
   setTournamentScorer(tournamentId: string, userId: string, canScore: boolean): void {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.scorer_set', { tournament_id: tournamentId, user_id: userId, can_score: canScore })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     const isStaff = db.clubRoles.some(
@@ -3644,7 +3698,7 @@ export const tournamentOperations = {
 
   completeTournament(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.complete', { tournament_id: tournamentId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     if (tournament.status !== 'live') throw new Error('Only live tournaments can be marked finished')
@@ -3663,7 +3717,7 @@ export const tournamentOperations = {
 
   cancelTournament(tournamentId: string): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.cancel', { tournament_id: tournamentId })
     const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
     if (!tournament) throw new Error('Tournament not found')
     if (tournament.status === 'completed' || tournament.status === 'cancelled') {
@@ -3767,7 +3821,7 @@ export const tournamentOperations = {
 
   updateTournamentRegistrationSettings(input: UpdateTournamentRegistrationSettingsInput): TournamentDetail {
     const db = load()
-    const club = requireClubAdmin(db)
+    const club = requireClubAdmin(db, 'tournament.registration_settings', { tournament_id: input.tournament_id, registration_open: Boolean(input.registration_open) })
     const t = (db.clubTournaments ?? []).find((row) => row.id === input.tournament_id && row.club_id === club.id)
     if (!t) throw new Error('Tournament not found')
     if (t.status !== 'setup') throw new Error('Registration settings can only be changed during setup')
@@ -4170,6 +4224,11 @@ export const tournamentOperations = {
       reg.invite_code = null
       reg.updated_at = now
     }
+    auditIfSuperadmin(db, 'tournament.registration_decide', club.id, {
+      tournament_id: t.id,
+      registration_id: reg.id,
+      decision,
+    })
     save(db)
     return {
       registration: toRegistrationSummary(db, reg),
@@ -4237,6 +4296,10 @@ export const tournamentOperations = {
     r1.waitlist_position = waitlistPos
     r1.updated_at = now
     if (nextStatus === 'confirmed') materializeConfirmedRegistration(db, r1)
+    auditIfSuperadmin(db, 'tournament.free_agents_pair', club.id, {
+      tournament_id: t.id,
+      registration_id: r1.id,
+    })
     save(db)
     return {
       registration: toRegistrationSummary(db, r1),
@@ -4732,5 +4795,20 @@ export const tournamentOperations = {
       up_next: upNext,
       recent_results: recentResults,
     }
+  },
+
+  platformTournamentRoster(clubId: string): Member[] {
+    const db = load()
+    requirePlatform(db)
+    findClub(db, clubId)
+    return db.members
+      .filter((m) => m.club_id === clubId)
+      .slice()
+      .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.id.localeCompare(b.id))
+      .map((m) => ({
+        ...m,
+        email: null,
+        phone: null,
+      }))
   },
 }

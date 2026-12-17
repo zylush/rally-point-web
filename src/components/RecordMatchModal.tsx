@@ -9,9 +9,10 @@ interface RecordMatchModalProps {
   open: boolean
   onClose: () => void
   onRecord: (input: RecordMatchInput) => Promise<ClubMatch>
+  platformClubId?: string
 }
 
-export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalProps) {
+export function RecordMatchModal({ open, onClose, onRecord, platformClubId }: RecordMatchModalProps) {
   const [roster, setRoster] = useState<Member[]>([])
   const [courts, setCourts] = useState<Court[]>([])
   const [loadingLists, setLoadingLists] = useState(false)
@@ -46,9 +47,19 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
     setNotes('')
     setSubmitting(null)
     setLoadingLists(true)
+    const rosterPromise = platformClubId
+      ? (typeof api.platformTournamentRoster === 'function'
+          ? api.platformTournamentRoster(platformClubId)
+          : Promise.resolve([] as Member[]))
+      : api.memberRoster()
+    const courtsPromise = platformClubId
+      ? (typeof api.platformOpenPlayOptions === 'function'
+          ? api.platformOpenPlayOptions(platformClubId).then((res) => res.courts)
+          : Promise.resolve([] as Court[]))
+      : (typeof api.listCourts === 'function' ? api.listCourts() : Promise.resolve([] as Court[]))
     void Promise.all([
-      api.memberRoster(),
-      typeof api.listCourts === 'function' ? api.listCourts() : Promise.resolve([] as Court[]),
+      rosterPromise,
+      courtsPromise,
     ])
       .then(([members, courtList]) => {
         if (!active) return
@@ -64,7 +75,7 @@ export function RecordMatchModal({ open, onClose, onRecord }: RecordMatchModalPr
     return () => {
       active = false
     }
-  }, [open])
+  }, [open, platformClubId])
 
   useModalDialog(open, {
     dialogRef,

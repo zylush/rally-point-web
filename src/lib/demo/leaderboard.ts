@@ -10,11 +10,21 @@ import type {
   RecordMatchInput,
 } from '../../types'
 import { ymdLocal } from '../../types'
-import { activeClub, activeClubBySlug, clubRoleFor } from './access'
+import { getPlatformScopeClubId } from '../clubContext'
+import { activeClub, activeClubBySlug, clubRoleFor, isPlatformSuperadmin } from './access'
 import { todayISO, uid } from './common'
 import type { DemoClubMatch, DemoDB } from './model'
 import { load, save } from './persistence'
+import { audit, findClub } from './platform'
 import { voidTournamentMatchInDb } from './tournamentVoid'
+
+function resolveSuperadminScopedClub(db: DemoDB): Club {
+  const clubId = getPlatformScopeClubId()
+  if (!clubId) throw new Error('Select a club first')
+  const club = findClub(db, clubId)
+  if (!club.is_active) throw new Error('Club not found')
+  return club
+}
 
 export function tidyText(value: string | null | undefined) {
   return (value ?? '').replace(/\s+/g, ' ').trim()
@@ -28,7 +38,11 @@ export function activePublicClubBySlug(db: DemoDB, slug: string): Club | undefin
 }
 
 export function canScoreClubMatches(db: DemoDB, clubId: string, userId: string | null | undefined) {
-  if (!userId) return false
+  if (!userId || !clubId) return false
+  if (isPlatformSuperadmin(db, userId) && getPlatformScopeClubId() === clubId) {
+    const club = db.clubs.find((c) => c.id === clubId)
+    if (club?.is_active) return true
+  }
   const role = clubRoleFor(db, userId, clubId)
   if (role === 'admin') return true
   if (role !== 'staff') return false
@@ -51,16 +65,28 @@ export function canScoreTournament(
 }
 
 function requireScorer(db: DemoDB) {
+  if (!db.sessionUserId) {
+    throw new Error('Only club admins and designated scorers can record match results')
+  }
+  if (isPlatformSuperadmin(db, db.sessionUserId)) {
+    return resolveSuperadminScopedClub(db)
+  }
   const club = activeClub(db)
-  if (!club || !db.sessionUserId || !canScoreClubMatches(db, club.id, db.sessionUserId)) {
+  if (!club || !canScoreClubMatches(db, club.id, db.sessionUserId)) {
     throw new Error('Only club admins and designated scorers can record match results')
   }
   return club
 }
 
 function requireClubAdmin(db: DemoDB) {
+  if (!db.sessionUserId) {
+    throw new Error('Only club admins can manage designated scorers')
+  }
+  if (isPlatformSuperadmin(db, db.sessionUserId)) {
+    return resolveSuperadminScopedClub(db)
+  }
   const club = activeClub(db)
-  if (!club || !db.sessionUserId || clubRoleFor(db, db.sessionUserId, club.id) !== 'admin') {
+  if (!club || clubRoleFor(db, db.sessionUserId, club.id) !== 'admin') {
     throw new Error('Only club admins can manage designated scorers')
   }
   return club
@@ -277,8 +303,23 @@ export const leaderboardOperations = {
     limit = 100,
   ): ClubLeaderboardSnapshot {
     const db = load()
+    if (!db.sessionUserId) throw new Error('Sign in to view club standings')
+    if (isPlatformSuperadmin(db, db.sessionUserId)) {
+      const club = resolveSuperadminScopedClub(db)
+      const payload = buildPayload(db, club, {
+        period,
+        format,
+        limit: clampLimit(limit, 100, 100),
+        includeVoided: true,
+        myMemberId: null,
+      })
+      return {
+        ...payload,
+        can_score: canScoreClubMatches(db, club.id, db.sessionUserId),
+      }
+    }
     const club = activeClub(db)
-    if (!db.sessionUserId || !club) throw new Error('Sign in to view club standings')
+    if (!club) throw new Error('Sign in to view club standings')
     const role = clubRoleFor(db, db.sessionUserId, club.id)
     if (!role) throw new Error('You do not belong to this club')
 
@@ -371,15 +412,26 @@ export const leaderboardOperations = {
       created_at: now,
     }
     db.clubMatches = [match, ...(db.clubMatches ?? [])]
+    if (isPlatformSuperadmin(db, db.sessionUserId)) {
+      audit(db, db.sessionUserId, 'leaderboard.match_record', club.id, {
+        match_id: match.id,
+        format: match.format,
+        winner_side: match.winner_side,
+      })
+    }
     save(db)
     return hydrateMatch(db, match)
   },
 
   voidClubMatch(matchId: string, reason?: string): void {
     const db = load()
-    const club = activeClub(db)
     const userId = db.sessionUserId
-    if (!club || !userId) {
+    if (!userId) {
+      throw new Error('Only club admins and designated scorers can record match results')
+    }
+    const isSuperadmin = isPlatformSuperadmin(db, userId)
+    const club = isSuperadmin ? resolveSuperadminScopedClub(db) : activeClub(db)
+    if (!club) {
       throw new Error('Only club admins and designated scorers can record match results')
     }
     const cleanReason = tidyText(reason) || null
@@ -414,6 +466,13 @@ export const leaderboardOperations = {
     match.voided_by = userId
     match.voided_at = todayISO()
     match.void_reason = cleanReason
+    if (isSuperadmin) {
+      audit(db, userId, 'leaderboard.match_void', club.id, {
+        match_id: matchId,
+        tournament_id: match.tournament_id,
+        reason: cleanReason,
+      })
+    }
     save(db)
   },
 
@@ -454,6 +513,12 @@ export const leaderboardOperations = {
       }
     } else {
       db.leaderboardScorers = current.filter((row) => !(row.club_id === club.id && row.user_id === userId))
+    }
+    if (isPlatformSuperadmin(db, db.sessionUserId)) {
+      audit(db, db.sessionUserId, 'leaderboard.scorer_set', club.id, {
+        user_id: userId,
+        can_score: canScore,
+      })
     }
     save(db)
   },

@@ -9,6 +9,7 @@ import type {
   LeaderboardScorerStaff,
   Member,
   MyClub,
+  PlatformClub,
   Profile,
   PublicClub,
   PublicClubDetail,
@@ -21,6 +22,7 @@ import {
   StaffLeaderboardPage,
 } from './Leaderboard'
 import { TvBoard } from './ScheduleBoard'
+import { SuperadminLeaderboard } from './SuperadminLeaderboard'
 import { api } from '../lib/api'
 
 const auth = vi.hoisted(() => ({
@@ -54,6 +56,9 @@ vi.mock('../lib/api', () => ({
     voidClubMatch: vi.fn(),
     listLeaderboardScorers: vi.fn(),
     setLeaderboardScorer: vi.fn(),
+    platformClubs: vi.fn(),
+    platformTournamentRoster: vi.fn(),
+    platformOpenPlayOptions: vi.fn(),
   },
 }))
 
@@ -188,6 +193,9 @@ beforeEach(() => {
   vi.mocked(api.voidClubMatch).mockResolvedValue(undefined)
   vi.mocked(api.listLeaderboardScorers).mockResolvedValue(scorers)
   vi.mocked(api.setLeaderboardScorer).mockResolvedValue(undefined)
+  vi.mocked(api.platformClubs).mockResolvedValue([])
+  vi.mocked(api.platformTournamentRoster).mockResolvedValue(roster)
+  vi.mocked(api.platformOpenPlayOptions).mockResolvedValue({ venues: [], courts })
 })
 
 describe('Leaderboard pages & public views', () => {
@@ -579,5 +587,80 @@ describe('Leaderboard pages & public views', () => {
     const fallbackDialog = await screen.findByRole('dialog')
     expect(within(fallbackDialog).getByText('Open play final')).toBeInTheDocument()
     await user.click(within(fallbackDialog).getByRole('button', { name: 'Close player match history' }))
+  })
+
+  it('lets superadmin view, record matches, manage scorers, and switch clubs in SuperadminLeaderboard', async () => {
+    const user = userEvent.setup()
+    const baseClub: Omit<PlatformClub, 'club_id' | 'slug' | 'name'> = {
+      status: 'active',
+      commission_rate: 0.1,
+      booking_fee: 0,
+      city: 'General Santos City',
+      address: null,
+      contact_email: null,
+      contact_phone: null,
+      venue_count: 1,
+      court_count: 1,
+      member_count: 4,
+      admin_count: 1,
+      gross_amount: 0,
+      commission_amount: 0,
+      club_net_amount: 0,
+      entry_count: 0,
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(api.platformClubs).mockResolvedValue([
+      { ...baseClub, club_id: 'club-davao', slug: 'rally-point-davao', name: 'Rally Point Davao' },
+      { ...baseClub, club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan' },
+    ])
+    auth.user = { id: 'u-sa', email: 'superadmin@brinely.info', full_name: 'Morgan Superadmin', role: 'superadmin', created_at: '2026-01-01' }
+    auth.activeClub = null
+    vi.mocked(api.clubLeaderboard).mockResolvedValue({ ...snapshot, can_score: true })
+
+    render(
+      <MemoryRouter initialEntries={['/superadmin/leaderboard']}>
+        <SuperadminLeaderboard />
+      </MemoryRouter>,
+    )
+
+    const clubSelect = await screen.findByLabelText('Club')
+    expect(clubSelect).toHaveValue('club-gensan')
+    expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute(
+      'href',
+      '/superadmin/tournaments?club=club-gensan',
+    )
+    expect(await screen.findByRole('heading', { name: 'Designated scorers' })).toBeInTheDocument()
+
+    // Open Record match modal — uses platform roster & options instead of memberRoster/listCourts
+    await user.click(screen.getByRole('button', { name: 'Record match' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(api.platformTournamentRoster).toHaveBeenCalledWith('club-gensan')
+    expect(api.platformOpenPlayOptions).toHaveBeenCalledWith('club-gensan')
+    expect(api.memberRoster).not.toHaveBeenCalled()
+    expect(api.listCourts).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Singles (1 vs 1)' }))
+    await user.selectOptions(within(dialog).getByLabelText('Team A · Player'), 'mem-1')
+    await user.selectOptions(within(dialog).getByLabelText('Team B · Player'), 'mem-2')
+    await user.click(within(dialog).getByRole('button', { name: 'Team A won' }))
+    await waitFor(() =>
+      expect(api.recordClubMatch).toHaveBeenCalledWith(
+        expect.objectContaining({ format: 'singles', team_a: ['mem-1'], team_b: ['mem-2'], winner_side: 'a' }),
+        'rally-point-gensan',
+      ),
+    )
+
+    // Toggle scorer access
+    await user.click(screen.getByRole('button', { name: 'Allow scoring' }))
+    await waitFor(() => expect(api.setLeaderboardScorer).toHaveBeenCalledWith('u-staff', true))
+
+    // Switching clubs reloads leaderboard & scorers and updates Tournaments shortcut
+    const beforeCalls = vi.mocked(api.clubLeaderboard).mock.calls.length
+    await user.selectOptions(clubSelect, 'club-davao')
+    await waitFor(() => expect(vi.mocked(api.clubLeaderboard).mock.calls.length).toBeGreaterThan(beforeCalls))
+    expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute(
+      'href',
+      '/superadmin/tournaments?club=club-davao',
+    )
   })
 })

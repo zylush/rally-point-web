@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { SuperadminBookings } from './SuperadminBookings'
+import { SuperadminLeaderboard } from './SuperadminLeaderboard'
+import { SuperadminOpenPlay } from './SuperadminOpenPlay'
+import { SuperadminTournaments } from './SuperadminTournaments'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowDown,
@@ -46,7 +49,17 @@ import type {
 } from '../types'
 import { DEFAULT_BOOKING_FEE, fmtDate, fmtDateTime, fmtTime, peso } from '../types'
 
-export type SuperadminSection = 'overview' | 'analytics' | 'clubs' | 'ledger' | 'fees' | 'bookings' | 'requests'
+export type SuperadminSection =
+  | 'overview'
+  | 'analytics'
+  | 'clubs'
+  | 'ledger'
+  | 'fees'
+  | 'bookings'
+  | 'open'
+  | 'tournaments'
+  | 'leaderboard'
+  | 'requests'
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
 
@@ -69,6 +82,9 @@ const sectionTitle: Record<SuperadminSection, string> = {
   ledger: 'Fee ledger',
   fees: 'Fee bills',
   bookings: 'Club bookings',
+  open: 'Club open play',
+  tournaments: 'Club tournaments',
+  leaderboard: 'Club leaderboard',
   requests: 'Owner requests',
 }
 
@@ -187,7 +203,12 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
 
       <main className="safe-bottom app-content-rail space-y-4 px-4 pt-4">
         {section === 'overview' ? (
-          <Link to="/superadmin/bookings" className="btn-secondary md:hidden!">Bookings</Link>
+          <div className="flex flex-wrap gap-2 md:hidden!">
+            <Link to="/superadmin/bookings" className="btn-secondary">Bookings</Link>
+            <Link to="/superadmin/open" className="btn-secondary">Open Play</Link>
+            <Link to="/superadmin/tournaments" className="btn-secondary">Tournaments</Link>
+            <Link to="/superadmin/leaderboard" className="btn-secondary">Leaderboard</Link>
+          </div>
         ) : null}
         {notice ? (
           <p
@@ -206,6 +227,12 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
           <SuperadminFeeBills refreshKey={refreshKey} />
         ) : section === 'bookings' ? (
           <SuperadminBookings key={refreshKey} />
+        ) : section === 'open' ? (
+          <SuperadminOpenPlay key={refreshKey} />
+        ) : section === 'tournaments' ? (
+          <SuperadminTournaments key={refreshKey} />
+        ) : section === 'leaderboard' ? (
+          <SuperadminLeaderboard key={refreshKey} />
         ) : loading ? (
           section === 'overview' ? (
             <OverviewLoading />
@@ -543,6 +570,66 @@ function describeAction(action: PlatformAction) {
       return 'Granted platform access'
     case 'platform_role.delete':
       return 'Removed platform access'
+    case 'open_play.create':
+      return `Created an open play session at ${club}`
+    case 'tournament.create':
+      return `Created a tournament at ${club}`
+    case 'tournament.event_create':
+      return `Created a tournament event at ${club}`
+    case 'tournament.event_update':
+      return `Updated a tournament event at ${club}`
+    case 'tournament.division_add':
+      return `Added a tournament division at ${club}`
+    case 'tournament.players_set':
+      return `Updated tournament players at ${club}`
+    case 'tournament.guest_add':
+      return `Added a tournament guest at ${club}`
+    case 'tournament.entry_remove':
+      return `Removed a tournament player at ${club}`
+    case 'tournament.team_upsert':
+      return `Updated a tournament team at ${club}`
+    case 'tournament.team_remove':
+      return `Removed a tournament team at ${club}`
+    case 'tournament.seeds_reorder':
+      return `Updated tournament seed order at ${club}`
+    case 'tournament.seeds_shuffle':
+      return `Shuffled tournament seeds at ${club}`
+    case 'tournament.draw_generate':
+      return `Generated a tournament draw at ${club}`
+    case 'tournament.start':
+      return `Started a tournament at ${club}`
+    case 'tournament.pools_advance':
+      return `Advanced pools to knockout at ${club}`
+    case 'tournament.swiss_next_round':
+      return `Generated next Swiss round at ${club}`
+    case 'tournament.complete':
+      return `Marked a tournament complete at ${club}`
+    case 'tournament.cancel':
+      return `Cancelled a tournament at ${club}`
+    case 'tournament.scorer_set':
+      return `Updated tournament scorer access at ${club}`
+    case 'tournament.queue_player_toggle':
+      return `Updated tournament queue player status at ${club}`
+    case 'tournament.player_substitute':
+      return `Substituted a tournament player at ${club}`
+    case 'tournament.teams_swap':
+      return `Swapped tournament match teams at ${club}`
+    case 'tournament.team_walkover':
+      return `Recorded a tournament walkover at ${club}`
+    case 'tournament.registration_settings':
+      return `Updated tournament registration settings at ${club}`
+    case 'tournament.registration_decide':
+      return `Reviewed a tournament registration at ${club}`
+    case 'tournament.free_agents_pair':
+      return `Paired tournament free agents at ${club}`
+    case 'tournament.match_operate':
+      return `Updated a tournament match or live score at ${club}`
+    case 'leaderboard.match_record':
+      return `Recorded a match on the leaderboard at ${club}`
+    case 'leaderboard.match_void':
+      return `Voided a leaderboard match at ${club}`
+    case 'leaderboard.scorer_set':
+      return `Updated leaderboard scorer access at ${club}`
     default:
       return action.action
   }

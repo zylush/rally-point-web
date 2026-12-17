@@ -56,6 +56,8 @@ import {
   StaffTournamentDetailPage,
   StaffTournamentEventDetailPage,
   StaffTournamentsPage,
+  SuperadminTournamentDetailPage,
+  SuperadminTournamentEventDetailPage,
 } from './pages/Tournaments'
 import { homeFor } from './lib/roleHome'
 import { PrivacyNoticePage } from './pages/PrivacyNoticePage'
@@ -201,6 +203,11 @@ function AppRoutes() {
           <Route path="/superadmin/ledger" element={<SuperadminPage section="ledger" />} />
           <Route path="/superadmin/fees" element={<SuperadminPage section="fees" />} />
           <Route path="/superadmin/bookings" element={<SuperadminPage section="bookings" />} />
+          <Route path="/superadmin/open" element={<SuperadminPage section="open" />} />
+          <Route path="/superadmin/tournaments" element={<SuperadminPage section="tournaments" />} />
+          <Route path="/superadmin/tournaments/:tournamentId" element={<SuperadminTournamentDetailPage />} />
+          <Route path="/superadmin/events/:eventId" element={<SuperadminTournamentEventDetailPage />} />
+          <Route path="/superadmin/leaderboard" element={<SuperadminPage section="leaderboard" />} />
           <Route path="/superadmin/requests" element={<SuperadminPage section="requests" />} />
           {/* Platform FAQs and contacts only; Help loads no club data for superadmins. */}
           <Route path="/superadmin/help" element={<HelpPage />} />

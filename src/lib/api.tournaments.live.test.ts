@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './api'
-import { setActiveClubId } from './clubContext'
+import { clubAwareFetch, setActiveClubId, setPlatformScopeClubId } from './clubContext'
 
 const live = vi.hoisted(() => {
   const rpc = vi.fn(async (_name: string, _args?: Record<string, unknown>) => ({
@@ -605,5 +605,95 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
 
     live.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'missing fn' } })
     await expect(api.publicClubLiveScoreboard('rally-point-gensan')).resolves.toBeNull()
+  })
+
+  it('calls platform open play & roster RPCs and attaches x-club-id from platformScopeClubId in clubAwareFetch', async () => {
+    setActiveClubId(null)
+    setPlatformScopeClubId('club-davao')
+
+    const originalFetch = globalThis.fetch
+    const mockFetch = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{}', { status: 200 }),
+    )
+    globalThis.fetch = mockFetch as typeof fetch
+    try {
+      await clubAwareFetch('https://example.supabase.co/rest/v1/rpc/list_club_tournaments', { method: 'POST' })
+      const passedInit = mockFetch.mock.calls[0]?.[1]
+      const sentHeaders = new Headers(passedInit?.headers)
+      expect(sentHeaders.get('x-club-id')).toBe('club-davao')
+    } finally {
+      globalThis.fetch = originalFetch
+      setPlatformScopeClubId(null)
+    }
+
+    live.rpc.mockResolvedValueOnce({
+      data: [
+        {
+          venue_id: 'v-davao',
+          venue_name: 'Davao Main',
+          timezone: 'Asia/Manila',
+          open_hour: 6,
+          close_hour: 22,
+          court_id: 'c-davao-1',
+          court_name: 'Court 1',
+          court_status: 'available',
+          hourly_rate: '400',
+          member_rate: null,
+        },
+      ],
+      error: null,
+    })
+    const opts = await api.platformOpenPlayOptions('club-davao')
+    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_options', { p_club_id: 'club-davao' })
+    expect(opts.venues).toHaveLength(1)
+    expect(opts.courts[0]).toMatchObject({ id: 'c-davao-1', hourly_rate: 400 })
+
+    live.rpc.mockResolvedValueOnce({
+      data: [{ id: 'op-1', club_id: 'club-davao', title: 'Drop-in', fee: '250', capacity: '8', seats_taken: '1' }],
+      error: null,
+    })
+    const ops = await api.platformListOpenPlays('club-davao', true, 'v-davao')
+    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_open_plays', {
+      p_club_id: 'club-davao',
+      p_include_past: true,
+      p_venue_id: 'v-davao',
+    })
+    expect(ops[0]).toMatchObject({ id: 'op-1', fee: 250, capacity: 8, seats_taken: 1 })
+
+    live.rpc.mockResolvedValueOnce({
+      data: { id: 'op-2', club_id: 'club-davao', title: 'Friday Open Play', fee: 200, capacity: 10, seats_taken: 0 },
+      error: null,
+    })
+    const createdOp = await api.platformCreateOpenPlay('club-davao', {
+      title: 'Friday Open Play',
+      venue_id: 'v-davao',
+      court_id: 'c-davao-1',
+      start_at: '2026-12-20T10:00:00.000Z',
+      end_at: '2026-12-20T12:00:00.000Z',
+      capacity: 10,
+      fee: 200,
+      skill_level: 'all',
+    })
+    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_create_open_play', {
+      p_club_id: 'club-davao',
+      p_venue_id: 'v-davao',
+      p_court_id: 'c-davao-1',
+      p_title: 'Friday Open Play',
+      p_start_at: '2026-12-20T10:00:00.000Z',
+      p_end_at: '2026-12-20T12:00:00.000Z',
+      p_capacity: 10,
+      p_fee: 200,
+      p_skill_level: 'all',
+      p_notes: null,
+    })
+    expect(createdOp.id).toBe('op-2')
+
+    live.rpc.mockResolvedValueOnce({
+      data: [{ id: 'm-1', club_id: 'club-davao', member_code: 'BR-01', full_name: 'Ana Cruz', status: 'active' }],
+      error: null,
+    })
+    const rosterRows = await api.platformTournamentRoster('club-davao')
+    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_tournament_roster', { p_club_id: 'club-davao' })
+    expect(rosterRows[0]).toMatchObject({ id: 'm-1', email: null, phone: null })
   })
 })

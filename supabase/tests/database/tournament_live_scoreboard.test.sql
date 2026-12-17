@@ -152,10 +152,10 @@ select extensions.throws_ok(
   null, null, 'foreign club admin cannot score another club tournament match');
 
 select set_config('request.jwt.claim.sub', '7c000000-0000-4000-8000-000000000006', true);
-select set_config('request.headers', '{"x-club-id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}', true);
+select set_config('request.headers', '{}', true);
 select extensions.throws_ok(
   format('select public.staff_start_live_match(%L, %L)', current_setting('test.tour_sg'), current_setting('test.m1_id')),
-  '42501', null, 'platform superadmin cannot operate club live scoreboard');
+  '42501', null, 'platform superadmin without explicit club header cannot operate live scoreboard');
 
 -- ---------------------------------------------------------------------------
 -- 9-16: Designated scorer Rally mode, court conflict, point adjust, undo, reset

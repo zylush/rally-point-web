@@ -968,11 +968,11 @@ export const tournamentEventsRelease = Object.freeze({
   dirs: Object.freeze({
     capture: 'docs/release-private/staging-backup-20261218-tournaments-r2',
     restore: 'docs/release-private/staging-backup-restore-20261218-tournaments-r1',
-    dryRun: 'docs/release-private/tournament-events-staging-dryrun-20261218-r1',
+    dryRun: 'docs/release-private/tournament-events-staging-dryrun-20261218-r2',
     apply: 'docs/release-private/tournament-events-staging-apply-20261218-r1',
   }),
   databases: Object.freeze({ restore: 'rally_staging_backup_20261218_tournaments_r1_restore',
-    dryRun: 'rally_staging_backup_20261218_tournaments_r1_dryrun' }),
+    dryRun: 'rally_staging_backup_20261218_tournaments_r2_dryrun' }),
 })
 
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,

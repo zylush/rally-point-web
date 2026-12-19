@@ -4972,6 +4972,12 @@ grant execute on function public.admin_toggle_queue_player_active(uuid, uuid, bo
 revoke all on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) from public, anon, service_role;
 grant execute on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) to authenticated;
 
+revoke all on function public.staff_score_tournament_match(uuid, uuid, text, integer, integer, uuid) from public, anon, service_role;
+grant execute on function public.staff_score_tournament_match(uuid, uuid, text, integer, integer, uuid) to authenticated;
+
+revoke all on function public.staff_cancel_tournament_queue_match(uuid, uuid) from public, anon, service_role;
+grant execute on function public.staff_cancel_tournament_queue_match(uuid, uuid) to authenticated;
+
 comment on table public.club_tournament_events is
   'Parent multi-division tournament event container grouping one or more club_tournaments divisions.';
 comment on table public.club_tournament_entries is

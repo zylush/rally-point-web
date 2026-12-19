@@ -94,6 +94,7 @@ declare
   v_t1 jsonb;
   v_t2 jsonb;
 begin
+  set local role postgres;
   select array_agg(id order by member_code) into v_p1
   from public.members
   where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' and member_code between 'TL-001' and 'TL-008';
@@ -101,6 +102,7 @@ begin
   select array_agg(id order by member_code) into v_p2
   from public.members
   where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' and member_code between 'TL-001' and 'TL-004';
+  set local role authenticated;
 
   v_t1 := public.admin_create_tournament_v2(
     'Live Single Bracket', 'single_elimination', 2, null, true, null, null, v_p1,
@@ -246,22 +248,22 @@ select extensions.is(
 -- ---------------------------------------------------------------------------
 -- 17-20: Doubles Side-Out (0-0-2) progression & TV spotlight exclusivity
 -- ---------------------------------------------------------------------------
+do $$
+declare
+  v_payload jsonb;
+  v_action text;
+begin
+  perform public.staff_start_live_match(current_setting('test.tour_sg')::uuid, current_setting('test.m1_id')::uuid, 'side_out', 11::smallint, true, 'a', '7d000000-0000-4000-8000-000000000001'::uuid);
+  foreach v_action in array array['rally_a', 'rally_b', 'rally_a', 'rally_b', 'rally_a'] loop
+    v_payload := public.staff_record_live_point(current_setting('test.tour_sg')::uuid, current_setting('test.m1_id')::uuid, v_action);
+  end loop;
+  perform set_config('test.side_out_payload', v_payload::text, true);
+end $$;
+
 select extensions.is(
   (select (m ->> 'live_score_a') || '-' || (m ->> 'live_score_b') || '-' || (m ->> 'live_serving_side') || '-' || (m ->> 'live_server_number')
-   from (
-     select m
-     from jsonb_array_elements(
-       public.staff_start_live_match(current_setting('test.tour_sg')::uuid, current_setting('test.m1_id')::uuid, 'side_out', 11::smallint, true, 'a', '7d000000-0000-4000-8000-000000000001'::uuid) -> 'matches'
-     ) x(m) where false
-     union all
-     select m
-     from (
-       select public.staff_record_live_point(current_setting('test.tour_sg')::uuid, current_setting('test.m1_id')::uuid, act) as payload
-       from unnest(array['rally_a', 'rally_b', 'rally_a', 'rally_b', 'rally_a']) with ordinality as u(act, ord)
-       order by u.ord desc limit 1
-     ) fin, jsonb_array_elements(fin.payload -> 'matches') m
-     where m ->> 'id' = current_setting('test.m1_id')
-   ) sub limit 1),
+   from jsonb_array_elements(current_setting('test.side_out_payload')::jsonb -> 'matches') m
+   where m ->> 'id' = current_setting('test.m1_id')),
   '1-1-a-1', 'doubles side-out rules progress correctly from 0-0-2 through faults and side-outs');
 
 select extensions.is(
@@ -285,17 +287,21 @@ select extensions.is(
 -- ---------------------------------------------------------------------------
 -- 21-23: Best-of-3 set transitions, premature guard, finalize + leaderboard sync
 -- ---------------------------------------------------------------------------
+do $$
+declare
+  v_payload jsonb;
+  v_action text;
+begin
+  perform public.staff_start_live_match(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid, 'rally', 11::smallint, true, 'a', null);
+  foreach v_action in array array['rally_a', 'rally_a', 'rally_b', 'end_set'] loop
+    v_payload := public.staff_record_live_point(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid, v_action);
+  end loop;
+  perform set_config('test.bo3_set1_payload', v_payload::text, true);
+end $$;
+
 select extensions.is(
   (select (m ->> 'live_sets_a') || '-' || (m ->> 'live_sets_b') || ':set' || (m ->> 'live_set_number') || ':' || (m ->> 'live_score_a') || '-' || (m ->> 'live_score_b')
-   from (
-     select public.staff_start_live_match(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid, 'rally', 11::smallint, true, 'a', null) as p0
-   ) s0,
-   lateral (
-     select public.staff_record_live_point(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid, act) as payload
-     from unnest(array['rally_a', 'rally_a', 'rally_b', 'end_set']) with ordinality u(act, ord)
-     order by u.ord desc limit 1
-   ) fin,
-   jsonb_array_elements(fin.payload -> 'matches') m
+   from jsonb_array_elements(current_setting('test.bo3_set1_payload')::jsonb -> 'matches') m
    where m ->> 'id' = current_setting('test.bo3_m1')),
   '1-0:set2:0-0', 'end_set records Set 1 and advances Best-of-3 to Set 2 0-0');
 
@@ -303,15 +309,20 @@ select extensions.throws_ok(
   format('select public.staff_finalize_live_match(%L, %L)', current_setting('test.tour_bo3'), current_setting('test.bo3_m1')),
   '22023', null, 'Best-of-3 cannot finalize at 1-0 sets');
 
+do $$
+declare
+  v_action text;
+begin
+  foreach v_action in array array['rally_a', 'rally_a', 'rally_b'] loop
+    perform public.staff_record_live_point(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid, v_action);
+  end loop;
+end $$;
+
 select extensions.is(
   (select (m ->> 'status') || ':' || (m ->> 'winner_side') || ':' || coalesce((m ->> 'club_match_id') is not null, false)::text || ':' || (m ->> 'is_featured_on_tv')
-   from (
-     select public.staff_record_live_point(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid, act) as payload
-     from unnest(array['rally_a', 'rally_a', 'rally_b']) with ordinality u(act, ord)
-     order by u.ord desc limit 1
-   ) s2,
-   lateral public.staff_finalize_live_match(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid) fin,
-   jsonb_array_elements(fin -> 'matches') m
+   from jsonb_array_elements(
+     public.staff_finalize_live_match(current_setting('test.tour_bo3')::uuid, current_setting('test.bo3_m1')::uuid) -> 'matches'
+   ) m
    where m ->> 'id' = current_setting('test.bo3_m1')),
   'completed:a:true:false', 'finalizing 2-0 Best-of-3 completes match, syncs leaderboard, and clears TV star');
 

@@ -273,12 +273,12 @@ begin
             'club_id', c.club_id,
             'venue_id', c.venue_id,
             'name', c.name,
-            'type', c.type,
-            'surface', c.surface,
+            'type', c.court_type,
+            'surface', null,
             'status', c.status,
             'hourly_rate', c.hourly_rate,
             'member_rate', c.member_rate,
-            'notes', c.notes
+            'notes', null
           ) else null end,
           'signups', coalesce((
             select jsonb_agg(
@@ -361,6 +361,12 @@ begin
   if p_start_at is null or p_end_at is null or p_end_at <= p_start_at then
     raise exception 'End time must be after start time' using errcode = '22023';
   end if;
+  if p_start_at < now() - interval '5 minutes' then
+    raise exception 'Pick a start time that has not passed' using errcode = '22023';
+  end if;
+  if p_end_at - p_start_at > interval '24 hours' then
+    raise exception 'An open play session can last up to 24 hours' using errcode = '22023';
+  end if;
   if p_capacity is null or p_capacity < 2 or p_capacity > 64 then
     raise exception 'Capacity must be between 2 and 64' using errcode = '22023';
   end if;
@@ -396,6 +402,8 @@ begin
   ) then
     raise exception 'Active location not found in this club' using errcode = 'P0002';
   end if;
+
+  perform private.release_lapsed_holds(p_club_id);
 
   insert into public.open_plays (
     club_id, venue_id, title, court_id, start_at, end_at,
@@ -459,8 +467,9 @@ as $$
 begin
   perform private.club_manage_actor(p_club_id);
   return query
-  select m.id, m.club_id, m.member_code, m.full_name, m.nickname, m.status
+  select m.id, m.club_id, m.member_code, m.full_name, p.nickname, m.status
   from public.members m
+  left join public.profiles p on p.id = m.user_id
   where m.club_id = p_club_id
   order by m.full_name asc, m.id asc;
 end;
@@ -647,6 +656,13 @@ begin
 
   if not found then
     raise exception 'Registration not found' using errcode = 'P0002';
+  end if;
+  if exists (
+    select 1 from public.members m
+    where m.club_id = v_club and m.user_id = auth.uid()
+      and m.id in (v_reg.member_id, v_reg.partner_member_id)
+  ) then
+    raise exception 'Another staff member or an admin must decide your own registration' using errcode = '42501';
   end if;
 
   select * into v_t
@@ -2921,7 +2937,7 @@ begin
     select jsonb_agg(jsonb_build_object(
       'user_id', r.user_id,
       'full_name', coalesce(p.full_name, 'Staff'),
-      'email', coalesce(p.email, ''),
+      'email', case when private.is_platform_superadmin() then '' else coalesce(p.email, '') end,
       'can_score', (s.user_id is not null)
     ) order by lower(coalesce(p.full_name, '')), r.user_id)
     from public.club_staff_roles r

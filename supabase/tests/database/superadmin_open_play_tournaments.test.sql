@@ -145,8 +145,8 @@ begin
   from public.club_manage_tournament_roster('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 
   v_detail := public.admin_create_tournament_v2(
-    'Club B Superadmin RR',
-    'round_robin',
+    'Club B Superadmin Queue',
+    'random_queue',
     2,
     '8e000000-0000-4000-8000-000000000001',
     true,
@@ -164,7 +164,7 @@ begin
   v_match_id := (v_detail -> 'matches' -> 0 ->> 'id')::uuid;
   perform set_config('test.sa_match_id', v_match_id::text, true);
 
-  perform public.staff_start_live_match(v_tour_id, v_match_id, 'rally', 11, true, 'a', '8e000000-0000-4000-8000-000000000002');
+  perform public.staff_start_live_match(v_tour_id, v_match_id, 'rally', 11::smallint, true, 'a', '8e000000-0000-4000-8000-000000000002');
   perform public.staff_record_live_point(v_tour_id, v_match_id, 'rally_a');
   perform public.staff_finalize_live_match(v_tour_id, v_match_id);
 end
@@ -230,7 +230,7 @@ select extensions.throws_ok(
   'P0002', null, 'superadmin sees Tournament not found on nonexistent tournament id');
 
 select extensions.throws_ok(
-  $$select public.admin_update_club_profile('About', null, null, null, null, null, null, '{}'::text[], null, null, null)$$,
+  $$select public.admin_update_club_profile('About', null, null, null, null, null, null, '{}'::text[], null, null, null, null)$$,
   '42501', null, 'non-tournament club admin endpoints still refuse platform superadmin');
 
 -- 19-22. Superadmin without explicit x-club-id header is denied on leaderboard read & write RPCs

@@ -262,7 +262,7 @@ begin
     left join public.courts c on c.id = m.court_id and c.club_id = m.club_id
     left join public.club_tournament_teams ta on ta.id = m.team_a_id and ta.club_id = m.club_id
     left join public.club_tournament_teams tb on tb.id = m.team_b_id and tb.club_id = m.club_id
-    where m.club_id = p_club_id and m.tournament_id = p_tournament_id
+    where m.club_id = p_club_id and m.tournament_id = p_tournament_id and m.status <> 'voided'
   ), '[]'::jsonb)
   into v_matches;
 
@@ -281,6 +281,8 @@ begin
       m.winner_side,
       m.score_a,
       m.score_b,
+      m.set_scores,
+      m.is_walkover,
       m.team_a_entry_ids,
       m.team_b_entry_ids
     from public.club_tournament_matches m
@@ -293,6 +295,17 @@ begin
       mp_id as entry_id,
       (c.winner_side = side_label) as won,
       case
+        when c.is_walkover then 0
+        when jsonb_typeof(c.set_scores) = 'array' and jsonb_array_length(c.set_scores) > 0 then
+          coalesce((
+            select sum(
+              case when side_label = 'a'
+                then (s ->> 'a')::integer - (s ->> 'b')::integer
+                else (s ->> 'b')::integer - (s ->> 'a')::integer
+              end
+            )::integer
+            from jsonb_array_elements(c.set_scores) s
+          ), 0)
         when c.score_a is null or c.score_b is null then 0
         when side_label = 'a' then c.score_a - c.score_b
         else c.score_b - c.score_a
@@ -433,7 +446,7 @@ begin
       select jsonb_agg(jsonb_build_object(
         'user_id', r.user_id,
         'full_name', coalesce(p.full_name, 'Staff'),
-        'email', coalesce(p.email, ''),
+        'email', case when private.is_platform_superadmin() then '' else coalesce(p.email, '') end,
         'is_club_scorer', (cs.user_id is not null),
         'can_score', (cs.user_id is not null or ts.user_id is not null)
       ) order by lower(coalesce(p.full_name, '')), r.user_id)
@@ -665,6 +678,10 @@ begin
   if v_m.status not in ('ready', 'playing') then
     raise exception 'Only an active or ready match can start live scoring' using errcode = '22023';
   end if;
+  if v_m.status = 'playing' and v_m.live_started_at is not null
+     and (v_m.live_score_a > 0 or v_m.live_score_b > 0 or v_m.live_sets_a > 0 or v_m.live_sets_b > 0) then
+    raise exception 'This match already has a live score. Reset it first to start again.' using errcode = '22023';
+  end if;
   if coalesce(array_length(v_m.team_a_entry_ids, 1), 0) <> v_t.team_size
      or coalesce(array_length(v_m.team_b_entry_ids, 1), 0) <> v_t.team_size then
     raise exception 'Both teams must be set before starting live scoring' using errcode = '22023';
@@ -678,6 +695,9 @@ begin
     if not found then
       raise exception 'Court not found in this club' using errcode = 'P0002';
     end if;
+    if exists (select 1 from public.courts co where co.id = v_court_id and co.status = 'maintenance'::public.court_status) then
+      raise exception 'This court is out of service. Pick another court.' using errcode = '22023';
+    end if;
     if v_t.venue_id is not null and v_court_venue_id <> v_t.venue_id then
       raise exception 'Court belongs to another venue' using errcode = '22023';
     end if;
@@ -685,7 +705,6 @@ begin
       select 1
       from public.club_tournament_matches om
       where om.club_id = v_club
-        and om.tournament_id = p_tournament_id
         and om.id <> p_match_id
         and om.status = 'playing'
         and om.court_id = v_court_id
@@ -1538,29 +1557,29 @@ alter function public.get_public_club_live_scoreboard(text, uuid) owner to postg
 revoke all on function private.live_match_fields_json(public.club_tournament_matches) from public, anon, authenticated, service_role;
 revoke all on function private.tournament_detail_payload(uuid, uuid, uuid, boolean) from public, anon, authenticated, service_role;
 
-revoke all on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) from public, anon;
+revoke all on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) from public, anon, service_role;
 grant execute on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) to authenticated;
 
-revoke all on function public.staff_void_tournament_match(uuid, uuid, text) from public, anon;
+revoke all on function public.staff_void_tournament_match(uuid, uuid, text) from public, anon, service_role;
 grant execute on function public.staff_void_tournament_match(uuid, uuid, text) to authenticated;
 
-revoke all on function public.staff_start_live_match(uuid, uuid, text, smallint, boolean, text, uuid) from public, anon;
+revoke all on function public.staff_start_live_match(uuid, uuid, text, smallint, boolean, text, uuid) from public, anon, service_role;
 grant execute on function public.staff_start_live_match(uuid, uuid, text, smallint, boolean, text, uuid) to authenticated;
 
-revoke all on function public.staff_record_live_point(uuid, uuid, text) from public, anon;
+revoke all on function public.staff_record_live_point(uuid, uuid, text) from public, anon, service_role;
 grant execute on function public.staff_record_live_point(uuid, uuid, text) to authenticated;
 
-revoke all on function public.staff_undo_live_point(uuid, uuid) from public, anon;
+revoke all on function public.staff_undo_live_point(uuid, uuid) from public, anon, service_role;
 grant execute on function public.staff_undo_live_point(uuid, uuid) to authenticated;
 
-revoke all on function public.staff_reset_live_match(uuid, uuid) from public, anon;
+revoke all on function public.staff_reset_live_match(uuid, uuid) from public, anon, service_role;
 grant execute on function public.staff_reset_live_match(uuid, uuid) to authenticated;
 
-revoke all on function public.staff_finalize_live_match(uuid, uuid) from public, anon;
+revoke all on function public.staff_finalize_live_match(uuid, uuid) from public, anon, service_role;
 grant execute on function public.staff_finalize_live_match(uuid, uuid) to authenticated;
 
-revoke all on function public.staff_set_featured_live_match(uuid, uuid, boolean) from public, anon;
+revoke all on function public.staff_set_featured_live_match(uuid, uuid, boolean) from public, anon, service_role;
 grant execute on function public.staff_set_featured_live_match(uuid, uuid, boolean) to authenticated;
 
-revoke all on function public.get_public_club_live_scoreboard(text, uuid) from public;
+revoke all on function public.get_public_club_live_scoreboard(text, uuid) from public, service_role;
 grant execute on function public.get_public_club_live_scoreboard(text, uuid) to anon, authenticated;

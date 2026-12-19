@@ -341,16 +341,17 @@ declare
   v_sa int;
   v_sb int;
 begin
-  -- Make T3 beat T2 (11-9), T1 beat T3 (11-5), T2 beat T1 (11-10) -> all 1W-1L? Wait: test 2-way tie:
-  -- T1 beats T3 (11-9), T2 beats T3 (11-10), T2 beats T1 (11-9) -> T2=2W, T1=1W, T3=0W.
-  -- To get a 2-way tie on 1W: use 4 teams or let's just check standings order directly!
-  -- Actually in 3 teams: T1 beats T2? No, for 2-way tie on 1W, T3=2W (beats T1 11-5, T2 11-5), and T2 beats T1 (11-10)!
-  -- Even though T1 has better diff? (-6+?-1 vs -6+?+1 -> T2 has better diff too. Wait: T3 beats T1 11-9 (-2) and T3 beats T2 11-2 (-9), and T2 beats T1 11-10! Then T1 diff = -3, T2 diff = -8, YET T2 beat T1 H2H!)
-  for v_m in
-    select id, team_a_id, team_b_id
+  -- T3 beats T1 11-9 and T2 11-2; T2 beats T1 11-10. T1 and T2 both finish 1W-1L,
+  -- T1 with the better point difference (-3 vs -8) but T2 wins head-to-head.
+  set local role postgres;
+  create temporary table tf_rr_ready on commit drop as
+    select id, team_a_id, team_b_id, round_number, match_order
     from public.club_tournament_matches
-    where tournament_id = v_tid and status = 'ready'
-    order by round_number, match_order
+    where tournament_id = v_tid and status = 'ready';
+  grant select on tf_rr_ready to authenticated;
+  set local role authenticated;
+  for v_m in
+    select id, team_a_id, team_b_id from tf_rr_ready order by round_number, match_order
   loop
     if (v_m.team_a_id = v_t3 and v_m.team_b_id = v_t1) then
       v_win := 'a'; v_sa := 11; v_sb := 9;
@@ -400,14 +401,17 @@ select extensions.is(
 do $$
 declare
   v_tid uuid := current_setting('test.pk')::uuid;
-  v_m record;
+  v_ids uuid[];
+  v_id uuid;
 begin
-  for v_m in
-    select id from public.club_tournament_matches
-    where tournament_id = v_tid and stage = 'pool' and status = 'ready'
-    order by round_number, match_order
+  set local role postgres;
+  select array_agg(id order by round_number, match_order) into v_ids
+  from public.club_tournament_matches
+  where tournament_id = v_tid and stage = 'pool' and status = 'ready';
+  set local role authenticated;
+  foreach v_id in array coalesce(v_ids, '{}'::uuid[])
   loop
-    perform public.staff_score_tournament_match(v_tid, v_m.id, 'a', 11, 5);
+    perform public.staff_score_tournament_match(v_tid, v_id, 'a', 11, 5);
   end loop;
 end;
 $$;
@@ -441,13 +445,17 @@ select extensions.lives_ok(
 do $$
 declare
   v_tid uuid := current_setting('test.sw')::uuid;
-  v_m record;
+  v_ids uuid[];
+  v_id uuid;
 begin
-  for v_m in
-    select id from public.club_tournament_matches
-    where tournament_id = v_tid and round_number = 1 and status = 'ready'
+  set local role postgres;
+  select array_agg(id) into v_ids
+  from public.club_tournament_matches
+  where tournament_id = v_tid and round_number = 1 and status = 'ready';
+  set local role authenticated;
+  foreach v_id in array coalesce(v_ids, '{}'::uuid[])
   loop
-    perform public.staff_score_tournament_match(v_tid, v_m.id, 'a', 11, 7);
+    perform public.staff_score_tournament_match(v_tid, v_id, 'a', 11, 7);
   end loop;
 end;
 $$;

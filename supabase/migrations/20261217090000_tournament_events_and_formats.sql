@@ -57,7 +57,7 @@ create index club_tournament_events_club_venue on public.club_tournament_events 
 create index club_tournament_events_created_by on public.club_tournament_events (created_by);
 
 alter table public.club_tournament_events enable row level security;
-revoke all on table public.club_tournament_events from public, anon, authenticated;
+revoke all on table public.club_tournament_events from public, anon, authenticated, service_role;
 create policy no_direct_api_access on public.club_tournament_events
   as restrictive for all to anon, authenticated using (false) with check (false);
 
@@ -124,7 +124,7 @@ create unique index club_tournament_entries_unique_member
   where member_id is not null;
 
 alter table public.club_tournament_entries enable row level security;
-revoke all on table public.club_tournament_entries from public, anon, authenticated;
+revoke all on table public.club_tournament_entries from public, anon, authenticated, service_role;
 create policy no_direct_api_access on public.club_tournament_entries
   as restrictive for all to anon, authenticated using (false) with check (false);
 
@@ -177,12 +177,10 @@ create index club_tournament_teams_club_entry_2 on public.club_tournament_teams 
 
 update public.club_tournament_teams tt
 set entry_1_id = e1.id,
-    entry_2_id = e2.id
+    entry_2_id = (select e2.id from public.club_tournament_entries e2
+                  where e2.club_id = tt.club_id and e2.tournament_id = tt.tournament_id
+                    and e2.member_id = tt.player_2_id)
 from public.club_tournament_entries e1
-left join public.club_tournament_entries e2
-  on e2.club_id = tt.club_id
- and e2.tournament_id = tt.tournament_id
- and e2.member_id = tt.player_2_id
 where e1.club_id = tt.club_id
   and e1.tournament_id = tt.tournament_id
   and e1.member_id = tt.player_1_id
@@ -4908,70 +4906,70 @@ revoke all on function private.event_detail_payload(uuid, uuid, boolean) from pu
 revoke all on function private.score_tournament_match_core(uuid, uuid, uuid, text, integer, integer, jsonb, uuid, boolean) from public, anon, authenticated, service_role;
 revoke all on function private.void_tournament_match_core(uuid, public.club_tournament_matches) from public, anon, authenticated, service_role;
 
-revoke all on function public.list_public_tournament_events(text, integer) from public;
+revoke all on function public.list_public_tournament_events(text, integer) from public, service_role;
 grant execute on function public.list_public_tournament_events(text, integer) to anon, authenticated;
 
-revoke all on function public.list_public_club_tournament_events(text, integer) from public;
+revoke all on function public.list_public_club_tournament_events(text, integer) from public, service_role;
 grant execute on function public.list_public_club_tournament_events(text, integer) to anon, authenticated;
 
-revoke all on function public.get_public_tournament_event(text, uuid) from public;
+revoke all on function public.get_public_tournament_event(text, uuid) from public, service_role;
 grant execute on function public.get_public_tournament_event(text, uuid) to anon, authenticated;
 
-revoke all on function public.list_club_tournament_events(integer) from public, anon;
+revoke all on function public.list_club_tournament_events(integer) from public, anon, service_role;
 grant execute on function public.list_club_tournament_events(integer) to authenticated;
 
-revoke all on function public.get_club_tournament_event(uuid) from public, anon;
+revoke all on function public.get_club_tournament_event(uuid) from public, anon, service_role;
 grant execute on function public.get_club_tournament_event(uuid) to authenticated;
 
-revoke all on function public.admin_create_tournament_v2(text, text, integer, uuid, boolean, timestamptz, text, uuid[], text, text, integer, integer, boolean, integer, integer) from public, anon;
+revoke all on function public.admin_create_tournament_v2(text, text, integer, uuid, boolean, timestamptz, text, uuid[], text, text, integer, integer, boolean, integer, integer) from public, anon, service_role;
 grant execute on function public.admin_create_tournament_v2(text, text, integer, uuid, boolean, timestamptz, text, uuid[], text, text, integer, integer, boolean, integer, integer) to authenticated;
 
-revoke all on function public.admin_create_tournament_event(text, uuid, timestamptz, text, jsonb) from public, anon;
+revoke all on function public.admin_create_tournament_event(text, uuid, timestamptz, text, jsonb) from public, anon, service_role;
 grant execute on function public.admin_create_tournament_event(text, uuid, timestamptz, text, jsonb) to authenticated;
 
-revoke all on function public.admin_update_tournament_event(uuid, text, uuid, timestamptz, text) from public, anon;
+revoke all on function public.admin_update_tournament_event(uuid, text, uuid, timestamptz, text) from public, anon, service_role;
 grant execute on function public.admin_update_tournament_event(uuid, text, uuid, timestamptz, text) to authenticated;
 
-revoke all on function public.admin_add_event_division(uuid, text, text, integer, text, text, boolean, integer, integer, boolean, integer, integer, text) from public, anon;
+revoke all on function public.admin_add_event_division(uuid, text, text, integer, text, text, boolean, integer, integer, boolean, integer, integer, text) from public, anon, service_role;
 grant execute on function public.admin_add_event_division(uuid, text, text, integer, text, text, boolean, integer, integer, boolean, integer, integer, text) to authenticated;
 
-revoke all on function public.admin_add_tournament_guest(uuid, text) from public, anon;
+revoke all on function public.admin_add_tournament_guest(uuid, text) from public, anon, service_role;
 grant execute on function public.admin_add_tournament_guest(uuid, text) to authenticated;
 
-revoke all on function public.admin_remove_tournament_entry(uuid, uuid) from public, anon;
+revoke all on function public.admin_remove_tournament_entry(uuid, uuid) from public, anon, service_role;
 grant execute on function public.admin_remove_tournament_entry(uuid, uuid) to authenticated;
 
-revoke all on function public.admin_upsert_tournament_team(uuid, uuid, uuid, text, uuid) from public, anon;
+revoke all on function public.admin_upsert_tournament_team(uuid, uuid, uuid, text, uuid) from public, anon, service_role;
 grant execute on function public.admin_upsert_tournament_team(uuid, uuid, uuid, text, uuid) to authenticated;
 
-revoke all on function public.admin_remove_tournament_team(uuid, uuid) from public, anon;
+revoke all on function public.admin_remove_tournament_team(uuid, uuid) from public, anon, service_role;
 grant execute on function public.admin_remove_tournament_team(uuid, uuid) to authenticated;
 
-revoke all on function public.admin_reorder_tournament_seeds(uuid, uuid[]) from public, anon;
+revoke all on function public.admin_reorder_tournament_seeds(uuid, uuid[]) from public, anon, service_role;
 grant execute on function public.admin_reorder_tournament_seeds(uuid, uuid[]) to authenticated;
 
-revoke all on function public.admin_shuffle_tournament_seeds(uuid) from public, anon;
+revoke all on function public.admin_shuffle_tournament_seeds(uuid) from public, anon, service_role;
 grant execute on function public.admin_shuffle_tournament_seeds(uuid) to authenticated;
 
-revoke all on function public.admin_advance_pools_to_knockout(uuid) from public, anon;
+revoke all on function public.admin_advance_pools_to_knockout(uuid) from public, anon, service_role;
 grant execute on function public.admin_advance_pools_to_knockout(uuid) to authenticated;
 
-revoke all on function public.admin_generate_next_swiss_round(uuid) from public, anon;
+revoke all on function public.admin_generate_next_swiss_round(uuid) from public, anon, service_role;
 grant execute on function public.admin_generate_next_swiss_round(uuid) to authenticated;
 
-revoke all on function public.admin_substitute_tournament_player(uuid, uuid, uuid, uuid, text) from public, anon;
+revoke all on function public.admin_substitute_tournament_player(uuid, uuid, uuid, uuid, text) from public, anon, service_role;
 grant execute on function public.admin_substitute_tournament_player(uuid, uuid, uuid, uuid, text) to authenticated;
 
-revoke all on function public.admin_swap_unplayed_match_teams(uuid, uuid, uuid) from public, anon;
+revoke all on function public.admin_swap_unplayed_match_teams(uuid, uuid, uuid) from public, anon, service_role;
 grant execute on function public.admin_swap_unplayed_match_teams(uuid, uuid, uuid) to authenticated;
 
-revoke all on function public.admin_set_team_walkover(uuid, uuid) from public, anon;
+revoke all on function public.admin_set_team_walkover(uuid, uuid) from public, anon, service_role;
 grant execute on function public.admin_set_team_walkover(uuid, uuid) to authenticated;
 
-revoke all on function public.admin_toggle_queue_player_active(uuid, uuid, boolean) from public, anon;
+revoke all on function public.admin_toggle_queue_player_active(uuid, uuid, boolean) from public, anon, service_role;
 grant execute on function public.admin_toggle_queue_player_active(uuid, uuid, boolean) to authenticated;
 
-revoke all on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) from public, anon;
+revoke all on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) from public, anon, service_role;
 grant execute on function public.staff_score_tournament_match_v2(uuid, uuid, text, integer, integer, jsonb, uuid, boolean) to authenticated;
 
 comment on table public.club_tournament_events is

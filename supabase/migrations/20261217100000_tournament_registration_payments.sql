@@ -57,6 +57,7 @@ create table public.club_tournament_registrations (
   tournament_id uuid not null,
   member_id uuid not null,
   partner_member_id uuid,
+  invited_member_id uuid,
   team_name text constraint club_tournament_registrations_team_name_check
     check (team_name is null or (char_length(team_name) between 1 and 80 and team_name = btrim(team_name))),
   is_free_agent boolean not null default false,
@@ -106,8 +107,16 @@ create table public.club_tournament_registrations (
   constraint club_tournament_registrations_member_fk
     foreign key (club_id, member_id) references public.members (club_id, id) on delete restrict,
   constraint club_tournament_registrations_partner_fk
-    foreign key (club_id, partner_member_id) references public.members (club_id, id) on delete restrict
+    foreign key (club_id, partner_member_id) references public.members (club_id, id) on delete restrict,
+  constraint club_tournament_registrations_invited_fk
+    foreign key (club_id, invited_member_id) references public.members (club_id, id) on delete restrict
 );
+
+create index club_tournament_registrations_club_invited
+  on public.club_tournament_registrations (club_id, invited_member_id);
+create unique index club_tournament_registrations_active_payment_ref_uniq
+  on public.club_tournament_registrations (club_id, lower(payment_reference))
+  where payment_reference is not null and status not in ('rejected', 'cancelled');
 
 create index club_tournament_registrations_club_tournament
   on public.club_tournament_registrations (club_id, tournament_id);
@@ -130,7 +139,7 @@ create unique index club_tournament_registrations_active_partner_uniq
   where partner_member_id is not null and status not in ('rejected', 'cancelled');
 
 alter table public.club_tournament_registrations enable row level security;
-revoke all on table public.club_tournament_registrations from public, anon, authenticated;
+revoke all on table public.club_tournament_registrations from public, anon, authenticated, service_role;
 create policy no_direct_api_access on public.club_tournament_registrations
   as restrictive for all to anon, authenticated using (false) with check (false);
 
@@ -325,6 +334,12 @@ begin
 
   if not found then
     raise exception 'Tournament not found' using errcode = 'P0002';
+  end if;
+  if exists (
+    select 1 from public.club_tournament_matches m
+    where m.club_id = v_t.club_id and m.tournament_id = v_t.id
+  ) then
+    raise exception 'Clear the draw before adding more confirmed players' using errcode = '22023';
   end if;
 
   select e.id into v_e1
@@ -1321,6 +1336,7 @@ declare
   v_t public.club_tournaments;
   v_member_id uuid;
   v_partner_id uuid := null;
+  v_invited_id uuid := null;
   v_is_team_slot boolean;
   v_confirmed integer;
   v_is_full boolean;
@@ -1418,19 +1434,21 @@ begin
     ) then
       raise exception 'Your partner is already registered in this division' using errcode = '23505';
     end if;
+    v_invited_id := v_partner_id;
+    v_partner_id := null;
   end if;
 
   v_confirmed := private.tournament_confirmed_slot_count(v_t);
   v_is_full := v_t.max_entries is not null and v_confirmed >= v_t.max_entries;
 
-  if v_mode in ('create_invite', 'free_agent') then
+  if v_mode in ('create_invite', 'free_agent', 'partner_code') then
     if v_is_full and not v_t.waitlist_enabled then
       raise exception 'This division is full' using errcode = '22023';
     end if;
     v_status := 'pending_partner';
     v_fee := private.compute_registration_fee(v_t, true);
-    if v_mode = 'create_invite' then
-      v_invite := 'TM-' || upper(substr(replace(extensions.gen_random_uuid()::text, '-', ''), 1, 6));
+    if v_mode in ('create_invite', 'partner_code') then
+      v_invite := 'TM-' || upper(substr(replace(extensions.gen_random_uuid()::text, '-', ''), 1, 10));
     end if;
   else
     v_fee := private.compute_registration_fee(v_t, v_partner_id is not null);
@@ -1448,7 +1466,7 @@ begin
   end if;
 
   insert into public.club_tournament_registrations (
-    club_id, tournament_id, member_id, partner_member_id, team_name,
+    club_id, tournament_id, member_id, partner_member_id, invited_member_id, team_name,
     is_free_agent, invite_code, status, fee_amount,
     confirmed_at, waitlist_position
   )
@@ -1457,6 +1475,7 @@ begin
     v_t.id,
     v_member_id,
     v_partner_id,
+    v_invited_id,
     v_team_name,
     (v_mode = 'free_agent'),
     v_invite,
@@ -1531,6 +1550,9 @@ begin
   if v_partner_id = v_reg.member_id then
     raise exception 'You cannot join your own team invite' using errcode = '22023';
   end if;
+  if v_reg.invited_member_id is not null and v_reg.invited_member_id <> v_partner_id then
+    raise exception 'Invite code is invalid or already used' using errcode = 'P0002';
+  end if;
 
   if exists (
     select 1 from public.club_tournament_registrations r
@@ -1601,7 +1623,7 @@ begin
     raise exception 'Please sign in as a player to submit payment' using errcode = '42501';
   end if;
   if char_length(v_ref) < 2 or char_length(v_ref) > 80 then
-    raise exception 'Enter a valid GCash or payment reference number (2 to 80 characters)' using errcode = '22023';
+    raise exception 'Enter the payment reference number from your payment app (2 to 80 characters)' using errcode = '22023';
   end if;
 
   select * into v_reg
@@ -1637,6 +1659,14 @@ begin
     where pm.id = p_payment_method_id and pm.club_id = v_reg.club_id and pm.is_active
   ) then
     raise exception 'Selected payment method is not available for this club' using errcode = 'P0002';
+  end if;
+  if exists (
+    select 1 from public.club_tournament_registrations r
+    where r.club_id = v_reg.club_id and r.id <> v_reg.id
+      and lower(r.payment_reference) = lower(v_ref)
+      and r.status not in ('rejected', 'cancelled')
+  ) then
+    raise exception 'That payment reference was already used. Check the number from your payment app.' using errcode = '23505';
   end if;
 
   update public.club_tournament_registrations
@@ -2073,47 +2103,47 @@ alter function public.staff_list_tournament_registrations(uuid) owner to postgre
 alter function public.staff_decide_tournament_registration(uuid, text, text) owner to postgres;
 alter function public.staff_pair_tournament_free_agents(uuid, uuid, uuid, text) owner to postgres;
 
-revoke all on function private.require_tournament_staff_or_admin() from public, anon, authenticated;
-revoke all on function private.ensure_club_player_member(uuid, uuid) from public, anon, authenticated;
-revoke all on function private.registration_is_team_slot(public.club_tournaments) from public, anon, authenticated;
-revoke all on function private.tournament_confirmed_slot_count(public.club_tournaments) from public, anon, authenticated;
-revoke all on function private.compute_registration_fee(public.club_tournaments, boolean) from public, anon, authenticated;
-revoke all on function private.next_waitlist_position(uuid) from public, anon, authenticated;
-revoke all on function private.materialize_confirmed_registration(uuid) from public, anon, authenticated;
-revoke all on function private.dematerialize_registration(public.club_tournament_registrations) from public, anon, authenticated;
-revoke all on function private.tournament_registration_json(uuid) from public, anon, authenticated;
-revoke all on function private.tournament_summary_json(uuid) from public, anon, authenticated;
-revoke all on function private.tournament_detail_payload(uuid, uuid, uuid, boolean) from public, anon, authenticated;
+revoke all on function private.require_tournament_staff_or_admin() from public, anon, authenticated, service_role;
+revoke all on function private.ensure_club_player_member(uuid, uuid) from public, anon, authenticated, service_role;
+revoke all on function private.registration_is_team_slot(public.club_tournaments) from public, anon, authenticated, service_role;
+revoke all on function private.tournament_confirmed_slot_count(public.club_tournaments) from public, anon, authenticated, service_role;
+revoke all on function private.compute_registration_fee(public.club_tournaments, boolean) from public, anon, authenticated, service_role;
+revoke all on function private.next_waitlist_position(uuid) from public, anon, authenticated, service_role;
+revoke all on function private.materialize_confirmed_registration(uuid) from public, anon, authenticated, service_role;
+revoke all on function private.dematerialize_registration(public.club_tournament_registrations) from public, anon, authenticated, service_role;
+revoke all on function private.tournament_registration_json(uuid) from public, anon, authenticated, service_role;
+revoke all on function private.tournament_summary_json(uuid) from public, anon, authenticated, service_role;
+revoke all on function private.tournament_detail_payload(uuid, uuid, uuid, boolean) from public, anon, authenticated, service_role;
 
-revoke all on function public.get_public_tournament(text, uuid) from public;
+revoke all on function public.get_public_tournament(text, uuid) from public, service_role;
 grant execute on function public.get_public_tournament(text, uuid) to anon, authenticated;
 
-revoke all on function public.admin_create_tournament_event(text, uuid, timestamptz, text, jsonb) from public, anon;
+revoke all on function public.admin_create_tournament_event(text, uuid, timestamptz, text, jsonb) from public, anon, service_role;
 grant execute on function public.admin_create_tournament_event(text, uuid, timestamptz, text, jsonb) to authenticated;
 
-revoke all on function public.admin_update_tournament_registration_settings(uuid, boolean, timestamptz, timestamptz, integer, numeric, text, boolean, boolean) from public, anon;
+revoke all on function public.admin_update_tournament_registration_settings(uuid, boolean, timestamptz, timestamptz, integer, numeric, text, boolean, boolean) from public, anon, service_role;
 grant execute on function public.admin_update_tournament_registration_settings(uuid, boolean, timestamptz, timestamptz, integer, numeric, text, boolean, boolean) to authenticated;
 
-revoke all on function public.member_register_for_tournament(uuid, text, text, text) from public, anon;
+revoke all on function public.member_register_for_tournament(uuid, text, text, text) from public, anon, service_role;
 grant execute on function public.member_register_for_tournament(uuid, text, text, text) to authenticated;
 
-revoke all on function public.member_join_tournament_invite(text) from public, anon;
+revoke all on function public.member_join_tournament_invite(text) from public, anon, service_role;
 grant execute on function public.member_join_tournament_invite(text) to authenticated;
 
-revoke all on function public.member_submit_tournament_payment(uuid, text, uuid) from public, anon;
+revoke all on function public.member_submit_tournament_payment(uuid, text, uuid) from public, anon, service_role;
 grant execute on function public.member_submit_tournament_payment(uuid, text, uuid) to authenticated;
 
-revoke all on function public.member_withdraw_tournament_registration(uuid) from public, anon;
+revoke all on function public.member_withdraw_tournament_registration(uuid) from public, anon, service_role;
 grant execute on function public.member_withdraw_tournament_registration(uuid) to authenticated;
 
-revoke all on function public.member_get_my_tournament_registrations() from public, anon;
+revoke all on function public.member_get_my_tournament_registrations() from public, anon, service_role;
 grant execute on function public.member_get_my_tournament_registrations() to authenticated;
 
-revoke all on function public.staff_list_tournament_registrations(uuid) from public, anon;
+revoke all on function public.staff_list_tournament_registrations(uuid) from public, anon, service_role;
 grant execute on function public.staff_list_tournament_registrations(uuid) to authenticated;
 
-revoke all on function public.staff_decide_tournament_registration(uuid, text, text) from public, anon;
+revoke all on function public.staff_decide_tournament_registration(uuid, text, text) from public, anon, service_role;
 grant execute on function public.staff_decide_tournament_registration(uuid, text, text) to authenticated;
 
-revoke all on function public.staff_pair_tournament_free_agents(uuid, uuid, uuid, text) from public, anon;
+revoke all on function public.staff_pair_tournament_free_agents(uuid, uuid, uuid, text) from public, anon, service_role;
 grant execute on function public.staff_pair_tournament_free_agents(uuid, uuid, uuid, text) to authenticated;

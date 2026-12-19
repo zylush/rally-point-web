@@ -145,11 +145,13 @@ select extensions.lives_ok(
     true)$$,
   '10. out-of-club signed-in player self-registers and auto-joins club');
 
+set local role postgres;
 select extensions.is(
   (select m.membership_type is null and m.member_code like 'BR-%'
    from public.members m
    where m.club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' and m.user_id = '6b000000-0000-4000-8000-000000000003'),
   true, '11. auto-joined player receives BR- code and null membership_type');
+set local role authenticated;
 
 select set_config('request.jwt.claim.sub', '6b000000-0000-4000-8000-000000000001', true);
 select extensions.is(
@@ -160,9 +162,11 @@ select set_config('request.jwt.claim.sub', '6b000000-0000-4000-8000-000000000002
 select set_config('test.reg_u2_wl',
   public.member_register_for_tournament(current_setting('test.div_sng')::uuid, 'solo', null, null) -> 'registration' ->> 'id',
   true);
+set local role postgres;
 select extensions.is(
   (select status || ':' || waitlist_position from public.club_tournament_registrations where id = current_setting('test.reg_u2_wl')::uuid),
   'waitlisted:1', '13. 3rd player is waitlisted at position 1 when cap reached');
+set local role authenticated;
 
 select set_config('request.jwt.claim.sub', '6b000000-0000-4000-8000-000000000003', true);
 select extensions.is(
@@ -181,6 +185,7 @@ select set_config('request.jwt.claim.sub', '6b000000-0000-4000-8000-000000000001
 select set_config('test.inv_reg',
   public.member_register_for_tournament(current_setting('test.div_dbl')::uuid, 'create_invite', null, 'Power Pair') -> 'registration' ->> 'id',
   true);
+set local role postgres;
 select set_config('test.inv_code',
   (select invite_code from public.club_tournament_registrations where id = current_setting('test.inv_reg')::uuid),
   true);
@@ -188,6 +193,7 @@ select set_config('test.inv_code',
 select extensions.ok(
   (select status = 'pending_partner' and invite_code like 'TM-%' from public.club_tournament_registrations where id = current_setting('test.inv_reg')::uuid),
   '16. create_invite registration stays pending_partner with TM- code');
+set local role authenticated;
 
 select extensions.throws_ok(
   $$select public.member_join_tournament_invite(current_setting('test.inv_code'))$$,
@@ -213,6 +219,7 @@ select extensions.is(
   public.staff_decide_tournament_registration(current_setting('test.inv_reg')::uuid, 'confirm', null) -> 'registration' ->> 'status',
   'confirmed', '21. club staff confirms paid registration');
 
+set local role postgres;
 select extensions.ok(
   (select t.amount = 600 and t.service_fee = 0 and t.type = 'other'::public.tx_type and t.verification_status = 'unverified'
    from public.club_tournament_registrations r
@@ -225,6 +232,7 @@ select extensions.ok(
    from public.club_tournament_teams
    where tournament_id = current_setting('test.div_dbl')::uuid),
   '23. confirmed doubles team materializes fixed team in club_tournament_teams');
+set local role authenticated;
 
 select extensions.is(
   (public.get_public_tournament('rally-point-gensan', current_setting('test.div_dbl')::uuid) ->> 'registrations'),
@@ -251,11 +259,12 @@ select extensions.is(
   (public.staff_pair_tournament_free_agents(current_setting('test.div_fa')::uuid, current_setting('test.reg_fa1')::uuid, current_setting('test.reg_fa2')::uuid, 'Paired Duo') -> 'registration' ->> 'fee_amount')::numeric,
   500::numeric, '26. staff pairs two free agents with per_player fee x 2 = 500');
 
+set local role postgres;
 select extensions.is(
   (select status from public.club_tournament_registrations where id = current_setting('test.reg_fa2')::uuid),
   'cancelled', '27. paired 2nd free-agent row is cleanly cancelled after merge');
+set local role authenticated;
 
--- Partner code lookup on Paid Doubles division using User 3 + newly joined member? Use User 3 -> wait User 3 needs partner not yet registered in test.div_dbl: reset partner code via withdraw inv_reg? Let's test partner_code on div_sng? Re-open div_dbl with User 3 + new User? Let's test partner_code error for unknown code + valid pair in a fresh division!
 select set_config('request.jwt.claim.sub', '6b000000-0000-4000-8000-000000000005', true);
 select set_config('test.div_code',
   (public.admin_add_event_division(
@@ -279,7 +288,7 @@ select extensions.throws_ok(
 
 select extensions.is(
   public.member_register_for_tournament(current_setting('test.div_code')::uuid, 'partner_code', current_setting('test.m2_code'), 'Code Pair') -> 'registration' ->> 'status',
-  'confirmed', '30. valid BR- partner code registers and confirms doubles team');
+  'pending_partner', '30. valid BR- partner code reserves an invite that the partner must accept');
 
 select set_config('request.jwt.claim.sub', '6b000000-0000-4000-8000-000000000006', true);
 select extensions.throws_ok(

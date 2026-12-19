@@ -959,7 +959,8 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
       partner_member_code: 'BR-PARTNER1',
       team_name: 'Code Pair',
     })
-    expect(codeReg.registration.status).toBe('confirmed')
+    expect(codeReg.registration.status).toBe('pending_partner')
+    expect(codeReg.registration.invite_code).toMatch(/^TM-[0-9A-F]{10}$/)
   })
 
   it('supports live Rally and Doubles Side-Out scorekeeping, role gates, court conflicts, undo, reset, TV spotlight, and void reset', () => {

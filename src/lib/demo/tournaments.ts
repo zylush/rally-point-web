@@ -252,7 +252,7 @@ function nextWaitlistPosition(db: DemoDB, tournamentId: string): number {
 function generateInviteCode(db: DemoDB): string {
   const used = new Set((db.clubTournamentRegistrations ?? []).map((r) => r.invite_code).filter(Boolean))
   for (let i = 0; i < 10; i += 1) {
-    const code = `TM-${Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, 'X')}`
+    const code = `TM-${Math.random().toString(16).slice(2, 12).toUpperCase().padEnd(10, '0')}`
     if (!used.has(code)) return code
   }
   return `TM-${uid('').slice(0, 6).toUpperCase()}`
@@ -3911,6 +3911,7 @@ export const tournamentOperations = {
     }
 
     let partnerMemberId: string | null = null
+    let invitedMemberId: string | null = null
     if (mode === 'partner_code') {
       const code = tidyText(input.partner_member_code).toUpperCase()
       if (!code) throw new Error('Enter your partner member code')
@@ -3920,7 +3921,7 @@ export const tournamentOperations = {
       if (!partner) throw new Error('No active club member found with that member code')
       if (partner.id === memberId) throw new Error('Choose another player as your doubles partner')
       if (hasActiveForMember(partner.id)) throw new Error('Your partner is already registered in this division')
-      partnerMemberId = partner.id
+      invitedMemberId = partner.id
     }
 
     const confirmed = confirmedSlotCount(db, t)
@@ -3931,11 +3932,11 @@ export const tournamentOperations = {
     let waitlistPos: number | null = null
     let feeAmount: number
 
-    if (mode === 'create_invite' || mode === 'free_agent') {
+    if (mode === 'create_invite' || mode === 'free_agent' || mode === 'partner_code') {
       if (isFull && !waitlistEnabled) throw new Error('This division is full')
       status = 'pending_partner'
       feeAmount = computeRegistrationFee(t, true)
-      if (mode === 'create_invite') inviteCode = generateInviteCode(db)
+      if (mode !== 'free_agent') inviteCode = generateInviteCode(db)
     } else {
       feeAmount = computeRegistrationFee(t, Boolean(partnerMemberId))
       if (isFull) {
@@ -3956,6 +3957,7 @@ export const tournamentOperations = {
       tournament_id: t.id,
       member_id: memberId,
       partner_member_id: partnerMemberId,
+      invited_member_id: invitedMemberId,
       team_name: teamName,
       is_free_agent: mode === 'free_agent',
       invite_code: inviteCode,
@@ -4003,6 +4005,7 @@ export const tournamentOperations = {
 
     const partnerId = ensureClubPlayerMember(db, t.club_id, db.sessionUserId)
     if (partnerId === reg.member_id) throw new Error('You cannot join your own team invite')
+    if (reg.invited_member_id && reg.invited_member_id !== partnerId) throw new Error('Invite code is invalid or already used')
 
     const duplicate = (db.clubTournamentRegistrations ?? []).some(
       (r) => r.tournament_id === t.id && (r.member_id === partnerId || r.partner_member_id === partnerId) && r.status !== 'rejected' && r.status !== 'cancelled',
@@ -4048,7 +4051,7 @@ export const tournamentOperations = {
     }
     const cleanRef = tidyText(paymentReference)
     if (cleanRef.length < 2 || cleanRef.length > 80) {
-      throw new Error('Enter a valid GCash or payment reference number (2 to 80 characters)')
+      throw new Error('Enter the payment reference number from your payment app (2 to 80 characters)')
     }
     const reg = (db.clubTournamentRegistrations ?? []).find((r) => r.id === registrationId)
     if (!reg) throw new Error('Registration not found')
@@ -4065,6 +4068,10 @@ export const tournamentOperations = {
     if (methodId && !(db.clubPaymentMethods ?? []).some((pm) => pm.id === methodId && pm.club_id === reg.club_id && pm.is_active)) {
       throw new Error('Selected payment method is not available for this club')
     }
+    const refUsed = (db.clubTournamentRegistrations ?? []).some((r) =>
+      r.club_id === reg.club_id && r.id !== reg.id && r.status !== 'rejected' && r.status !== 'cancelled'
+      && (r.payment_reference ?? '').toLowerCase() === cleanRef.toLowerCase())
+    if (refUsed) throw new Error('That payment reference was already used. Check the number from your payment app.')
     const now = todayISO()
     reg.status = 'awaiting_confirmation'
     reg.payment_method_id = methodId
@@ -4160,6 +4167,10 @@ export const tournamentOperations = {
 
     const reg = (db.clubTournamentRegistrations ?? []).find((r) => r.id === registrationId && r.club_id === club.id)
     if (!reg) throw new Error('Registration not found')
+    const callerMember = db.members.find((m) => m.club_id === club.id && m.user_id === db.sessionUserId)
+    if (callerMember && (callerMember.id === reg.member_id || callerMember.id === reg.partner_member_id)) {
+      throw new Error('Another staff member or an admin must decide your own registration')
+    }
     const t = (db.clubTournaments ?? []).find((row) => row.id === reg.tournament_id && row.club_id === club.id)
     if (!t || t.status !== 'setup') throw new Error('Registrations can only be updated before the tournament starts')
 

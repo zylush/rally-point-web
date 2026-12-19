@@ -321,6 +321,7 @@ export interface DemoTournamentRegistration {
   tournament_id: string
   member_id: string
   partner_member_id: string | null
+  invited_member_id?: string | null
   team_name: string | null
   is_free_agent: boolean
   invite_code: string | null

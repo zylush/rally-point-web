@@ -141,6 +141,17 @@ describe('SideNav', () => {
     expect(screen.queryByRole('link', { name: 'Bookings and payments' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument()
   })
+
+  it('gives admin and superadmin separate Open play, Tournaments, and Leaderboard sidebar links', () => {
+    const { rerender } = render(<MemoryRouter><SideNav role="admin" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Open play' })).toHaveAttribute('href', '/admin/open')
+    expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/admin/tournaments')
+
+    rerender(<MemoryRouter><SideNav role="superadmin" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Open Play' })).toHaveAttribute('href', '/superadmin/open')
+    expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/superadmin/tournaments')
+    expect(screen.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('href', '/superadmin/leaderboard')
+  })
 })
 
 function Where() {

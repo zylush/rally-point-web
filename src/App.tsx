@@ -44,14 +44,20 @@ import {
 } from './pages/Leaderboard'
 import {
   AdminTournamentDetailPage,
+  AdminTournamentEventDetailPage,
   AdminTournamentsPage,
   MemberTournamentDetailPage,
+  MemberTournamentEventDetailPage,
   MemberTournamentsPage,
   PublicClubTournamentsPage,
   PublicTournamentsPage,
   PublicTournamentDetailPage,
+  PublicTournamentEventDetailPage,
   StaffTournamentDetailPage,
+  StaffTournamentEventDetailPage,
   StaffTournamentsPage,
+  SuperadminTournamentDetailPage,
+  SuperadminTournamentEventDetailPage,
 } from './pages/Tournaments'
 import { homeFor } from './lib/roleHome'
 import { PrivacyNoticePage } from './pages/PrivacyNoticePage'
@@ -114,6 +120,7 @@ function AppRoutes() {
         <Route path="/coaches" element={<PublicCoachesPage />} />
         {/* Tournaments from every club, each naming its club. Open to visitors. */}
         <Route path="/tournaments" element={<PublicTournamentsPage />} />
+        <Route path="/clubs/:slug/events/:eventId" element={<PublicTournamentEventDetailPage />} />
         <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
         <Route path="/clubs/:slug/book" element={<MemberBook />} />
         {/* Court owners: how listing works, and a request for a call. Open to visitors. */}
@@ -133,6 +140,7 @@ function AppRoutes() {
           <Route path="/member/leaderboard" element={<MemberLeaderboardPage />} />
           <Route path="/member/tournaments" element={<MemberTournamentsPage />} />
           <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+          <Route path="/member/events/:eventId" element={<MemberTournamentEventDetailPage />} />
           <Route path="/member/pass" element={<MemberPass />} />
           {/* Memberships are asked for on Account and confirmed by club staff; old links land there. */}
           <Route path="/member/pay" element={<Navigate to="/member" replace />} />
@@ -160,6 +168,7 @@ function AppRoutes() {
           <Route path="/staff/leaderboard" element={<StaffLeaderboardPage />} />
           <Route path="/staff/tournaments" element={<StaffTournamentsPage />} />
           <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+          <Route path="/staff/events/:eventId" element={<StaffTournamentEventDetailPage />} />
           <Route path="/staff/courts" element={<StaffCourts />} />
           <Route path="/staff/help" element={<HelpPage />} />
         </Route>
@@ -178,6 +187,7 @@ function AppRoutes() {
           <Route path="/admin/leaderboard" element={<AdminLeaderboardPage />} />
           <Route path="/admin/tournaments" element={<AdminTournamentsPage />} />
           <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+          <Route path="/admin/events/:eventId" element={<AdminTournamentEventDetailPage />} />
           <Route path="/admin/bookings" element={<AdminBookings />} />
           <Route path="/admin/transactions" element={<AdminTransactions />} />
           <Route path="/admin/users" element={<AdminUsers />} />
@@ -193,6 +203,11 @@ function AppRoutes() {
           <Route path="/superadmin/ledger" element={<SuperadminPage section="ledger" />} />
           <Route path="/superadmin/fees" element={<SuperadminPage section="fees" />} />
           <Route path="/superadmin/bookings" element={<SuperadminPage section="bookings" />} />
+          <Route path="/superadmin/open" element={<SuperadminPage section="open" />} />
+          <Route path="/superadmin/tournaments" element={<SuperadminPage section="tournaments" />} />
+          <Route path="/superadmin/tournaments/:tournamentId" element={<SuperadminTournamentDetailPage />} />
+          <Route path="/superadmin/events/:eventId" element={<SuperadminTournamentEventDetailPage />} />
+          <Route path="/superadmin/leaderboard" element={<SuperadminPage section="leaderboard" />} />
           <Route path="/superadmin/requests" element={<SuperadminPage section="requests" />} />
           {/* Platform FAQs and contacts only; Help loads no club data for superadmins. */}
           <Route path="/superadmin/help" element={<HelpPage />} />

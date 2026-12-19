@@ -91,4 +91,10 @@ export const releaseApprovals = Object.freeze({
   // staging passed (all checks, isolation 55/55, local build matches 25ca389b11e2645a7283643f98d81ea0)
   // and this manifest was shown: "yes".
   'featured-clubs-20261212': '1ad27312197bcdfd0307f571e9fe5244f8f041046f83c02436c9883eddccf8f1',
+  // PRs #94 to #97 (tournament events, registration, live scoring, superadmin management) with the
+  // review fixes. Owner, 2026-12-18, after the capture (staging-backup-20261218-tournaments-r2), the
+  // restore check and dry run r2 on a restored copy of staging passed (all checks, isolation 55/55,
+  // local build matches 66ac107a5cd65ee51f4058d8d1cb6f35) and this manifest was shown, keeping the
+  // superadmin tournament reads and the open-play writer: "yes".
+  'tournament-events-20261218': '4405e268be39ccb65e7906cc48601b769b51de228b4177985ac555cbb6d61fb9',
 })

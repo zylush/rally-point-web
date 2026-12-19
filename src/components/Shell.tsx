@@ -1,5 +1,6 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import {
+  Award,
   BarChart3,
   Building2,
   CalendarDays,
@@ -12,6 +13,7 @@ import {
   PhoneCall,
   QrCode,
   ReceiptText,
+  Trophy,
   Tv,
   Users,
 } from 'lucide-react'
@@ -43,7 +45,7 @@ const staffTabs: NavTab[] = [
 
 type NavTab = { to: string; end?: boolean; label: string; icon: typeof Home; sideOnly?: boolean }
 
-// Phones keep six tabs; Analytics is in the desktop menu and opens from Home on a phone.
+// Phones keep six tabs; Analytics, Platform fee, and Tournaments are in the desktop menu and open from Home on a phone.
 const adminTabs: NavTab[] = [
   { to: '/admin', end: true, label: 'Home', icon: LayoutDashboard },
   { to: '/admin/analytics', label: 'Analytics', icon: BarChart3, sideOnly: true },
@@ -51,6 +53,7 @@ const adminTabs: NavTab[] = [
   { to: '/admin/ops', label: 'Floor', icon: Home },
   { to: '/admin/board', label: 'Schedule', icon: Tv },
   { to: '/admin/open', label: 'Open play', icon: Users },
+  { to: '/admin/tournaments', label: 'Tournaments', icon: Trophy, sideOnly: true },
   { to: '/admin/bookings', label: 'Bookings', icon: CalendarDays },
   { to: '/admin/help', label: 'Help', icon: HelpCircle },
 ]
@@ -105,6 +108,9 @@ const superadminTabs: NavTab[] = [
   { to: '/superadmin/ledger', label: 'Ledger', icon: Coins },
   { to: '/superadmin/fees', label: 'Fee bills', icon: ReceiptText, sideOnly: true },
   { to: '/superadmin/bookings', label: 'Bookings', icon: CalendarDays, sideOnly: true },
+  { to: '/superadmin/open', label: 'Open Play', icon: Users, sideOnly: true },
+  { to: '/superadmin/tournaments', label: 'Tournaments', icon: Trophy, sideOnly: true },
+  { to: '/superadmin/leaderboard', label: 'Leaderboard', icon: Award, sideOnly: true },
   { to: '/superadmin/requests', label: 'Requests', icon: PhoneCall },
   { to: '/superadmin/help', label: 'Help', icon: HelpCircle },
 ]

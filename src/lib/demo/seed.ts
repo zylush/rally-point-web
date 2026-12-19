@@ -5,7 +5,7 @@ import type {
 import { ymdLocal } from '../../types'
 import { daysFromNow, todayISO } from './common'
 import { recordCommission } from './commissions'
-import type { DemoClubMatch, DemoDB, DemoLeaderboardScorer, DemoTournament, DemoTournamentMatch, DemoTournamentPlayer, DemoTournamentScorer, DemoTournamentTeam } from './model'
+import type { DemoClubMatch, DemoDB, DemoLeaderboardScorer, DemoTournament, DemoTournamentEntry, DemoTournamentMatch, DemoTournamentPlayer, DemoTournamentScorer, DemoTournamentTeam } from './model'
 import { DEMO_CLUB_ID, DEMO_DAVAO_CLUB_ID, DEMO_DAVAO_VENUE_ID, DEMO_VENUE_ID, demoClub, demoDavaoClub } from '../tenant'
 
 export function seed(): DemoDB {
@@ -728,6 +728,17 @@ export function seed(): DemoDB {
     })),
   ]
 
+  const clubTournamentEntries: DemoTournamentEntry[] = clubTournamentPlayers.map((tp, index) => ({
+    id: `tentry_${tp.tournament_id === 'tour_live_bracket' ? 'b' : 'q'}_${index + 1}`,
+    club_id: tp.club_id,
+    tournament_id: tp.tournament_id,
+    member_id: tp.member_id,
+    guest_name: null,
+    seed_order: tp.seed_order,
+    is_active: true,
+    created_at: tp.created_at,
+  }))
+
   const clubTournamentTeams: DemoTournamentTeam[] = [
     {
       id: 'tteam_b_1',
@@ -1043,11 +1054,14 @@ export function seed(): DemoDB {
     walkins: [],
     clubMatches,
     leaderboardScorers,
+    clubTournamentEvents: [],
     clubTournaments,
     clubTournamentPlayers,
+    clubTournamentEntries,
     clubTournamentTeams,
     clubTournamentMatches,
     clubTournamentScorers,
+    clubTournamentRegistrations: [],
     clubCoaches,
     coachBookingSlots,
     // Players pay the club's own GCash at checkout. The admin uploads the QR picture on the business profile.

@@ -18,6 +18,7 @@ export function notifyClubUnavailable() {
 }
 
 let activeClubId: string | null = null
+let platformScopeClubId: string | null = null
 
 export function getActiveClubId(): string | null {
   return activeClubId
@@ -25,6 +26,14 @@ export function getActiveClubId(): string | null {
 
 export function setActiveClubId(clubId: string | null) {
   activeClubId = clubId
+}
+
+export function getPlatformScopeClubId(): string | null {
+  return platformScopeClubId
+}
+
+export function setPlatformScopeClubId(clubId: string | null) {
+  platformScopeClubId = clubId
 }
 
 export function requireActiveClubId(): string {
@@ -86,7 +95,7 @@ export function isDatabaseRequest(input: RequestInfo | URL): boolean {
  * unless the request already names a club (public pages set it per request).
  */
 export const clubAwareFetch: typeof fetch = (input, init) => {
-  const clubId = activeClubId
+  const clubId = activeClubId ?? platformScopeClubId
   if (!clubId || !isDatabaseRequest(input)) return globalThis.fetch(input, init)
   const headers = new Headers(input instanceof Request ? input.headers : undefined)
   new Headers(init?.headers).forEach((value, key) => headers.set(key, value))

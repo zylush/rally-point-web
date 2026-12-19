@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Maximize2, RefreshCw } from 'lucide-react'
 import { LeaderboardView } from '../components/LeaderboardView'
+import { LiveScoreboardTvView } from '../components/LiveScoreboardTvView'
 import { TournamentLiveView } from '../components/TournamentView'
 import { AppHeader, AppShell, ClubBadge, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
@@ -15,6 +16,7 @@ import type {
   LeaderboardFormatFilter,
   LeaderboardPeriod,
   PublicClub,
+  PublicClubLiveScoreboard,
   Role,
   ScheduleBlock,
   TournamentDetail,
@@ -222,12 +224,14 @@ export function ScheduleBoard({
   const [searchParams, setSearchParams] = useSearchParams()
   const tvVenueId = tv ? searchParams.get('venue') ?? '' : ''
   const tvViewParam = searchParams.get('view')
-  const tvView: 'schedule' | 'leaderboard' | 'tournament' = tv
-    ? tvViewParam === 'tournament'
-      ? 'tournament'
-      : tvViewParam === 'leaderboard'
-        ? 'leaderboard'
-        : 'schedule'
+  const tvView: 'schedule' | 'leaderboard' | 'tournament' | 'live' = tv
+    ? tvViewParam === 'live'
+      ? 'live'
+      : tvViewParam === 'tournament'
+        ? 'tournament'
+        : tvViewParam === 'leaderboard'
+          ? 'leaderboard'
+          : 'schedule'
     : 'schedule'
   const tvTournamentParam = tv ? searchParams.get('tournament') ?? '' : ''
 
@@ -244,6 +248,11 @@ export function ScheduleBoard({
   const [trError, setTrError] = useState<string | null>(null)
   const latestTournamentRequest = useRef(0)
 
+  const [liveBoard, setLiveBoard] = useState<PublicClubLiveScoreboard | null>(null)
+  const [liveLoading, setLiveLoading] = useState(tvView === 'live')
+  const [liveError, setLiveError] = useState<string | null>(null)
+  const latestLiveRequest = useRef(0)
+
   const [refreshing, setRefreshing] = useState(false)
   const [updateFailed, setUpdateFailed] = useState(false)
   // Each reload takes a number; only the newest one may change the board, so a slow,
@@ -258,14 +267,16 @@ export function ScheduleBoard({
 
   function updateTvParams(
     nextVenue: string,
-    nextView: 'schedule' | 'leaderboard' | 'tournament',
+    nextView: 'schedule' | 'leaderboard' | 'tournament' | 'live',
     nextTournamentId?: string,
   ) {
     if (nextView === 'leaderboard' && !lbSnapshot) setLbLoading(true)
     if (nextView === 'tournament' && !trDetail) setTrLoading(true)
+    if (nextView === 'live' && !liveBoard) setLiveLoading(true)
     const next: Record<string, string> = {}
     if (nextVenue) next.venue = nextVenue
     if (nextView === 'leaderboard') next.view = 'leaderboard'
+    if (nextView === 'live') next.view = 'live'
     if (nextView === 'tournament') {
       next.view = 'tournament'
       const chosen = nextTournamentId ?? tvTournamentParam
@@ -320,6 +331,26 @@ export function ScheduleBoard({
       }
     } finally {
       if (req === latestTournamentRequest.current) setTrLoading(false)
+    }
+  }
+
+  async function reloadLiveScoreboard(quiet = false) {
+    if (!tv || tvView !== 'live' || typeof api.publicClubLiveScoreboard !== 'function') return
+    const req = ++latestLiveRequest.current
+    if (!quiet) setLiveLoading(true)
+    setLiveError(null)
+    try {
+      const next = await Promise.resolve(
+        api.publicClubLiveScoreboard(club?.slug ?? DEFAULT_CLUB_SLUG, tvVenueId || null),
+      )
+      if (req !== latestLiveRequest.current) return
+      setLiveBoard(next)
+    } catch (cause) {
+      if (req === latestLiveRequest.current) {
+        setLiveError(cause instanceof Error && cause.message ? cause.message : 'Could not load live scores.')
+      }
+    } finally {
+      if (req === latestLiveRequest.current) setLiveLoading(false)
     }
   }
 
@@ -406,17 +437,20 @@ export function ScheduleBoard({
       void reloadLeaderboard(false)
     } else if (tv && tvView === 'tournament') {
       void reloadTournament(false)
+    } else if (tv && tvView === 'live') {
+      void reloadLiveScoreboard(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tv, tvView, tvTournamentParam, club?.slug, lbPeriod, lbFormat])
+  }, [tv, tvView, tvTournamentParam, tvVenueId, club?.slug, lbPeriod, lbFormat])
 
   useClubLiveRefresh(
     tv && tvView !== 'schedule' ? [club?.id, club?.slug ?? DEFAULT_CLUB_SLUG] : [],
     () => {
       if (tvView === 'leaderboard') void reloadLeaderboard(true)
       else if (tvView === 'tournament') void reloadTournament(true)
+      else if (tvView === 'live') void reloadLiveScoreboard(true)
     },
-    10000,
+    tvView === 'live' ? 8000 : 10000,
   )
 
   // Each venue keeps its own opening hours. The grid runs from the earliest opening to the
@@ -524,6 +558,13 @@ export function ScheduleBoard({
               >
                 Tournament
               </button>
+              <button
+                type="button"
+                aria-pressed={tvView === 'live'}
+                onClick={() => updateTvParams(tvVenueId, 'live')}
+              >
+                Live scores
+              </button>
             </div>
             {tvView === 'tournament' && trList.length > 1 ? (
               <div>
@@ -535,7 +576,9 @@ export function ScheduleBoard({
                   onChange={(event) => updateTvParams(tvVenueId, 'tournament', event.target.value)}
                 >
                   {trList.map((item) => (
-                    <option key={item.id} value={item.id}>{item.title}</option>
+                    <option key={item.id} value={item.id}>
+                      {item.status === 'live' ? `${item.title} · Live` : item.status === 'completed' ? `${item.title} · Finished` : item.title}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -586,6 +629,13 @@ export function ScheduleBoard({
           onFormatChange={setLbFormat}
           onRetry={() => void reloadLeaderboard(false)}
         />
+      ) : tv && tvView === 'live' ? (
+        <LiveScoreboardTvView
+          board={liveBoard}
+          loading={liveLoading}
+          error={liveError}
+          onRetry={() => void reloadLiveScoreboard(false)}
+        />
       ) : tv && tvView === 'tournament' ? (
         trDetail || trLoading || trError ? (
           <TournamentLiveView
@@ -598,7 +648,7 @@ export function ScheduleBoard({
         ) : (
           <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center text-slate-300">
             <p className="text-title font-bold text-white">No live tournament on this board yet</p>
-            <p className="text-body mt-1">Once an admin starts a bracket or queue mixer, it will show up here live.</p>
+            <p className="text-body mt-1">Once an admin starts a tournament, it will show up here live.</p>
           </section>
         )
       ) : (

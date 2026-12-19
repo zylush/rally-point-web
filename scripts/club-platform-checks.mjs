@@ -198,6 +198,14 @@ export const featuredClubsChecks = Object.freeze([
   'functions_keep_settings', 'only_the_superadmin_changes_them', 'featured_foreign_keys_indexed', 'featured_count',
 ])
 
+export const tournamentEventsChecks = Object.freeze([
+  'ledger_has_tournament_events', 'reservation_writes_still_paused', 'new_tables_closed',
+  'tournament_foreign_keys_indexed', 'functions_keep_settings', 'staff_never_decide_their_own_entry',
+  'partner_code_needs_acceptance', 'payment_reference_used_once', 'superadmin_sees_no_staff_email',
+  'superadmin_writes_audited', 'open_play_releases_lapsed_holds', 'payload_hides_voided_matches',
+  'live_scoring_guards', 'late_confirmations_keep_the_draw', 'roster_and_open_play_columns', 'tournament_counts',
+])
+
 export const isolationCheckCount = 55
 
 const same = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message)
@@ -234,7 +242,7 @@ export function evaluateChecks(rows, kind, { ignore = [] } = {}) {
     bookingFeeBreakdown: bookingFeeBreakdownChecks, deskBillsLogos: deskBillsLogosChecks,
     deskResume: deskResumeChecks, platformFeeWeeklyBills: platformFeeWeeklyBillsChecks,
     clubConfirm72h: clubConfirm72hChecks, clubLogos: clubLogosChecks,
-    lapsedHolds: lapsedHoldsChecks, featuredClubs: featuredClubsChecks }
+    lapsedHolds: lapsedHoldsChecks, featuredClubs: featuredClubsChecks, tournamentEvents: tournamentEventsChecks }
   const expected = Object.hasOwn(kinds, kind) ? kinds[kind] : null
   assert.ok(expected, 'Unknown check kind')
   assert.ok(ignore.every(name => expected.includes(name)), `${kind}: unknown check in ignore list`)

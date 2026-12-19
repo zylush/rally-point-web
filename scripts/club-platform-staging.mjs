@@ -935,6 +935,46 @@ export const featuredClubsRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261212_featured_r1_dryrun' }),
 })
 
+// Staging at 63 migrations (featured clubs applied) plus PRs #94 to #97: tournament events with
+// divisions and seven formats, self-registration with entry-fee confirmation (no platform fee), live
+// scoring with a public TV scoreboard, and audited superadmin management of open play, tournaments and
+// the leaderboard. Not approved: the apply refuses it until the owner's approval of its manifest
+// SHA-256 is recorded.
+export const tournamentEventsMigrations = Object.freeze([
+  '20261217090000_tournament_events_and_formats.sql',
+  '20261217100000_tournament_registration_payments.sql',
+  '20261217110000_tournament_live_scoreboard.sql',
+  '20261218090000_superadmin_open_play_tournaments.sql',
+])
+
+export const tournamentEventsRelease = Object.freeze({
+  id: 'tournament-events-20261218',
+  title: 'Tournament events, registration, live scoring and superadmin management',
+  baseVersions: Object.freeze([...featuredClubsRelease.baseVersions, '20261212100000'].sort()),
+  migrations: tournamentEventsMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...tournamentEventsMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/tournament_events_postflight.sql',
+    ...featuredClubsRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'tournament_events_postflight.sql', kind: 'tournamentEvents', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 63 migrations; this release brings staging to 67.
+    Object.freeze({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs',
+      ignore: Object.freeze(['ledger_has_featured_clubs']) }),
+    ...featuredClubsRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261218-tournaments-r2',
+    restore: 'docs/release-private/staging-backup-restore-20261218-tournaments-r1',
+    dryRun: 'docs/release-private/tournament-events-staging-dryrun-20261218-r1',
+    apply: 'docs/release-private/tournament-events-staging-apply-20261218-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261218_tournaments_r1_restore',
+    dryRun: 'rally_staging_backup_20261218_tournaments_r1_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -950,7 +990,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease,
   [deskBillsLogosRelease.id]: deskBillsLogosRelease,
   [lapsedHoldsRelease.id]: lapsedHoldsRelease,
-  [featuredClubsRelease.id]: featuredClubsRelease })
+  [featuredClubsRelease.id]: featuredClubsRelease,
+  [tournamentEventsRelease.id]: tournamentEventsRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)

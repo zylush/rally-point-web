@@ -971,6 +971,40 @@ describe('staging releases', () => {
     expect(postflight).toContain('= 63')
   })
 
+  it('builds the tournament events release on the 63-migration state and re-runs every earlier check', async () => {
+    const { featuredClubsRelease, releaseManifest, releases, tournamentEventsRelease, verifyApplyGate } = await load()
+    const { tournamentEventsChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = tournamentEventsRelease
+    expect(release.baseVersions).toEqual([...featuredClubsRelease.baseVersions, '20261212100000'])
+    expect(release.baseVersions).toHaveLength(63)
+    expect(release.migrations).toEqual(['20261217090000_tournament_events_and_formats.sql',
+      '20261217100000_tournament_registration_payments.sql', '20261217110000_tournament_live_scoreboard.sql',
+      '20261218090000_superadmin_open_play_tournaments.sql'])
+    expect(release.stateCheck).toEqual({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs' })
+    expect(release.postChecks.slice(0, 2)).toEqual([
+      { file: 'tournament_events_postflight.sql', kind: 'tournamentEvents', ignore: [] },
+      { file: 'featured_clubs_postflight.sql', kind: 'featuredClubs', ignore: ['ledger_has_featured_clubs'] },
+    ])
+    expect(release.postChecks.slice(2)).toEqual(featuredClubsRelease.postChecks.slice(1))
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    // Visitors get exactly the five public reads, and every revoke also closes service_role.
+    const sql = release.migrations.map((name: string) => contents.get(`supabase/migrations/${name}`)?.toString('utf8') ?? '').join('\n')
+    expect([...new Set([...sql.matchAll(/^grant execute on function ([a-z_.]+)\([^;]*\banon\b[^;]*;/gim)].map(match => match[1]))].sort()).toEqual([
+      'public.get_public_club_live_scoreboard', 'public.get_public_tournament', 'public.get_public_tournament_event',
+      'public.list_public_club_tournament_events', 'public.list_public_tournament_events'])
+    expect([...sql.matchAll(/^revoke all on [^;]*;/gim)].map(match => match[0]).filter(line => !line.includes('service_role'))).toEqual([])
+    const postflight = contents.get('supabase/verification/tournament_events_postflight.sql')?.toString('utf8') ?? ''
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...tournamentEventsChecks])
+    expect(postflight).toContain('= 67')
+  })
+
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {
     const { readOnlyJson, releaseCheckFiles, releaseManifest, releases } = await load()
     // The runner wraps each check in one read-only transaction. A file it refuses (here: an apostrophe

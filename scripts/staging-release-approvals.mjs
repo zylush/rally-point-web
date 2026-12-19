@@ -91,4 +91,7 @@ export const releaseApprovals = Object.freeze({
   // staging passed (all checks, isolation 55/55, local build matches 25ca389b11e2645a7283643f98d81ea0)
   // and this manifest was shown: "yes".
   'featured-clubs-20261212': '1ad27312197bcdfd0307f571e9fe5244f8f041046f83c02436c9883eddccf8f1',
+  // PRs #94 to #97 (tournament events, registration, live scoring, superadmin management). Not approved
+  // yet: null refuses the apply until the owner approves the manifest SHA-256 printed by the dry run.
+  'tournament-events-20261218': null,
 })

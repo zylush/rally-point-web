@@ -59,6 +59,52 @@ export const releases = Object.freeze({
     // Rows the migration rewrites (club_accounts.booking_fee 0 -> 15), saved before it runs.
     backup: Object.freeze({ club_accounts: 'select * from public.club_accounts order by club_id' }),
   }),
+  // PRs #69, #72, #73 and #74, as staging applied them on 2026-12-12 (markers from its RESULT.json).
+  'desk-bills-logos-20261212': Object.freeze({
+    migrations: Object.freeze(['20261208090000_desk_rental_resume.sql', '20261208090100_desk_add_member_resume.sql',
+      '20261208090200_desk_extend_resume.sql', '20261208090300_desk_end_resume.sql',
+      '20261211090000_platform_fee_weekly_bills.sql', '20261211100000_club_confirm_72h_admin_bookings.sql',
+      '20261211110000_club_logos.sql']),
+    ownPostflight: 'desk_bills_logos_postflight.sql',
+    stagingApply: 'docs/release-private/desk-bills-logos-staging-apply-20261212-r1',
+    beforeMarker: '124ab7191d928ae90f8fa663f9c43465',
+    afterMarker: 'bc6f584b25e7ea2791d8628bb06a720f',
+    beforeCount: 54,
+    backup: Object.freeze({}), // new tables, functions and a bucket only: no existing rows are rewritten
+  }),
+  'lapsed-holds-20261212': Object.freeze({
+    migrations: Object.freeze(['20261212090000_club_manage_release_lapsed_holds.sql']),
+    ownPostflight: 'club_manage_lapsed_holds_postflight.sql',
+    stagingApply: 'docs/release-private/lapsed-holds-staging-apply-20261212-r1',
+    beforeMarker: 'bc6f584b25e7ea2791d8628bb06a720f',
+    afterMarker: 'c5f7d40b695d791f5970949aafd06eb7',
+    beforeCount: 61,
+    backup: Object.freeze({}),
+  }),
+  'featured-clubs-20261212': Object.freeze({
+    migration: '20261212100000_featured_clubs.sql',
+    stagingApply: 'docs/release-private/featured-clubs-staging-apply-20261212-r1',
+    beforeMarker: 'c5f7d40b695d791f5970949aafd06eb7',
+    afterMarker: '25ca389b11e2645a7283643f98d81ea0',
+    beforeCount: 62,
+    backup: Object.freeze({}),
+  }),
+  // PRs #94 to #97 with their review fixes, as staging applied them on 2026-12-18.
+  'tournament-events-20261218': Object.freeze({
+    migrations: Object.freeze(['20261217090000_tournament_events_and_formats.sql',
+      '20261217100000_tournament_registration_payments.sql', '20261217110000_tournament_live_scoreboard.sql',
+      '20261218090000_superadmin_open_play_tournaments.sql']),
+    ownPostflight: 'tournament_events_postflight.sql',
+    stagingApply: 'docs/release-private/tournament-events-staging-apply-20261218-r1',
+    beforeMarker: '25ca389b11e2645a7283643f98d81ea0',
+    afterMarker: '66ac107a5cd65ee51f4058d8d1cb6f35',
+    beforeCount: 63,
+    // The first migration backfills entry links into existing teams and matches.
+    backup: Object.freeze({
+      club_tournament_teams: 'select * from public.club_tournament_teams order by id',
+      club_tournament_matches: 'select * from public.club_tournament_matches order by id',
+    }),
+  }),
 })
 
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')

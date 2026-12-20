@@ -1,32 +1,73 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { PeriodSwitch, SortableTable } from '.'
 
 describe('PeriodSwitch', () => {
-  it('changes period on click', async () => {
+  it('changes period on click and displays active and comparison ranges', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()
-    render(<PeriodSwitch value={30} onChange={onChange} rangeText="Oct 26 – Nov 24, 2026" />)
-    expect(screen.getByRole('radio', { name: '30 days' })).toHaveAttribute('aria-checked', 'true')
-    await user.click(screen.getByRole('radio', { name: '90 days' }))
-    expect(onChange).toHaveBeenCalledWith(90)
+    render(
+      <PeriodSwitch
+        value={{ kind: '30d' }}
+        onChange={onChange}
+        rangeText="Oct 26 – Nov 24, 2026"
+        comparisonText="Compared with Sep 26 – Oct 25, 2026"
+      />,
+    )
+    expect(screen.getByRole('radio', { name: 'Last 30 days' })).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByRole('radio', { name: 'Last 90 days' }))
+    expect(onChange).toHaveBeenCalledWith({ kind: '90d' })
+    await user.click(screen.getByRole('radio', { name: 'Last 24 hours' }))
+    expect(onChange).toHaveBeenCalledWith({ kind: '24h' })
+    await user.click(screen.getByRole('radio', { name: 'Month to date' }))
+    expect(onChange).toHaveBeenCalledWith({ kind: 'mtd' })
     expect(screen.getByText('Oct 26 – Nov 24, 2026')).toBeInTheDocument()
+    expect(screen.getByText('Compared with Sep 26 – Oct 25, 2026')).toBeInTheDocument()
   })
 
   it('moves with the arrow keys and wraps around', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()
-    render(<PeriodSwitch value={30} onChange={onChange} />)
+    render(<PeriodSwitch value={{ kind: '30d' }} onChange={onChange} />)
     await user.tab()
-    expect(screen.getByRole('radio', { name: '30 days' })).toHaveFocus()
+    expect(screen.getByRole('radio', { name: 'Last 30 days' })).toHaveFocus()
     await user.keyboard('{ArrowRight}')
-    expect(onChange).toHaveBeenLastCalledWith(90)
-    expect(screen.getByRole('radio', { name: '90 days' })).toHaveFocus()
-    await user.keyboard('{ArrowRight}')
-    expect(onChange).toHaveBeenLastCalledWith(7)
+    expect(onChange).toHaveBeenLastCalledWith({ kind: '90d' })
+    expect(screen.getByRole('radio', { name: 'Last 90 days' })).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(onChange).toHaveBeenLastCalledWith({ kind: '24h' })
     await user.keyboard('{ArrowLeft}')
-    expect(onChange).toHaveBeenLastCalledWith(90)
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'custom' }))
+  })
+
+  it('validates custom date ranges and applies valid ones', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<PeriodSwitch value={{ kind: 'custom', from: '2026-11-01', to: '2026-11-10' }} onChange={onChange} />)
+
+    const fromInput = screen.getByLabelText('From (PH date)')
+    const toInput = screen.getByLabelText('To (PH date)')
+    const applyBtn = screen.getByRole('button', { name: 'Apply range' })
+
+    // Invalid: start > end
+    fireEvent.change(fromInput, { target: { value: '2026-11-15' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Start date must be on or before end date.')
+    expect(applyBtn).toBeDisabled()
+
+    // Invalid: > 366 days
+    fireEvent.change(fromInput, { target: { value: '2025-01-01' } })
+    fireEvent.change(toInput, { target: { value: '2026-01-02' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('366 days or less')
+    expect(applyBtn).toBeDisabled()
+
+    // Valid range
+    fireEvent.change(fromInput, { target: { value: '2026-11-05' } })
+    fireEvent.change(toInput, { target: { value: '2026-11-12' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(applyBtn).toBeEnabled()
+    await user.click(applyBtn)
+    expect(onChange).toHaveBeenCalledWith({ kind: 'custom', from: '2026-11-05', to: '2026-11-12' })
   })
 })
 

@@ -130,10 +130,27 @@ import { MEMBER_PHOTO_BUCKET, PHOTO_BUCKET, memberPhotoUrl, photoUrl, shrinkPhot
 import { emptyClubProfile, normalizeProfile } from './clubProfile'
 import { DEFAULT_CLUB_SLUG } from './tenant'
 import type { BookingStatus, TxType } from '../types'
-import { analyticsWindow, buildClubAnalytics, buildPlatformAnalytics, phDay, rangeInstants } from './analytics'
-import type { AnalyticsPeriod, ClubAnalytics, ClubTotals, DayRange, PlatformAnalytics, PlatformTotals } from './analytics'
+import {
+  analyticsWindowForSelection,
+  buildClubAnalytics,
+  buildPlatformAnalytics,
+  normalizeSelection,
+  phDay,
+  rangeInstants,
+  validateCustomRange,
+} from './analytics'
+import type {
+  AnalyticsPeriod,
+  AnalyticsPeriodKind,
+  AnalyticsSelection,
+  ClubAnalytics,
+  ClubTotals,
+  DayRange,
+  PlatformAnalytics,
+  PlatformTotals,
+} from './analytics'
 
-export type { AnalyticsPeriod, ClubAnalytics, PlatformAnalytics } from './analytics'
+export type { AnalyticsPeriod, AnalyticsSelection, ClubAnalytics, PlatformAnalytics } from './analytics'
 
 /** A commission line as a club admin may read it for the dashboard. */
 export interface ClubCommissionLine {
@@ -936,25 +953,43 @@ export const api = {
    * before them. Uses the server summary when the database has it; otherwise (and in the
    * demo) adds the figures up in the browser from rows a club admin can already read.
    */
-  async clubAnalytics(days: AnalyticsPeriod): Promise<ClubAnalytics> {
+  async clubAnalytics(input: AnalyticsSelection | AnalyticsPeriod): Promise<ClubAnalytics> {
+    const selection = normalizeSelection(input)
+    if (selection.kind === 'custom') {
+      const problem = validateCustomRange(selection.from, selection.to)
+      if (problem) throw new Error(problem)
+    }
     if (!isDemoMode) {
-      const { data, error } = await supabase!.rpc('admin_club_analytics', { p_club_id: requireActiveClubId(), p_days: days })
+      const clubId = requireActiveClubId()
+      const rpcParams: Record<string, unknown> = { p_club_id: clubId, p_period: selection.kind }
+      if (selection.kind === 'custom') {
+        rpcParams.p_from = selection.from
+        rpcParams.p_to = selection.to
+      }
+      const { data, error } = await supabase!.rpc('admin_club_analytics', rpcParams)
       if (!error && data) return normalizeClubAnalytics(Array.isArray(data) ? data[0] : data)
       if (error && !isUnavailableFunction(error)) throw error
     }
     const now = new Date()
-    const window = analyticsWindow(days, now)
+    const window = analyticsWindowForSelection(selection, now)
     const from = rangeInstants(window.previous).from
     const to = rangeInstants(window.current).to
+    let commissionsUnavailable = false
     const [transactions, bookings, members, courts, venues, commissions] = await Promise.all([
       api.transactionsBetween(from, to),
       api.bookingsBetween(from, to),
       api.memberRoster(),
       api.listCourts(),
       api.listAllVenues(),
-      api.myClubCommission(from, to).catch(() => [] as ClubCommissionLine[]),
+      api.myClubCommission(from, to).catch(() => {
+        commissionsUnavailable = true
+        return [] as ClubCommissionLine[]
+      }),
     ])
-    return buildClubAnalytics({ window, transactions, bookings, members, courts, venues, commissions, now })
+    const incompleteNotes = commissionsUnavailable
+      ? ['Platform fee records could not be loaded, so platform fee figures may be incomplete.']
+      : undefined
+    return buildClubAnalytics({ window, transactions, bookings, members, courts, venues, commissions, incompleteNotes, now })
   },
 
   paymentMethods() {
@@ -2532,13 +2567,24 @@ export const api = {
      * the newest PLATFORM_LEDGER_LIMIT ledger lines (ledger_capped says when that cut
      * anything off).
      */
-    async platformAnalytics(days: AnalyticsPeriod): Promise<PlatformAnalytics> {
-      const window = analyticsWindow(days)
+    async platformAnalytics(input: AnalyticsSelection | AnalyticsPeriod): Promise<PlatformAnalytics> {
+      const selection = normalizeSelection(input)
+      if (selection.kind === 'custom') {
+        const problem = validateCustomRange(selection.from, selection.to)
+        if (problem) throw new Error(problem)
+      }
+      const now = new Date()
+      const window = analyticsWindowForSelection(selection, now)
       if (isDemoMode) {
         const { ledger, requests } = demoStore.platformAnalyticsRows(rangeInstants(window.previous).from, rangeInstants(window.current).to)
         return buildPlatformAnalytics({ window, clubs: demoStore.platformClubs(), ledger, requests })
       }
-      const { data, error } = await supabase!.rpc('platform_analytics', { p_days: days })
+      const rpcParams: Record<string, unknown> = { p_period: selection.kind }
+      if (selection.kind === 'custom') {
+        rpcParams.p_from = selection.from
+        rpcParams.p_to = selection.to
+      }
+      const { data, error } = await supabase!.rpc('platform_analytics', rpcParams)
       if (!error && data) return normalizePlatformAnalytics(Array.isArray(data) ? data[0] : data)
       if (error && !isUnavailableFunction(error)) throw error
       const [clubs, ledger, requests] = await Promise.all([
@@ -3908,7 +3954,12 @@ const looseList = (value: unknown): Loose[] => (Array.isArray(value) ? (value as
 
 function dayRange(raw: unknown): DayRange {
   const row = raw as Loose
-  return { from: String(row?.from ?? ''), to: String(row?.to ?? ''), days: num(row?.days) }
+  const range: DayRange = { from: String(row?.from ?? ''), to: String(row?.to ?? ''), days: num(row?.days) }
+  if (typeof row?.start_at === 'string' && row.start_at) range.start_at = row.start_at
+  if (typeof row?.end_at === 'string' && row.end_at) range.end_at = row.end_at
+  if (typeof row?.end_exclusive === 'boolean') range.end_exclusive = row.end_exclusive
+  if (typeof row?.kind === 'string' && row.kind) range.kind = row.kind as AnalyticsPeriodKind
+  return range
 }
 
 function clubTotals(raw: unknown): ClubTotals {
@@ -3947,6 +3998,23 @@ function normalizeClubAnalytics(raw: unknown): ClubAnalytics {
       cancellations: num(d?.cancellations),
       commission: num(d?.commission),
     })),
+    ...(Array.isArray(row.by_hour)
+      ? {
+          by_hour: looseList(row.by_hour).map((h) => ({
+            hour_start: String(h?.hour_start ?? ''),
+            hour_end: String(h?.hour_end ?? ''),
+            charges: num(h?.charges),
+            bookings: num(h?.bookings),
+            hours: num(h?.hours),
+            new_members: num(h?.new_members),
+            cancellations: num(h?.cancellations),
+            commission: num(h?.commission),
+          })),
+        }
+      : {}),
+    ...(Array.isArray(row.incomplete_notes) && row.incomplete_notes.length
+      ? { incomplete_notes: row.incomplete_notes.map((n) => String(n)).filter(Boolean) }
+      : {}),
     charges_by_type: looseList(row.charges_by_type).map((d) => ({ type: d?.type as TxType, amount: num(d?.amount) })),
     charges_by_venue: looseList(row.charges_by_venue).map((d) => ({
       venue_id: typeof d?.venue_id === 'string' ? d.venue_id : null,
@@ -3993,6 +4061,19 @@ function normalizePlatformAnalytics(raw: unknown): PlatformAnalytics {
       new_clubs: num(d?.new_clubs),
       requests: num(d?.requests),
     })),
+    ...(Array.isArray(row.by_hour)
+      ? {
+          by_hour: looseList(row.by_hour).map((h) => ({
+            hour_start: String(h?.hour_start ?? ''),
+            hour_end: String(h?.hour_end ?? ''),
+            gross: num(h?.gross),
+            commission: num(h?.commission),
+            lines: num(h?.lines),
+            new_clubs: num(h?.new_clubs),
+            requests: num(h?.requests),
+          })),
+        }
+      : {}),
     top_clubs: looseList(row.top_clubs).map((d) => ({
       club_id: String(d?.club_id ?? ''),
       name: String(d?.name ?? ''),
@@ -4004,6 +4085,9 @@ function normalizePlatformAnalytics(raw: unknown): PlatformAnalytics {
     requests_by_status: looseList(row.requests_by_status).map((d) => ({ status: d?.status as OwnerCallStatus, count: num(d?.count) })),
     requests_by_city: looseList(row.requests_by_city).map((d) => ({ city: String(d?.city ?? ''), count: num(d?.count) })),
     ledger_capped: row.ledger_capped === true,
+    ...(Array.isArray(row.incomplete_notes) && row.incomplete_notes.length
+      ? { incomplete_notes: row.incomplete_notes.map((n) => String(n)).filter(Boolean) }
+      : {}),
     source: 'server',
   }
 }

@@ -59,25 +59,28 @@ export const scheduleOperations = {
       })
     }
     for (const op of db.openPlays) {
-      if (op.club_id !== club || op.status === 'cancelled' || (venueId && op.venue_id !== venueId)) continue
+      if (op.club_id !== club || op.is_draft || op.status === 'cancelled' || (venueId && op.venue_id !== venueId)) continue
       if (!(new Date(op.start_at) < new Date(dayEnd) && new Date(op.end_at) > new Date(dayStart))) continue
-      const court = op.court_id ? db.courts.find((c) => c.id === op.court_id) : null
       const venue = db.venues.find((candidate) => candidate.id === op.venue_id)
       const seats = db.openPlaySignups.filter((s) => s.open_play_id === op.id && s.status === 'joined').length
-      blocks.push({
-        id: op.id,
-        kind: 'open_play',
-        court_id: op.court_id,
-        venue_id: op.venue_id,
-        venue_name: venue?.name,
-        court_name: court?.name ?? 'Open floor',
-        title: op.title,
-        subtitle: `${seats}/${op.capacity} · ${op.skill_level}`,
-        start_at: op.start_at,
-        end_at: op.end_at,
-        status: op.status,
-        amount: op.fee,
-      })
+      const courtIds = op.court_ids && op.court_ids.length > 0 ? op.court_ids : (op.court_id ? [op.court_id] : [null])
+      for (const cid of courtIds) {
+        const court = cid ? db.courts.find((c) => c.id === cid) : null
+        blocks.push({
+          id: courtIds.length > 1 && cid ? `${op.id}:${cid}` : op.id,
+          kind: 'open_play',
+          court_id: cid,
+          venue_id: op.venue_id,
+          venue_name: venue?.name,
+          court_name: court?.name ?? 'Open floor',
+          title: op.title,
+          subtitle: `${seats}/${op.capacity} · ${op.skill_level}`,
+          start_at: op.start_at,
+          end_at: op.end_at,
+          status: op.status,
+          amount: op.fee,
+        })
+      }
     }
     return blocks.sort((a, b) => +new Date(a.start_at) - +new Date(b.start_at))
   },

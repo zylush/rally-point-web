@@ -10,8 +10,11 @@ export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'cancelled'
 export type BookingStatus = 'pending_payment' | 'confirmed' | 'cancelled' | 'completed' | 'no_show'
 export type OpenPlayStatus = 'open' | 'full' | 'cancelled' | 'completed'
 export type OpenPlaySignupStatus = 'joined' | 'waitlist' | 'cancelled'
+export type OpenPlayPaymentStatus = 'free' | 'awaiting_payment' | 'payment_sent' | 'confirmed' | 'rejected'
+export type OpenPlayRefundStatus = 'none' | 'manual_refund_required' | 'refunded'
 export type ReminderKind = 'booking_confirm' | 'booking_reminder' | 'open_play_reminder'
 export type SkillLevel = 'all' | 'beginner' | 'intermediate' | 'advanced'
+export type OpenPlaySkillLevel = 'all' | 'beginner' | 'novice' | 'intermediate' | 'advanced' | 'other'
 export type InquiryCategory = 'booking' | 'membership' | 'payment' | 'technical' | 'other'
 export type InquiryStatus = 'open' | 'in_progress' | 'resolved'
 
@@ -994,24 +997,59 @@ export interface DashboardStats {
 }
 
 
-export interface OpenPlaySession {
-  id: string
-  club_id?: string
-  venue_id?: string
+export interface OpenPlayCreateInput {
   title: string
-  court_id?: string | null
+  court_id?: string
+  court_ids?: string[]
+  venue_id?: string
   start_at: string
   end_at: string
   capacity: number
   fee: number
   skill_level: SkillLevel
+  skill_levels?: OpenPlaySkillLevel[]
+  skill_level_other?: string | null
+  notes?: string
+  is_draft?: boolean
+  created_by?: string
+}
+
+export interface OpenPlayAvailableCourt extends Court {
+  is_available: boolean
+}
+
+export interface OpenPlaySession {
+  id: string
+  club_id?: string
+  club_slug?: string
+  club_name?: string
+  venue_id?: string
+  venue_name?: string
+  title: string
+  court_id?: string | null
+  court_ids?: string[]
+  courts?: Court[]
+  start_at: string
+  end_at: string
+  capacity: number
+  fee: number
+  skill_level: SkillLevel
+  skill_levels?: OpenPlaySkillLevel[]
+  skill_level_other?: string | null
+  is_draft?: boolean
   status: OpenPlayStatus
   notes?: string | null
+  cancelled_at?: string | null
+  cancel_reason?: string | null
   created_by?: string | null
   created_at: string
   court?: Court
   signups?: OpenPlaySignup[]
   seats_taken?: number
+  waitlist_count?: number
+  pending_payment_count?: number
+  manual_refund_count?: number
+  payment_methods?: CheckoutPaymentMethod[]
 }
 
 export interface OpenPlaySignup {
@@ -1021,6 +1059,18 @@ export interface OpenPlaySignup {
   open_play_id: string
   member_id: string
   status: OpenPlaySignupStatus
+  payment_status?: OpenPlayPaymentStatus
+  fee_amount?: number
+  payment_method_id?: string | null
+  payment_reference?: string | null
+  payment_submitted_at?: string | null
+  payment_confirmed_at?: string | null
+  payment_rejected_reason?: string | null
+  hold_expires_at?: string | null
+  confirm_by?: string | null
+  refund_status?: OpenPlayRefundStatus
+  refund_flagged_at?: string | null
+  refunded_at?: string | null
   created_at: string
   member?: Member
 }

@@ -14,6 +14,7 @@ import { MemberCoaches } from './pages/MemberCoaches'
 import { CoachPortal } from './pages/CoachPortal'
 import { MemberPass } from './pages/MemberPass'
 import { AdminOpenPlay, MemberOpenPlay, StaffOpenPlay } from './pages/OpenPlay'
+import { OpenPlayJoinPage, PublicClubOpenPlayListPage, PublicOpenPlayDetailPage } from './pages/OpenPlayJoin'
 import { AdminBoard, StaffBoard, TvBoard } from './pages/ScheduleBoard'
 import { StaffCheckIn, StaffCourts, StaffHome, StaffMembers } from './pages/staff'
 import {
@@ -115,6 +116,8 @@ function AppRoutes() {
         <Route path="/clubs" element={<ClubDirectory />} />
         <Route path="/clubs/:slug" element={<ClubDetailPage />} />
         <Route path="/clubs/:slug/leaderboard" element={<PublicClubLeaderboardPage />} />
+        <Route path="/clubs/:slug/open" element={<PublicClubOpenPlayListPage />} />
+        <Route path="/clubs/:slug/open/:openPlayId" element={<PublicOpenPlayDetailPage />} />
         <Route path="/clubs/:slug/tournaments" element={<PublicClubTournamentsPage />} />
         {/* Coaches from every active club, open to visitors; requesting a time asks them to sign in. */}
         <Route path="/coaches" element={<PublicCoachesPage />} />
@@ -137,6 +140,7 @@ function AppRoutes() {
           <Route path="/member" element={<MemberAccount />} />
           <Route path="/member/book" element={<MemberBook />} />
           <Route path="/member/open" element={<MemberOpenPlay />} />
+          <Route path="/member/open/:openPlayId" element={<OpenPlayJoinPage />} />
           <Route path="/member/leaderboard" element={<MemberLeaderboardPage />} />
           <Route path="/member/tournaments" element={<MemberTournamentsPage />} />
           <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />

@@ -674,17 +674,19 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
       fee: 200,
       skill_level: 'all',
     })
-    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_create_open_play', {
+    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_create_open_play_v2', {
       p_club_id: 'club-davao',
       p_venue_id: 'v-davao',
-      p_court_id: 'c-davao-1',
+      p_court_ids: ['c-davao-1'],
       p_title: 'Friday Open Play',
       p_start_at: '2026-12-20T10:00:00.000Z',
       p_end_at: '2026-12-20T12:00:00.000Z',
       p_capacity: 10,
       p_fee: 200,
-      p_skill_level: 'all',
+      p_skill_levels: ['all'],
+      p_skill_level_other: null,
       p_notes: null,
+      p_is_draft: false,
     })
     expect(createdOp.id).toBe('op-2')
 

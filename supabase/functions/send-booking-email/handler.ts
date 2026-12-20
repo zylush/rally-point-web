@@ -7,7 +7,7 @@
 // own token, never a service-role key), the email is built only from what the database says,
 // and it goes only to the signed-in account's own email address.
 
-import { buildBookingEmail, DEFAULT_FROM_EMAIL, type BookingEmailKind } from './email.ts'
+import { buildBookingEmail, DEFAULT_FROM_EMAIL, type BookingEmailAddon, type BookingEmailKind } from './email.ts'
 
 export const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -21,9 +21,11 @@ const SEND_FAILED = 'The email could not be sent. Please try again later.'
 
 // The columns the email needs. The court comes the way the app reads it (api.myBooking).
 const BOOKING_COLUMNS = [
-  'id', 'club_id', 'venue_id', 'member_id', 'start_at', 'end_at', 'hours', 'amount', 'service_fee', 'status',
+  'id', 'club_id', 'venue_id', 'member_id', 'start_at', 'end_at', 'hours', 'amount',
+  'court_amount', 'addons_amount', 'service_fee', 'status',
   'payment_ref', 'payment_reference', 'payment_submitted_at',
   'court:courts!bookings_court_id_fkey(name)',
+  'booking_addons(addon_name, unit, quantity, hours, line_total)',
 ].join(', ')
 
 /** What the app sends: which booking, and the club it belongs to. Any other field is ignored. */
@@ -81,6 +83,9 @@ interface BookingFacts {
   endAt: string
   hours: number
   amount: number
+  courtAmount: number | null
+  addonsAmount: number | null
+  addons: BookingEmailAddon[]
   serviceFee: number | null
   paymentRef: string | null
 }
@@ -140,6 +145,9 @@ export function createBookingEmailHandler(deps: BookingEmailDeps): (req: Request
       endAt: facts.endAt,
       hours: facts.hours,
       amount: facts.amount,
+      courtAmount: facts.courtAmount,
+      addonsAmount: facts.addonsAmount,
+      addons: facts.addons,
       serviceFee: facts.serviceFee,
       paymentRef: facts.paymentRef,
       recipientEmail: recipient,
@@ -282,6 +290,9 @@ async function readOwnBooking(db: DbClient, request: BookingEmailRequest, userId
     endAt,
     hours,
     amount,
+    courtAmount: optionalNumber(booking.court_amount),
+    addonsAmount: optionalNumber(booking.addons_amount),
+    addons: readBookingAddons(booking.booking_addons),
     serviceFee,
     paymentRef: textField(booking, 'payment_ref') ?? textField(booking, 'payment_reference'),
   }
@@ -306,4 +317,25 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 function textField(row: unknown, key: string): string | null {
   const value = asRecord(row)?.[key]
   return typeof value === 'string' && value.trim() !== '' ? value : null
+}
+
+function optionalNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) return null
+  const num = Number(raw)
+  return Number.isFinite(num) ? num : null
+}
+
+function readBookingAddons(raw: unknown): BookingEmailAddon[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((entry) => asRecord(entry))
+    .filter((entry): entry is Record<string, unknown> => entry !== null)
+    .map((entry) => ({
+      name: textField(entry, 'addon_name') ?? textField(entry, 'name') ?? 'Add-on',
+      unit: textField(entry, 'unit') ?? undefined,
+      quantity: Math.max(1, Math.floor(Number(entry.quantity ?? 1))),
+      hours: Math.max(1, Math.floor(Number(entry.hours ?? 1))),
+      lineTotal: Math.max(0, Number(entry.line_total ?? 0)),
+    }))
+    .filter((item) => Number.isFinite(item.lineTotal) && item.quantity > 0)
 }

@@ -6,12 +6,15 @@ import { paymentConfig } from './payments'
 import type {
   AdminClubProfile,
   Booking,
+  BookingAddonItem,
+  BookingAddonSelection,
   AccountInput,
   CheckIn,
   CheckInResult,
   CheckoutPaymentMethod,
   Club,
   ClubAddon,
+  ClubAddonAvailability,
   ClubAddonInput,
   ClubCoach,
   ClubCoachInput,
@@ -358,7 +361,12 @@ type StoredPaymentMethod = Omit<ClubPaymentMethod, 'qr_url'>
 type StoredGalleryPhoto = Omit<ClubGalleryPhoto, 'url'>
 
 function toAddon(row: ClubAddon): ClubAddon {
-  return { ...row, price: Number(row.price) }
+  return {
+    ...row,
+    price: Number(row.price),
+    online_bookable: Boolean(row.online_bookable),
+    stock_limit: row.stock_limit == null ? null : Number(row.stock_limit),
+  }
 }
 
 function toCoach(row: StoredCoach): ClubCoach {
@@ -601,6 +609,39 @@ export const api = {
    * database finds the caller's own player record in the active club, so `member_id` and
    * `user_id` are not sent.
    */
+  /** Online-bookable add-ons with current prices and rental stock remaining for a booking window. */
+  async clubAddonAvailability(opts: {
+    clubId?: string
+    venueId: string
+    dateYmd: string
+    startHour: number
+    hours: number
+  }): Promise<ClubAddonAvailability[]> {
+    if (isDemoMode) return demoStore.clubAddonAvailability(opts)
+    const clubId = opts.clubId ?? requireActiveClubId()
+    const { data, error } = await supabase!.rpc('club_addon_availability', {
+      p_club_id: clubId,
+      p_venue_id: opts.venueId,
+      p_date: opts.dateYmd,
+      p_start_hour: opts.startHour,
+      p_hours: opts.hours,
+    })
+    if (error) {
+      if (isMissingFunction(error)) return []
+      throw checkoutError(error)
+    }
+    return ((data ?? []) as ClubAddonAvailability[]).map((row) => ({
+      addon_id: String(row.addon_id),
+      name: String(row.name),
+      description: row.description ?? null,
+      price: Number(row.price),
+      unit: row.unit,
+      stock_limit: row.stock_limit == null ? null : Number(row.stock_limit),
+      reserved_quantity: Number(row.reserved_quantity ?? 0),
+      available_stock: row.available_stock == null ? null : Number(row.available_stock),
+    }))
+  },
+
   async createBooking(opts: {
     court_id: string
     venue_id?: string
@@ -609,6 +650,7 @@ export const api = {
     startHour: number
     hours: number
     user_id: string
+    addons?: BookingAddonSelection[]
   }): Promise<Booking> {
     if (isDemoMode) return demoStore.createBooking({ ...opts, checkoutHold: true })
     const clubId = requireActiveClubId()
@@ -621,16 +663,29 @@ export const api = {
       .maybeSingle()
     if (courtError) throw checkoutError(courtError)
     if (!court) throw new Error('Court not found')
-    const { data, error } = await supabase!.rpc('hold_court_booking', {
+    const chosenAddons = (opts.addons ?? []).filter((a) => a.quantity > 0)
+    const rpcArgs: Record<string, unknown> = {
       p_club_id: clubId,
       p_venue_id: opts.venue_id ?? court.venue_id,
       p_court_id: opts.court_id,
       p_date: opts.dateYmd,
       p_start_hour: opts.startHour,
       p_hours: opts.hours,
-    })
+    }
+    if (chosenAddons.length > 0) rpcArgs.p_addons = chosenAddons
+    const { data, error } = await supabase!.rpc('hold_court_booking', rpcArgs)
     if (error) throw checkoutError(error)
-    return { ...bookingRow(data), court: court as Court }
+    const held = { ...bookingRow(data), court: court as Court }
+    if (chosenAddons.length > 0) {
+      const { data: addonRows } = await supabase!
+        .from('booking_addons')
+        .select('*')
+        .eq('booking_id', held.id)
+      if (Array.isArray(addonRows) && addonRows.length > 0) {
+        held.addons = normalizeAddonItems(addonRows)
+      }
+    }
+    return held
   },
 
   /** Releases an unpaid checkout's hours (Back, or the time to pay ran out). Refused once a payment was sent. */
@@ -658,7 +713,7 @@ export const api = {
     if (isDemoMode) return demoStore.myBooking(bookingId)
     const { data, error } = await supabase!
       .from('bookings')
-      .select('*, court:courts!bookings_court_id_fkey(*)')
+      .select('*, court:courts!bookings_court_id_fkey(*), booking_addons(*)')
       .eq('club_id', requireActiveClubId())
       .eq('id', bookingId)
       .maybeSingle()
@@ -705,7 +760,7 @@ export const api = {
     const readPage = async (first: number) => {
       let query = supabase!
         .from('bookings')
-        .select('*, court:courts!bookings_court_id_fkey(*)')
+        .select('*, court:courts!bookings_court_id_fkey(*), booking_addons(*)')
         .eq('club_id', clubId)
         .eq('status', 'pending_payment')
         .not('payment_submitted_at', 'is', null)
@@ -788,7 +843,7 @@ export const api = {
     for (;;) {
       let query = supabase!
         .from('bookings')
-        .select('*, court:courts!bookings_court_id_fkey(*)', { count: 'exact' })
+        .select('*, court:courts!bookings_court_id_fkey(*), booking_addons(*)', { count: 'exact' })
         .eq('club_id', clubId)
         .eq('member_id', memberId)
         .order('start_at', { ascending: false })
@@ -1051,7 +1106,10 @@ export const api = {
     return (data ?? []).map((r) => ({
       ...r,
       amount: Number(r.amount),
+      ...(r.court_amount != null ? { court_amount: Number(r.court_amount) } : {}),
+      ...(r.addons_amount != null ? { addons_amount: Number(r.addons_amount) } : {}),
       ...(r.service_fee != null ? { service_fee: Number(r.service_fee) } : {}),
+      ...(Array.isArray(r.addon_items) ? { addon_items: normalizeAddonItems(r.addon_items) } : {}),
       member: roster.find((member) => member.id === r.member_id),
     })) as Transaction[]
   },
@@ -1371,6 +1429,8 @@ export const api = {
       p_price: input.price,
       p_unit: input.unit,
       p_is_active: input.is_active,
+      p_online_bookable: Boolean(input.online_bookable),
+      p_stock_limit: input.stock_limit ?? null,
     })
     if (error) throw error
     return toAddon(data as ClubAddon)
@@ -4065,12 +4125,37 @@ function databaseError(error: unknown): Error {
   return Object.assign(new Error(text || 'Something went wrong. Please try again.'), typeof code === 'string' ? { code } : {})
 }
 
-/** Turns Postgres numeric strings on a booking row into numbers. */
-function normalizeBooking(row: Booking): Booking {
+/** Normalizes booking_addons relation rows or transaction addon_items jsonb arrays. */
+function normalizeAddonItems(raw: unknown): BookingAddonItem[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => ({
+      ...(typeof entry.id === 'string' ? { id: entry.id } : {}),
+      addon_id: typeof entry.addon_id === 'string' ? entry.addon_id : null,
+      name: String(entry.addon_name ?? entry.name ?? 'Add-on'),
+      unit: (entry.unit as BookingAddonItem['unit']) ?? 'per_item',
+      unit_price: Number(entry.unit_price ?? 0),
+      quantity: Number(entry.quantity ?? 1),
+      hours: Number(entry.hours ?? 1),
+      line_total: Number(entry.line_total ?? 0),
+    }))
+    .filter((item) => item.quantity > 0)
+}
+
+/** Turns Postgres numeric strings on a booking row into numbers and normalizes booking_addons. */
+function normalizeBooking(row: Booking & { booking_addons?: unknown }): Booking {
+  const rawAddons = Array.isArray(row.booking_addons) ? row.booking_addons : row.addons
+  const normalizedAddons = Array.isArray(rawAddons) ? normalizeAddonItems(rawAddons) : undefined
+  const rest = { ...row }
+  delete (rest as { booking_addons?: unknown }).booking_addons
   return {
-    ...row,
+    ...rest,
     amount: Number(row.amount),
+    ...(row.court_amount != null ? { court_amount: Number(row.court_amount) } : {}),
+    ...(row.addons_amount != null ? { addons_amount: Number(row.addons_amount) } : {}),
     ...(row.service_fee != null ? { service_fee: Number(row.service_fee) } : {}),
+    ...(normalizedAddons && normalizedAddons.length > 0 ? { addons: normalizedAddons } : {}),
   }
 }
 

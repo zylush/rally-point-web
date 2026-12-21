@@ -25,8 +25,12 @@ describe('bRineLy "quiet court" design tokens', () => {
   it('keeps the page flat: no glows, glass or gradient panels', () => {
     expect(css).not.toContain('radial-gradient')
     expect(css).not.toContain('backdrop-filter')
-    // Only the loading shimmer may use a gradient.
-    const gradients = css.match(/linear-gradient\([^)]*\)/g) ?? []
+    // Only the loading shimmer may paint a gradient. A mask paints nothing: it only makes an edge see-through (black
+    // and transparent, no colour). The site header uses one to fade the edge of its scrolling page links on a phone.
+    const masks = css.match(/mask-image:[^;]*;/g) ?? []
+    for (const mask of masks) expect(mask.replace(/#000\b|transparent/g, '')).not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl|var\(/i)
+    const painted = css.replace(/mask-image:[^;]*;/g, '')
+    const gradients = painted.match(/linear-gradient\([^)]*\)/g) ?? []
     for (const gradient of gradients) expect(gradient).toContain('#eeece7')
   })
 

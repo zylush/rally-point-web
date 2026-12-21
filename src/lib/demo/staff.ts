@@ -1,4 +1,5 @@
 import type { CourtSession } from '../../types'
+import { deskRentalRate } from '../deskRental'
 import { activeClubId } from './access'
 import { todayISO, uid } from './common'
 import { recordTransaction } from './commissions'
@@ -49,7 +50,7 @@ export const staffOperations = {
     if (member && member.club_id !== court.club_id) throw new Error('Member belongs to another club')
     const start = new Date()
     const end = new Date(start.getTime() + opts.hours * 3600000)
-    const amount = court.hourly_rate * opts.hours
+    const amount = deskRentalRate(court, member).rate * opts.hours
     const players = [
       opts.member_id ? { id: opts.member_id, full_name: member?.full_name ?? 'Member', member_id: opts.member_id } : null,
       opts.guest_name ? { id: uid('guest'), full_name: opts.guest_name, guest_name: opts.guest_name } : null,

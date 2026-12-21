@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 // Provisional contact pending confirmation of its role by the bRineLy team.
 const brinelyContactEmail = 'admin@brinely.info'
 
-export const TERMS_UPDATED = 'November 28, 2026'
+export const TERMS_UPDATED = 'December 7, 2026'
 
 export type TermsSection = { title: string; content: ReactNode }
 
@@ -89,11 +89,12 @@ export function termsSections(): TermsSection[] {
       content: (
         <>
           <p>
-            The app cannot cancel or refund a confirmed booking. Each club sets its own cancellation
-            policy, shown on its club page.
+            The app cannot cancel or refund a confirmed booking. Bookings are final at every club on
+            bRineLy. A club&apos;s page may add its own notes (for example about rain), but they do not
+            change this.
           </p>
           <p className="mt-2">
-            Any refund, or any disagreement about a payment, is between you and the club. Please
+            Any disagreement about a payment is between you and the club. Please
             contact the club directly. If the club has listed a phone number, you will find it on its
             club page.
           </p>

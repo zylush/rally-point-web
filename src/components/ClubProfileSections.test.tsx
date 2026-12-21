@@ -46,10 +46,12 @@ describe('club page profile sections', () => {
         <ClubAddonsCard profile={empty} index={0} />
         <ClubCoachesCard profile={empty} index={0} />
         <ClubPaymentCard clubName="Club" profile={empty} index={0} />
-        <ClubPoliciesCard profile={empty} index={0} />
       </>,
     )
     expect(container).toBeEmptyDOMElement()
+    // The no-refund rule is the same everywhere, so the rules card still shows.
+    render(<ClubPoliciesCard profile={empty} index={0} />)
+    expect(screen.getByText('Cancellation and refunds')).toBeInTheDocument()
   })
 
   it('shows the about text, amenities and contact links, opening outside links safely', () => {
@@ -103,11 +105,22 @@ describe('club page profile sections', () => {
     expect(rules).not.toHaveAttribute('open')
     await userEvent.click(screen.getByText('House rules'))
     expect(rules).toHaveAttribute('open')
-    expect(screen.queryByText('Cancellation and refunds')).not.toBeInTheDocument()
     expect(screen.getByText('Terms and conditions')).toBeInTheDocument()
   })
 
-  it('links from ClubCoachesCard to the public Rent a coach page filtered to that club', () => {
+  it('always says bookings cannot be refunded, even when the club wrote no policy', async () => {
+    render(<ClubPoliciesCard profile={{ ...full, house_rules: null, cancellation_policy: null, terms: null }} index={0} />)
+    await userEvent.click(screen.getByText('Cancellation and refunds'))
+    expect(screen.getByText("Bookings made on bRineLy can't be cancelled or refunded.")).toBeInTheDocument()
+  })
+
+  it('puts the club notes after the no-refund line', async () => {
+    render(<ClubPoliciesCard profile={{ ...full, cancellation_policy: 'Rain: talk to the desk.' }} index={0} />)
+    await userEvent.click(screen.getByText('Cancellation and refunds'))
+    expect(screen.getByText(/can't be cancelled or refunded\.\s+Rain: talk to the desk\./)).toBeInTheDocument()
+  })
+
+  it('links from ClubCoachesCard to the public Book a coach page filtered to that club', () => {
     render(
       <MemoryRouter>
         <ClubCoachesCard clubSlug="rally-point-gensan" profile={full} index={0} />

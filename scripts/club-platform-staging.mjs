@@ -819,6 +819,162 @@ export const bookingFeeBreakdownRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261204_fee_breakdown_r2_dryrun' }),
 })
 
+// Staging at 54 migrations (booking fee breakdown applied) plus PRs #69, #72, #73 and #74, whose
+// screens reached the staging site before their migrations: the desk works again (create_desk_rental,
+// add_member_to_session, extend_desk_session and end_desk_session, for signed-in club staff only),
+// weekly platform fee bills, 72 hours for a club to confirm a payment plus the club_manage_* booking
+// functions for club admins and the superadmin, and club logos with the public club-logos bucket.
+// This opens four of the nine paused booking functions on purpose: the pause audit, the earlier
+// postflights and the isolation test (edited in PR #69) accept EXECUTE for authenticated on those four
+// and nothing else. The other five, and every direct write on the paused tables, stay closed. The
+// club_manage_* functions write bookings only through themselves. No trigger is added to auth.users.
+// Not approved: the apply refuses it until the owner's approval of its manifest SHA-256 is recorded.
+const deskBillsLogosMigrations = Object.freeze(['20261208090000_desk_rental_resume.sql',
+  '20261208090100_desk_add_member_resume.sql', '20261208090200_desk_extend_resume.sql',
+  '20261208090300_desk_end_resume.sql', '20261211090000_platform_fee_weekly_bills.sql',
+  '20261211100000_club_confirm_72h_admin_bookings.sql', '20261211110000_club_logos.sql'])
+export const deskBillsLogosRelease = Object.freeze({
+  id: 'desk-bills-logos-20261212',
+  title: 'Desk, weekly bills, booking management and club logos',
+  baseVersions: Object.freeze([...bookingFeeBreakdownRelease.baseVersions, '20261129130000'].sort()),
+  migrations: deskBillsLogosMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...deskBillsLogosMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/desk_bills_logos_postflight.sql', 'supabase/verification/desk_resume_postflight.sql',
+    'supabase/verification/platform_fee_weekly_bills_postflight.sql',
+    'supabase/verification/club_confirm_72h_admin_bookings_postflight.sql',
+    'supabase/verification/club_logos_postflight.sql',
+    ...bookingFeeBreakdownRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'booking_fee_breakdown_postflight.sql', kind: 'bookingFeeBreakdown' }),
+  postChecks: Object.freeze([
+    // This release as a whole, then the postflight each pull request shipped.
+    Object.freeze({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'desk_resume_postflight.sql', kind: 'deskResume', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'platform_fee_weekly_bills_postflight.sql', kind: 'platformFeeWeeklyBills', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'club_confirm_72h_admin_bookings_postflight.sql', kind: 'clubConfirm72h', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'club_logos_postflight.sql', kind: 'clubLogos', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 54 migrations; this release brings staging to 61.
+    Object.freeze({ file: 'booking_fee_breakdown_postflight.sql', kind: 'bookingFeeBreakdown',
+      ignore: Object.freeze(['ledger_has_booking_fee_breakdown']) }),
+    ...bookingFeeBreakdownRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261212-desk-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261212-desk-r1',
+    dryRun: 'docs/release-private/desk-bills-logos-staging-dryrun-20261212-r1',
+    apply: 'docs/release-private/desk-bills-logos-staging-apply-20261212-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261212_desk_r1_restore',
+    dryRun: 'rally_staging_backup_20261212_desk_r1_dryrun' }),
+})
+
+// Staging at 61 migrations (desk, bills and logos applied) plus one fix: club_manage_create_booking and
+// club_manage_move_booking release the club's lapsed unpaid holds before they write, as every other
+// function that writes a club's bookings does. Only that call is new in each. No table, grant or
+// paused function changes. Not approved: the apply refuses it until the owner's approval of its
+// manifest SHA-256 is recorded.
+export const lapsedHoldsRelease = Object.freeze({
+  id: 'lapsed-holds-20261212',
+  title: 'Admin bookings release lapsed holds',
+  baseVersions: Object.freeze([...deskBillsLogosRelease.baseVersions,
+    ...deskBillsLogosMigrations.map(name => name.slice(0, 14))].sort()),
+  migrations: Object.freeze(['20261212090000_club_manage_release_lapsed_holds.sql']),
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze(['supabase/migrations/20261212090000_club_manage_release_lapsed_holds.sql',
+    'supabase/verification/club_manage_lapsed_holds_postflight.sql',
+    ...deskBillsLogosRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 61 migrations; this release brings staging to 62.
+    Object.freeze({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos',
+      ignore: Object.freeze(['ledger_has_desk_bills_logos']) }),
+    ...deskBillsLogosRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261212-lapsed-holds-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261212-lapsed-holds-r1',
+    dryRun: 'docs/release-private/lapsed-holds-staging-dryrun-20261212-r1',
+    apply: 'docs/release-private/lapsed-holds-staging-apply-20261212-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261212_lapsed_holds_r1_restore',
+    dryRun: 'rally_staging_backup_20261212_lapsed_holds_r1_dryrun' }),
+})
+
+// Staging at 62 migrations (lapsed holds fix applied) plus featured clubs: a closed featured_clubs
+// table (up to 6 clubs with a place, starting with Rally Point Gensan), a public list of the active
+// ones and three functions for the platform superadmin. No existing table, function or grant changes.
+// Not approved: the apply refuses it until the owner's approval of its manifest SHA-256 is recorded.
+export const featuredClubsRelease = Object.freeze({
+  id: 'featured-clubs-20261212',
+  title: 'Featured clubs',
+  baseVersions: Object.freeze([...lapsedHoldsRelease.baseVersions, '20261212090000'].sort()),
+  migrations: Object.freeze(['20261212100000_featured_clubs.sql']),
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze(['supabase/migrations/20261212100000_featured_clubs.sql',
+    'supabase/verification/featured_clubs_postflight.sql',
+    ...lapsedHoldsRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 62 migrations; this release brings staging to 63.
+    Object.freeze({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds',
+      ignore: Object.freeze(['ledger_has_lapsed_holds_fix']) }),
+    ...lapsedHoldsRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261212-featured-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261212-featured-r1',
+    dryRun: 'docs/release-private/featured-clubs-staging-dryrun-20261212-r1',
+    apply: 'docs/release-private/featured-clubs-staging-apply-20261212-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261212_featured_r1_restore',
+    dryRun: 'rally_staging_backup_20261212_featured_r1_dryrun' }),
+})
+
+// Staging at 63 migrations (featured clubs applied) plus PRs #94 to #97: tournament events with
+// divisions and seven formats, self-registration with entry-fee confirmation (no platform fee), live
+// scoring with a public TV scoreboard, and audited superadmin management of open play, tournaments and
+// the leaderboard. Not approved: the apply refuses it until the owner's approval of its manifest
+// SHA-256 is recorded.
+export const tournamentEventsMigrations = Object.freeze([
+  '20261217090000_tournament_events_and_formats.sql',
+  '20261217100000_tournament_registration_payments.sql',
+  '20261217110000_tournament_live_scoreboard.sql',
+  '20261218090000_superadmin_open_play_tournaments.sql',
+])
+
+export const tournamentEventsRelease = Object.freeze({
+  id: 'tournament-events-20261218',
+  title: 'Tournament events, registration, live scoring and superadmin management',
+  baseVersions: Object.freeze([...featuredClubsRelease.baseVersions, '20261212100000'].sort()),
+  migrations: tournamentEventsMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...tournamentEventsMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/tournament_events_postflight.sql',
+    ...featuredClubsRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))]),
+  stateCheck: Object.freeze({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'tournament_events_postflight.sql', kind: 'tournamentEvents', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 63 migrations; this release brings staging to 67.
+    Object.freeze({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs',
+      ignore: Object.freeze(['ledger_has_featured_clubs']) }),
+    ...featuredClubsRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261218-tournaments-r2',
+    restore: 'docs/release-private/staging-backup-restore-20261218-tournaments-r1',
+    dryRun: 'docs/release-private/tournament-events-staging-dryrun-20261218-r2',
+    apply: 'docs/release-private/tournament-events-staging-apply-20261218-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261218_tournaments_r1_restore',
+    dryRun: 'rally_staging_backup_20261218_tournaments_r2_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -831,7 +987,11 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [coachesCourtTypesRelease.id]: coachesCourtTypesRelease,
   [flatBookingFeeRelease.id]: flatBookingFeeRelease,
   [securityFixesRelease.id]: securityFixesRelease,
-  [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease })
+  [bookingFeeBreakdownRelease.id]: bookingFeeBreakdownRelease,
+  [deskBillsLogosRelease.id]: deskBillsLogosRelease,
+  [lapsedHoldsRelease.id]: lapsedHoldsRelease,
+  [featuredClubsRelease.id]: featuredClubsRelease,
+  [tournamentEventsRelease.id]: tournamentEventsRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)
@@ -892,6 +1052,8 @@ export const knownStorageBuckets = Object.freeze([
     file_size_limit: 5242880, allowed_mime_types: Object.freeze(['image/jpeg', 'image/png', 'image/webp']) }),
   Object.freeze({ id: 'member-photos', migration: '20261125090000', public: true,
     file_size_limit: 5242880, allowed_mime_types: Object.freeze(['image/jpeg', 'image/png', 'image/webp']) }),
+  Object.freeze({ id: 'club-logos', migration: '20261211110000', public: true,
+    file_size_limit: 1048576, allowed_mime_types: Object.freeze(['image/jpeg', 'image/png', 'image/webp']) }),
 ])
 export const storageBucketsSql = `select id, public, file_size_limit, allowed_mime_types
   from storage.buckets order by id;`

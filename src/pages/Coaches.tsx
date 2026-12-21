@@ -1,26 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { CalendarDays, ChevronDown, ChevronRight, ExternalLink, Search } from 'lucide-react'
+import { ChevronRight, ExternalLink, Search } from 'lucide-react'
+import { FiltersButton } from '../components/FiltersButton'
 import { OwnersStrip } from '../components/OwnersStrip'
 import { Photo } from '../components/Photo'
 import { PublicFrame } from '../components/PublicFrame'
 import { LoadingShapes, SkeletonCard, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
-import { callName, pesoKeep, plural } from '../lib/clubFormat'
+import { callName, plural } from '../lib/clubFormat'
 import { isSafeLink } from '../lib/clubProfile'
 import { useClubLiveRefresh } from '../lib/livePulse'
 import { stagger } from '../lib/motion'
 import type { PublicCoachListing, PublicCoachSlot } from '../types'
-import { fmtDateTime, peso } from '../types'
+import { fmtDateTimeRange, peso } from '../types'
 
 type LessonFilter = '' | 'open' | 'private' | 'group'
 
 const LESSON_FILTERS: { value: LessonFilter; label: string }[] = [
   { value: '', label: 'All coaches' },
   { value: 'open', label: 'With open times' },
-  { value: 'private', label: 'Private' },
-  { value: 'group', label: 'Group' },
+  { value: 'private', label: 'Private lessons' },
+  { value: 'group', label: 'Group lessons' },
 ]
 
 const COACH_FLASH_KEY = 'brinely_coach_request_flash'
@@ -107,7 +108,7 @@ function CoachesLoading() {
         {[0, 1].map((key) => (
           <SkeletonCard key={key} className="space-y-3">
             <div className="flex items-center gap-3">
-              <div className="skeleton h-16 w-16 shrink-0 rounded-full!" />
+              <div className="skeleton h-[48px] w-[48px] shrink-0 rounded-full!" />
               <div className="flex-1 space-y-2">
                 <SkeletonLine size="subtitle" className="w-2/3" />
                 <SkeletonLine className="w-1/2" />
@@ -123,7 +124,7 @@ function CoachesLoading() {
 }
 
 /**
- * Rent a coach: active coaches and open future lesson times across every active club.
+ * Book a coach: active coaches and open future lesson times across every active club.
  * Open to visitors; requesting a time requires signing in as a player (joining that club
  * as a player if needed, with no membership granted).
  */
@@ -136,6 +137,9 @@ export function PublicCoachesPage() {
   const city = searchParams.get('city') ?? ''
   const clubSlug = searchParams.get('club') ?? ''
   const lessonFilter = normalizeFilter(searchParams.get('type'))
+  const filtersInUse = (city ? 1 : 0) + (clubSlug ? 1 : 0) + (lessonFilter ? 1 : 0)
+  // Phones only: whether the city, club and lesson filters show under the search.
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const [coaches, setCoaches] = useState<PublicCoachListing[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -281,7 +285,7 @@ export function PublicCoachesPage() {
     if (busySlot || !isMemberViewer) return
     const membership = clubs.find((item) => item.club_id === coach.club.id)
     if (membership && membership.role !== 'member') {
-      setSubmitError('Only player accounts at this club can request lessons.')
+      setSubmitError('Only player accounts at this club can book lessons.')
       return
     }
 
@@ -331,18 +335,15 @@ export function PublicCoachesPage() {
   }
 
   return (
-    <PublicFrame title="Rent a coach" subtitle="Private and group pickleball lessons at clubs near you.">
-      <section className="card space-y-2 p-4">
-        <p className="text-body text-ink">
-          Request a lesson time and wait for the coach to accept. This books the coach only, not a court, and no
-          lesson payment is collected in the app.
-        </p>
-        {isMemberViewer ? (
-          <Link to="/member/coaches" className="text-link inline-flex min-h-12 items-center gap-1 text-subtitle">
-            Your lesson requests <ChevronRight size={16} aria-hidden />
-          </Link>
-        ) : null}
-      </section>
+    <PublicFrame
+      title="Book a coach"
+      subtitle="Ask for a lesson time and the coach confirms it. This books the coach only, not a court. No lesson payment is collected in the app."
+    >
+      {isMemberViewer ? (
+        <Link to="/member/coaches" className="text-link inline-flex min-h-12 items-center gap-1 text-subtitle">
+          Your lesson requests <ChevronRight size={16} aria-hidden />
+        </Link>
+      ) : null}
 
       {roleNotice ? (
         <p className="notice text-subtitle" role="note">
@@ -365,31 +366,44 @@ export function PublicCoachesPage() {
         </div>
       ) : null}
 
-      <div className="space-y-3">
-        <div role="search" aria-label="Search coaches" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="sm:col-span-2">
-            <label className="label" htmlFor="coach-search">
-              Search
-            </label>
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
-                size={18}
-                aria-hidden
-              />
-              <input
-                id="coach-search"
-                type="search"
-                className="input input-with-icon"
-                value={query}
-                onChange={(event) => setFilter('q', event.target.value)}
-                placeholder="Coach name, skill, or club"
-                autoComplete="off"
-              />
-            </div>
+      {/*
+        * Phones: the search and a Filters button that opens the city, club and lesson filters
+        * below them. Wider: one compact bar, the lesson choices on a second row when they do not
+        * fit. The labels are for screen readers; the placeholder, "All cities", "All clubs" and
+        * the lesson choices say the same on screen. The filters box stays in the page when
+        * closed, hidden by CSS on phones only, so wider screens always show it.
+        */}
+      <div role="search" aria-label="Search coaches" className="filter-bar flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="min-w-0 flex-1 sm:basis-48">
+          <label className="sr-only" htmlFor="coach-search">
+            Search
+          </label>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+              size={18}
+              aria-hidden
+            />
+            <input
+              id="coach-search"
+              type="search"
+              className="input input-with-icon"
+              value={query}
+              onChange={(event) => setFilter('q', event.target.value)}
+              placeholder="Coach or club"
+              autoComplete="off"
+            />
           </div>
-          <div>
-            <label className="label" htmlFor="coach-city">
+        </div>
+        <FiltersButton
+          open={filtersOpen}
+          count={filtersInUse}
+          controls="coach-filters"
+          onToggle={() => setFiltersOpen((open) => !open)}
+        />
+        <div id="coach-filters" className={`grid basis-full gap-2 sm:contents ${filtersOpen ? '' : 'max-sm:hidden'}`}>
+          <div className="sm:w-48 sm:flex-none">
+            <label className="sr-only" htmlFor="coach-city">
               City
             </label>
             <select
@@ -407,8 +421,8 @@ export function PublicCoachesPage() {
               {city && coaches && !cities.includes(city) ? <option value={city}>{city}</option> : null}
             </select>
           </div>
-          <div>
-            <label className="label" htmlFor="coach-club">
+          <div className="sm:w-48 sm:flex-none">
+            <label className="sr-only" htmlFor="coach-club">
               Club
             </label>
             <select
@@ -428,11 +442,7 @@ export function PublicCoachesPage() {
               ) : null}
             </select>
           </div>
-        </div>
-
-        <div>
-          <p id="coach-lesson-label" className="label">Lessons</p>
-          <div role="group" aria-labelledby="coach-lesson-label" className="segmented segmented-wrap">
+          <div role="group" aria-label="Lessons" className="segmented segmented-wrap sm:flex-none">
             {LESSON_FILTERS.map((option) => (
               <button
                 key={option.label}
@@ -450,7 +460,7 @@ export function PublicCoachesPage() {
       {loadError ? (
         <section role="alert" className="notice notice-error space-y-3">
           <p className="text-body font-semibold">{loadError}</p>
-          <button type="button" onClick={() => void load(false)} className="btn-secondary sm:w-auto! sm:px-6">
+          <button type="button" onClick={() => void load(false)} className="btn-secondary">
             Try again
           </button>
         </section>
@@ -468,7 +478,7 @@ export function PublicCoachesPage() {
                 : 'No clubs have listed coaches yet.'}
           </p>
           {shown.length === 0 && filtering ? (
-            <button type="button" onClick={clearFilters} className="btn-secondary sm:w-auto! sm:px-6">
+            <button type="button" onClick={clearFilters} className="btn-secondary">
               Clear filters
             </button>
           ) : null}
@@ -476,80 +486,84 @@ export function PublicCoachesPage() {
       ) : null}
 
       {shown.length > 0 ? (
-        <ul className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <ul className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
           {shown.map(({ coach, matchingSlots }, index) => {
             const clubMembership = clubs.find((item) => item.club_id === coach.club.id)
             const blockedAtClub = Boolean(clubMembership && clubMembership.role !== 'member')
             return (
-              <li key={coach.id} className="enter-rise card space-y-4 p-4 sm:p-5" style={stagger(index)}>
+              <li key={coach.id} className="enter-rise card space-y-3 p-4" style={stagger(index)}>
                 <div className="flex items-start gap-3">
                   {coach.photo_url ? (
                     <Photo
                       src={coach.photo_url}
                       alt={`Photo of ${coach.full_name}`}
-                      className="h-16 w-16 shrink-0 rounded-full"
+                      className="h-[48px] w-[48px] shrink-0 rounded-full"
                       lazy
                     />
                   ) : (
                     <span
-                      className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-brand-100 text-title font-semibold text-ink"
+                      className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-brand-100 text-subtitle font-semibold text-ink"
                       aria-hidden
                     >
                       {initials(coach.full_name)}
                     </span>
                   )}
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="min-w-0 flex-1">
                     <h2 className="text-title font-semibold text-ink">{coach.full_name}</h2>
                     {coach.headline ? <p className="text-body text-muted">{coach.headline}</p> : null}
-                    <p className="text-body">
+                    {coach.hourly_rate != null ? (
+                      <p className="text-body font-semibold text-brand-700">
+                        {coach.hourly_rate === 0 ? 'Free' : `${peso(coach.hourly_rate)} per hour`}
+                      </p>
+                    ) : null}
+                    <p className="-mb-2 flex flex-wrap items-center gap-x-2 text-body text-muted">
                       <Link to={`/clubs/${coach.club.slug}`} className="text-link inline-flex min-h-12 items-center">
                         {coach.club.name}
                       </Link>
+                      {coach.club.city ? <span>{coach.club.city}</span> : null}
                     </p>
-                    {coach.club.city ? <p className="-mt-2 text-body text-muted">{coach.club.city}</p> : null}
-                    {coach.hourly_rate != null ? (
-                      <p className="text-body font-semibold text-brand-700">
-                        {coach.hourly_rate === 0 ? 'Free' : `${pesoKeep(coach.hourly_rate)} per hour`}
-                      </p>
-                    ) : null}
                   </div>
                 </div>
 
                 {coach.bio ? <p className="whitespace-pre-line text-body text-ink">{coach.bio}</p> : null}
 
-                {coach.booking_policy ? (
-                  <details className="group rounded-[10px] border border-line bg-canvas">
-                    <summary className="control-feedback flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-3 text-body font-semibold text-ink [&::-webkit-details-marker]:hidden">
-                      Coach booking policy
-                      <ChevronDown
-                        size={18}
-                        className="shrink-0 text-muted transition-transform group-open:rotate-180"
-                        aria-hidden
-                      />
-                    </summary>
-                    <p className="whitespace-pre-line px-3 pb-3 text-body text-muted">{coach.booking_policy}</p>
-                  </details>
-                ) : null}
-
-                {coach.contact_phone || isSafeLink(coach.contact_url) ? (
-                  <div className="flex flex-wrap gap-2">
-                    {coach.contact_phone ? (
-                      <a className="btn-compact" href={telHref(coach.contact_phone)}>
-                        Call {callName(coach.full_name)}
-                      </a>
+                {matchingSlots.length > 0 || coach.contact_phone || isSafeLink(coach.contact_url) ? (
+                  <div className="action-row">
+                    {matchingSlots.length > 0 ? (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => {
+                          const heading = document.getElementById(`coach-times-${coach.id}`)
+                          heading?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+                          heading?.focus()
+                        }}
+                      >
+                        Book {callName(coach.full_name)}
+                      </button>
                     ) : null}
-                    {isSafeLink(coach.contact_url) ? (
-                      <a className="btn-compact" href={coach.contact_url!} target="_blank" rel="noopener noreferrer">
-                        Contact {callName(coach.full_name)}
-                        <ExternalLink size={14} className="text-muted" aria-hidden />
-                        <span className="sr-only">(opens in a new tab)</span>
-                      </a>
-                    ) : null}
+                    {/* Kept together, and lined up with the text above when they wrap to a row of their own. */}
+                    <div className="-ml-2 flex flex-wrap">
+                      {coach.contact_phone ? (
+                        <a className="quiet-action" href={telHref(coach.contact_phone)}>
+                          Call {callName(coach.full_name)}
+                        </a>
+                      ) : null}
+                      {isSafeLink(coach.contact_url) ? (
+                        <a className="quiet-action" href={coach.contact_url!} target="_blank" rel="noopener noreferrer">
+                          Contact {callName(coach.full_name)}
+                          <ExternalLink size={14} aria-hidden />
+                          <span className="sr-only">(opens in a new tab)</span>
+                        </a>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
 
-                <div className="space-y-2 border-t border-line pt-3">
-                  <h3 className="text-subtitle font-semibold text-ink">Available lesson times</h3>
+                <div className="border-t border-line pt-3">
+                  <h3 id={`coach-times-${coach.id}`} tabIndex={-1} className="scroll-mt-24 text-subtitle font-semibold text-ink outline-none">
+                    Available lesson times
+                  </h3>
                   {matchingSlots.length === 0 ? (
                     <p className="text-body text-muted">
                       {coach.accepts_requests
@@ -557,26 +571,19 @@ export function PublicCoachesPage() {
                         : 'Contact the coach or club directly to arrange a lesson.'}
                     </p>
                   ) : (
-                    <ul className="space-y-3">
+                    <ul className="divide-y divide-line">
                       {matchingSlots.map((slot) => {
                         const players = students[slot.slot_id] ?? 1
                         const price = slotRate(slot, players)
                         return (
-                          <li key={slot.slot_id} className="space-y-3 rounded-[10px] border border-line bg-canvas p-3">
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <div className="space-y-0.5">
-                                <p className="flex items-center gap-1.5 text-body font-semibold text-ink">
-                                  <CalendarDays size={16} aria-hidden />
-                                  <span>
-                                    {fmtDateTime(slot.starts_at)} – {fmtDateTime(slot.ends_at)}
-                                  </span>
-                                </p>
-                                <p className="text-body text-muted">
-                                  {slot.lesson_type === 'private'
-                                    ? 'Private lesson'
-                                    : `Group lesson · ${plural(slot.remaining_students, 'place')} left`}
-                                </p>
-                              </div>
+                          <li key={slot.slot_id} className="lesson-row">
+                            <div className="min-w-0">
+                              <p className="text-body font-semibold text-ink">{fmtDateTimeRange(slot.starts_at, slot.ends_at)}</p>
+                              <p className="text-body text-muted">
+                                {slot.lesson_type === 'private'
+                                  ? 'Private lesson'
+                                  : `Group lesson · ${plural(slot.remaining_students, 'place')} left`}
+                              </p>
                               <p className="text-body font-semibold text-brand-700">{price.label}</p>
                             </div>
 
@@ -584,21 +591,21 @@ export function PublicCoachesPage() {
                               <Link
                                 to="/login"
                                 state={{ from: loginFrom }}
-                                className="btn-secondary sm:w-auto! sm:px-5"
+                                className="btn-compact"
                               >
-                                Sign in to request
+                                Sign in to book
                               </Link>
                             ) : isMemberViewer ? (
                               blockedAtClub ? (
                                 <p className="text-body text-muted">
-                                  Only player accounts at this club can request lessons.
+                                  Only player accounts at this club can book lessons.
                                 </p>
                               ) : (
-                                <details className="rounded-[10px] border border-line bg-white p-3">
-                                  <summary className="control-feedback flex min-h-12 cursor-pointer items-center justify-between text-body font-semibold text-brand-800">
-                                    Request this time
+                                <details>
+                                  <summary className="disclosure-summary text-subtitle font-semibold text-brand-800">
+                                    Book this time
                                   </summary>
-                                  <form className="space-y-3 pt-3" onSubmit={(event) => void requestSlot(event, coach, slot)}>
+                                  <form className="form-panel max-w-[560px] space-y-3 pt-1" onSubmit={(event) => void requestSlot(event, coach, slot)}>
                                     {slot.lesson_type === 'group' ? (
                                       <label className="block space-y-1 text-body font-semibold text-ink">
                                         Number of players
@@ -643,8 +650,8 @@ export function PublicCoachesPage() {
                                         }
                                       />
                                     </label>
-                                    <button type="submit" className="btn-primary" disabled={busySlot !== null}>
-                                      {busySlot === slot.slot_id ? 'Sending request…' : 'Request coach time'}
+                                    <button type="submit" className="btn-primary max-sm:w-full" disabled={busySlot !== null}>
+                                      {busySlot === slot.slot_id ? 'Sending booking…' : 'Send booking request'}
                                     </button>
                                   </form>
                                 </details>
@@ -656,13 +663,20 @@ export function PublicCoachesPage() {
                     </ul>
                   )}
                 </div>
+
+                {coach.booking_policy ? (
+                  <details className="border-t border-line">
+                    <summary className="disclosure-summary text-body font-semibold text-ink">Coach booking policy</summary>
+                    <p className="whitespace-pre-line text-body text-muted">{coach.booking_policy}</p>
+                  </details>
+                ) : null}
               </li>
             )
           })}
         </ul>
       ) : null}
 
-      <div className="pt-4">
+      <div className="pt-2">
         <OwnersStrip />
       </div>
     </PublicFrame>

@@ -119,14 +119,20 @@ describe('Help inquiry workflow', () => {
     expect(screen.getByText('How do I book a court?')).toBeVisible()
     expect(contactLink).toBeVisible()
     await user.click(screen.getByText('How do I book a court?'))
-    expect(screen.getByRole('link', { name: 'Go to Book' })).toHaveAttribute('href', '/member/book')
+    // The answer matches checkout: a 15-minute hold, the club's 72 hours, and no refunds.
+    const answer = screen.getByText(/^Open Find a court, choose a club/)
+    expect(answer).toHaveTextContent('held for 15 minutes')
+    expect(answer).toHaveTextContent('up to 72 hours')
+    expect(answer).toHaveTextContent('Then your booking shows as Booked. Bookings are non-refundable.')
+    const bookLink = within(answer.closest('details')!).getByRole('link', { name: 'Find a court' })
+    expect(bookLink).toHaveAttribute('href', '/clubs')
   })
 
   it('places Contact after all role-specific Help sections', () => {
     authState.user = null
     let view = renderHelp()
     const sectionTitles = () =>
-      Array.from(document.querySelectorAll('main > details > summary [role="heading"]'))
+      Array.from(document.querySelectorAll('main details > summary [role="heading"]'))
         .map((heading) => heading.textContent)
 
     expect(sectionTitles()).toEqual(['Quick answers', 'Contact staff'])
@@ -136,7 +142,7 @@ describe('Help inquiry workflow', () => {
     view = renderHelp()
     expect(sectionTitles()).toEqual([
       'Quick answers',
-      'Ask a question or submit an inquiry',
+      'Ask a question',
       'Your inquiries',
       'Contact admin',
     ])
@@ -146,7 +152,7 @@ describe('Help inquiry workflow', () => {
     view = renderHelp()
     expect(sectionTitles()).toEqual([
       'Quick answers',
-      'Ask a question or submit an inquiry',
+      'Ask a question',
       'Inquiry inbox',
       'Contact superadmin',
     ])
@@ -204,7 +210,7 @@ describe('Help inquiry workflow', () => {
     renderHelp()
 
     const contactHeading = await screen.findByRole('heading', { name: 'Platform operations' })
-    expect(screen.queryByRole('heading', { name: 'Ask a question or submit an inquiry' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Ask a question' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Your inquiries' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Inquiry inbox' })).not.toBeInTheDocument()
     expect(api.inquiries).not.toHaveBeenCalled()
@@ -223,7 +229,7 @@ describe('Help inquiry workflow', () => {
     renderHelp()
 
     const inquiriesHeading = await screen.findByRole('heading', { name: 'Your inquiries' })
-    const inquiryFormHeading = screen.getByRole('heading', { name: 'Ask a question or submit an inquiry' })
+    const inquiryFormHeading = screen.getByRole('heading', { name: 'Ask a question' })
     const inquiryFormSection = inquiryFormHeading.closest('details')
     if (!inquiryFormSection) throw new Error('Expected inquiry form disclosure')
     expect(inquiryFormSection.open).toBe(false)
@@ -258,7 +264,7 @@ describe('Help inquiry workflow', () => {
     await user.click(await screen.findByRole('heading', { name: 'Your inquiries' }))
     expect(api.inquiries).toHaveBeenCalledTimes(1)
 
-    await user.click(screen.getByRole('heading', { name: 'Ask a question or submit an inquiry' }))
+    await user.click(screen.getByRole('heading', { name: 'Ask a question' }))
     await user.type(screen.getByLabelText('Subject'), 'New question')
     await user.type(screen.getByLabelText('Your question or details'), 'Please check my booking.')
     await user.click(screen.getByRole('button', { name: 'Send inquiry' }))
@@ -275,7 +281,7 @@ describe('Help inquiry workflow', () => {
     const user = userEvent.setup()
     const view = renderHelp()
     try {
-      await user.click(screen.getByRole('heading', { name: 'Ask a question or submit an inquiry' }))
+      await user.click(screen.getByRole('heading', { name: 'Ask a question' }))
       await user.type(screen.getByLabelText('Subject'), 'Court booking question')
       await user.type(screen.getByLabelText('Your question or details'), 'Please check my booking.')
 
@@ -307,7 +313,7 @@ describe('Help inquiry workflow', () => {
     vi.mocked(api.createInquiry).mockRejectedValue(new Error('Unable to reach the server.'))
     const view = renderHelp()
     try {
-      await user.click(screen.getByRole('heading', { name: 'Ask a question or submit an inquiry' }))
+      await user.click(screen.getByRole('heading', { name: 'Ask a question' }))
       await user.type(screen.getByLabelText('Subject'), 'Court booking question')
       await user.type(screen.getByLabelText('Your question or details'), 'Please check my booking.')
 
@@ -336,7 +342,7 @@ describe('Help inquiry workflow', () => {
     renderHelp()
 
     const inbox = await screen.findByRole('heading', { name: 'Inquiry inbox' })
-    const inquiryFormHeading = screen.getByRole('heading', { name: 'Ask a question or submit an inquiry' })
+    const inquiryFormHeading = screen.getByRole('heading', { name: 'Ask a question' })
     const inboxSection = inbox.closest('details')
     const inquiryFormSection = inquiryFormHeading.closest('details')
     if (!inboxSection || !inquiryFormSection) throw new Error('Expected Admin Help disclosures')

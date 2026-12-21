@@ -73,8 +73,8 @@ describe('PaymentConfirmations', () => {
     expect(row.getByText(/Court B · Nov 23, 2026/)).toBeInTheDocument()
     expect(row.getByText('2:00 PM – 4:00 PM · 2 hours')).toBeInTheDocument()
     expect(row.getByText('Php 1,000.00')).toBeInTheDocument()
-    expect(row.getByText('1234567890123')).toHaveClass('font-mono')
-    expect(row.getByText(/Player sent this at \d{1,2}:\d\d [AP]M/)).toBeInTheDocument()
+    expect(row.getByText('1234567890123')).toHaveClass('tabular-nums')
+    expect(row.getByText(/Player sent this \w+ \d+, \d{4} · \d{1,2}:\d\d [AP]M/)).toBeInTheDocument()
     expect(row.getByText('12 minutes left to confirm')).toBeInTheDocument()
     expect(row.queryByText(/Overdue/)).not.toBeInTheDocument()
     expect(row.getByRole('button', { name: 'Payment received' })).toBeEnabled()
@@ -112,7 +112,7 @@ describe('PaymentConfirmations', () => {
     // The decided row is gone, so focus goes to the list heading instead of the top of the page.
     expect(screen.getByRole('heading', { name: 'Payments to confirm' })).toHaveFocus()
     expect(onDecided).toHaveBeenCalledWith(expect.objectContaining({ id: 'booking-1', status: 'confirmed' }))
-    expect(await screen.findByText('No payments waiting.')).toBeInTheDocument()
+    expect(await screen.findByText('0 waiting')).toBeInTheDocument()
     expect(apiMock.rejectBookingPayment).not.toHaveBeenCalled()
   })
 
@@ -147,7 +147,7 @@ describe('PaymentConfirmations', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Marked as not received: Mia Member, Court B at 2:00 PM.'))
     expect(screen.getByRole('heading', { name: 'Payments to confirm' })).toHaveFocus()
     expect(onDecided).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled' }))
-    expect(await screen.findByText('No payments waiting.')).toBeInTheDocument()
+    expect(await screen.findByText('0 waiting')).toBeInTheDocument()
     expect(apiMock.confirmBookingPayment).not.toHaveBeenCalled()
   })
 
@@ -185,7 +185,7 @@ describe('PaymentConfirmations', () => {
     await user.click(screen.getByRole('button', { name: 'Wrong amount' }))
     await user.click(screen.getByRole('button', { name: 'Mark as not received' }))
 
-    expect(await screen.findByText('No payments waiting.')).toBeInTheDocument()
+    expect(await screen.findByText('0 waiting')).toBeInTheDocument()
     expect(apiMock.paymentsToConfirm).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Mia Member, Court B at 2:00 PM: This payment is already confirmed. It is no longer waiting, so it has left the list.',
@@ -211,7 +211,7 @@ describe('PaymentConfirmations', () => {
     const user = userEvent.setup()
     apiMock.paymentsToConfirm.mockResolvedValue([])
     render(<PaymentConfirmations venueId="venue-main" />)
-    expect(await screen.findByText('No payments waiting.')).toBeInTheDocument()
+    expect(await screen.findByText('0 waiting')).toBeInTheDocument()
     expect(apiMock.paymentsToConfirm).toHaveBeenCalledTimes(1)
 
     apiMock.paymentsToConfirm.mockResolvedValueOnce([request()])
@@ -225,7 +225,7 @@ describe('PaymentConfirmations', () => {
     try {
       apiMock.paymentsToConfirm.mockResolvedValue([])
       render(<PaymentConfirmations venueId="venue-main" />)
-      expect(await screen.findByText('No payments waiting.')).toBeInTheDocument()
+      expect(await screen.findByText('0 waiting')).toBeInTheDocument()
 
       apiMock.paymentsToConfirm.mockResolvedValue([request()])
       await act(async () => { await vi.advanceTimersByTimeAsync(20000) })
@@ -244,25 +244,61 @@ describe('PaymentConfirmations', () => {
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
   })
 
-  it('shows customer total, club payout, and service fee breakdown when present', async () => {
+  it('keeps an empty list to one row with the count, and opens it when a payment arrives', async () => {
+    const user = userEvent.setup()
+    apiMock.paymentsToConfirm.mockResolvedValue([])
+    render(<PaymentConfirmations venueId="venue-main" />)
+    expect(await screen.findByText('0 waiting')).toBeInTheDocument()
+    expect(screen.queryByText(/before you choose/)).not.toBeInTheDocument()
+
+    apiMock.paymentsToConfirm.mockResolvedValue([request()])
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByRole('heading', { name: 'Mia Member' })).toBeInTheDocument()
+    expect(screen.getByText('1 waiting')).toBeInTheDocument()
+    expect(screen.getByText(/before you choose/)).toBeInTheDocument()
+  })
+
+  it('never shows 0 when loading failed, at first or later', async () => {
+    const user = userEvent.setup()
+    apiMock.paymentsToConfirm.mockRejectedValueOnce(new Error('Network is offline.')).mockResolvedValueOnce([])
+    render(<PaymentConfirmations venueId="venue-main" />)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText(/0 waiting/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText('0 waiting')).toBeInTheDocument()
+
+    apiMock.paymentsToConfirm.mockRejectedValue(new Error('Network is offline.'))
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load payments to confirm.')
+    expect(screen.queryByText(/0 waiting/)).not.toBeInTheDocument()
+  })
+
+  it('shows all of more than 100 waiting payments', async () => {
+    apiMock.paymentsToConfirm.mockResolvedValue(Array.from({ length: 101 }, (_, i) => request({ id: `booking-${i}` })))
+    render(<PaymentConfirmations venueId="venue-main" />)
+    expect(await screen.findByText('101 waiting')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Payment received' })).toHaveLength(101)
+  })
+
+  it('puts the full amount the player sent beside the reference, with the fees underneath', async () => {
     apiMock.paymentsToConfirm.mockResolvedValue([request({ amount: 1015, service_fee: 15 })])
     render(<PaymentConfirmations venueId="venue-main" />)
-    const card = (await screen.findByRole('heading', { name: 'Mia Member' })).closest('li')!
-    expect(within(card).getByText('Customer pays')).toBeInTheDocument()
-    expect(within(card).getByText('Php 1,015.00', { selector: 'p' })).toBeInTheDocument()
-    expect(within(card).getByText('Php 1,015.00', { selector: 'dd' })).toHaveClass('text-ok')
-    expect(within(card).getByText('Club receives')).toBeInTheDocument()
-    expect(within(card).getByText('Php 1,000.00')).toBeInTheDocument()
-    expect(within(card).getByText('Service fee')).toBeInTheDocument()
-    expect(within(card).getByText('Php 15.00')).toBeInTheDocument()
+    const card = within((await screen.findByRole('heading', { name: 'Mia Member' })).closest('li')!)
+    expect(card.getByText('Amount to match').nextElementSibling).toHaveTextContent('Php 1,015.00')
+    expect(card.getByText('Reference number').nextElementSibling).toHaveTextContent('1234567890123')
+    expect(card.getByText('Court fee').nextElementSibling).toHaveTextContent('Php 1,000.00')
+    expect(card.getByText('Service fee').nextElementSibling).toHaveTextContent('Php 15.00')
+    // One total only, and no second figure that could be matched by mistake.
+    expect(card.getAllByText('Php 1,015.00')).toHaveLength(1)
+    expect(card.queryByText('Club receives')).not.toBeInTheDocument()
   })
 
   it('omits the fee breakdown on legacy payment requests without a service fee', async () => {
     render(<PaymentConfirmations venueId="venue-main" />)
-    const card = (await screen.findByRole('heading', { name: 'Mia Member' })).closest('li')!
-    expect(within(card).getByText('Php 1,000.00')).toBeInTheDocument()
-    expect(within(card).queryByText('Customer pays')).not.toBeInTheDocument()
-    expect(within(card).queryByText('Club receives')).not.toBeInTheDocument()
-    expect(within(card).queryByText('Service fee')).not.toBeInTheDocument()
+    const card = within((await screen.findByRole('heading', { name: 'Mia Member' })).closest('li')!)
+    expect(card.getByText('Amount to match').nextElementSibling).toHaveTextContent('Php 1,000.00')
+    expect(card.queryByText('Court fee')).not.toBeInTheDocument()
+    expect(card.queryByText('Service fee')).not.toBeInTheDocument()
   })
 })

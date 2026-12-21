@@ -91,7 +91,7 @@ describe('PrivacyNoticePage', () => {
     expect(screen.getByText(/update your full name, nickname, and profile photo directly on your Account page/)).toBeInTheDocument()
     expect(screen.getByText(/brinely\.passes/)).toBeInTheDocument()
     expect(screen.getByText(/cleared automatically when you sign out/)).toBeInTheDocument()
-    expect(screen.getByText(/Rent a coach, and Tournaments/)).toBeInTheDocument()
+    expect(screen.getByText(/Book a coach, and Tournaments/)).toBeInTheDocument()
     expect(screen.getByText(/open lesson times/)).toBeInTheDocument()
     expect(screen.getByText(/first-party aggregate operational totals only/)).toBeInTheDocument()
     expect(

@@ -10,22 +10,30 @@ import type {
   Profile,
   PublicClub,
   PublicClubDetail,
+  PublicClubLiveScoreboard,
   TournamentDetail,
+  TournamentEventDetail,
+  TournamentRegistration,
   TournamentSummary,
   Venue,
 } from '../types'
 import { ClubDetailPage } from './Clubs'
 import { TvBoard } from './ScheduleBoard'
+import { SuperadminOpenPlay } from './SuperadminOpenPlay'
+import { SuperadminTournaments } from './SuperadminTournaments'
 import {
   AdminTournamentDetailPage,
+  AdminTournamentEventDetailPage,
   AdminTournamentsPage,
   MemberTournamentDetailPage,
   MemberTournamentsPage,
   PublicClubTournamentsPage,
   PublicTournamentDetailPage,
+  PublicTournamentEventDetailPage,
   PublicTournamentsPage,
   StaffTournamentDetailPage,
   StaffTournamentsPage,
+  SuperadminTournamentDetailPage,
 } from './Tournaments'
 import { api } from '../lib/api'
 
@@ -55,13 +63,42 @@ vi.mock('../lib/api', () => ({
     listPublicClubTournaments: vi.fn(),
     listPublicTournaments: vi.fn(),
     publicTournament: vi.fn(),
+    listPublicTournamentEvents: vi.fn(),
+    listPublicClubTournamentEvents: vi.fn(),
+    publicTournamentEvent: vi.fn(),
     listClubTournaments: vi.fn(),
+    listClubTournamentEvents: vi.fn(),
+    clubTournamentEvent: vi.fn(),
     clubTournament: vi.fn(),
     createTournament: vi.fn(),
+    createTournamentEvent: vi.fn(),
+    updateTournamentEvent: vi.fn(),
+    addEventDivision: vi.fn(),
     setTournamentPlayers: vi.fn(),
+    addTournamentGuest: vi.fn(),
+    removeTournamentEntry: vi.fn(),
+    upsertTournamentTeam: vi.fn(),
+    removeTournamentTeam: vi.fn(),
+    reorderTournamentSeeds: vi.fn(),
+    shuffleTournamentSeeds: vi.fn(),
+    advancePoolsToKnockout: vi.fn(),
+    generateNextSwissRound: vi.fn(),
+    substituteTournamentPlayer: vi.fn(),
+    swapUnplayedMatchTeams: vi.fn(),
+    setTeamWalkover: vi.fn(),
+    toggleQueuePlayerActive: vi.fn(),
     generateTournamentDraw: vi.fn(),
     startTournament: vi.fn(),
     setTournamentScorer: vi.fn(),
+    updateTournamentRegistrationSettings: vi.fn(),
+    registerForTournament: vi.fn(),
+    joinTournamentInvite: vi.fn(),
+    submitTournamentPayment: vi.fn(),
+    withdrawTournamentRegistration: vi.fn(),
+    myTournamentRegistrations: vi.fn(),
+    listTournamentRegistrations: vi.fn(),
+    decideTournamentRegistration: vi.fn(),
+    pairTournamentFreeAgents: vi.fn(),
     completeTournament: vi.fn(),
     cancelTournament: vi.fn(),
     drawTournamentQueueMatch: vi.fn(),
@@ -69,9 +106,21 @@ vi.mock('../lib/api', () => ({
     undoTournamentMatch: vi.fn(),
     cancelTournamentQueueMatch: vi.fn(),
     scoreTournamentMatch: vi.fn(),
+    startLiveMatch: vi.fn(),
+    recordLivePoint: vi.fn(),
+    undoLivePoint: vi.fn(),
+    resetLiveMatch: vi.fn(),
+    finalizeLiveMatch: vi.fn(),
+    setFeaturedLiveMatch: vi.fn(),
+    publicClubLiveScoreboard: vi.fn(),
     memberRoster: vi.fn(),
     listCourts: vi.fn(),
     listVenues: vi.fn(),
+    platformClubs: vi.fn(),
+    platformOpenPlayOptions: vi.fn(),
+    platformListOpenPlays: vi.fn(),
+    platformCreateOpenPlay: vi.fn(),
+    platformTournamentRoster: vi.fn(),
   },
 }))
 
@@ -252,7 +301,7 @@ function Where() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   auth.user = null
   auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'member' }
   vi.mocked(api.publicClub).mockResolvedValue(publicClub)
@@ -263,13 +312,36 @@ beforeEach(() => {
   vi.mocked(api.listPublicClubTournaments).mockResolvedValue([bracketSummary])
   vi.mocked(api.listPublicTournaments).mockResolvedValue([])
   vi.mocked(api.publicTournament).mockResolvedValue({ ...bracketDetail, can_score: false, can_manage: false })
+  vi.mocked(api.listPublicTournamentEvents).mockResolvedValue([])
+  vi.mocked(api.listPublicClubTournamentEvents).mockResolvedValue([])
+  vi.mocked(api.publicTournamentEvent).mockResolvedValue(null)
   vi.mocked(api.listClubTournaments).mockResolvedValue([bracketSummary])
+  vi.mocked(api.listClubTournamentEvents).mockResolvedValue([])
+  vi.mocked(api.clubTournamentEvent).mockResolvedValue({ club: publicClub, event: { id: 'ev-1', club_id: 'club-gensan', title: 'Gensan Open', status: 'setup', created_at: '2026-12-17T00:00:00Z', division_count: 1, total_players: 4 }, divisions: [bracketSummary], can_manage: true })
   vi.mocked(api.clubTournament).mockResolvedValue(bracketDetail)
   vi.mocked(api.createTournament).mockResolvedValue(bracketDetail)
+  vi.mocked(api.createTournamentEvent).mockResolvedValue({ club: publicClub, event: { id: 'ev-1', club_id: 'club-gensan', title: 'Gensan Open', status: 'setup', created_at: '2026-12-17T00:00:00Z', division_count: 2, total_players: 0 }, divisions: [bracketSummary], can_manage: true })
+  vi.mocked(api.updateTournamentEvent).mockResolvedValue({ club: publicClub, event: { id: 'ev-1', club_id: 'club-gensan', title: 'Gensan Open', status: 'setup', created_at: '2026-12-17T00:00:00Z', division_count: 1, total_players: 0 }, divisions: [bracketSummary], can_manage: true })
+  vi.mocked(api.addEventDivision).mockResolvedValue(bracketDetail)
   vi.mocked(api.setTournamentPlayers).mockResolvedValue(bracketDetail)
+  vi.mocked(api.addTournamentGuest).mockResolvedValue(bracketDetail)
+  vi.mocked(api.removeTournamentEntry).mockResolvedValue(bracketDetail)
+  vi.mocked(api.upsertTournamentTeam).mockResolvedValue(bracketDetail)
+  vi.mocked(api.removeTournamentTeam).mockResolvedValue(bracketDetail)
+  vi.mocked(api.reorderTournamentSeeds).mockResolvedValue(bracketDetail)
+  vi.mocked(api.shuffleTournamentSeeds).mockResolvedValue(bracketDetail)
+  vi.mocked(api.advancePoolsToKnockout).mockResolvedValue(bracketDetail)
+  vi.mocked(api.generateNextSwissRound).mockResolvedValue(bracketDetail)
+  vi.mocked(api.substituteTournamentPlayer).mockResolvedValue(bracketDetail)
+  vi.mocked(api.swapUnplayedMatchTeams).mockResolvedValue(bracketDetail)
+  vi.mocked(api.setTeamWalkover).mockResolvedValue(bracketDetail)
+  vi.mocked(api.toggleQueuePlayerActive).mockResolvedValue(queueDetail)
   vi.mocked(api.generateTournamentDraw).mockResolvedValue(bracketDetail)
   vi.mocked(api.startTournament).mockResolvedValue(bracketDetail)
   vi.mocked(api.setTournamentScorer).mockResolvedValue(undefined)
+  vi.mocked(api.myTournamentRegistrations).mockResolvedValue([])
+  vi.mocked(api.listTournamentRegistrations).mockResolvedValue([])
+  vi.mocked(api.publicClubLiveScoreboard).mockResolvedValue(null)
   vi.mocked(api.completeTournament).mockResolvedValue({ ...queueDetail, tournament: { ...queueDetail.tournament, status: 'completed', champion_label: 'Mia Member' } })
   vi.mocked(api.cancelTournament).mockResolvedValue({ ...bracketDetail, tournament: { ...bracketDetail.tournament, status: 'cancelled' } })
   vi.mocked(api.drawTournamentQueueMatch).mockResolvedValue(queueDetail)
@@ -462,6 +534,7 @@ describe('Tournaments pages & TV views (Phase 2)', () => {
     await user.click(screen.getByRole('button', { name: /Cancel tournament/i }))
     await user.click(screen.getByRole('button', { name: /Keep/i }))
     await user.click(screen.getByRole('button', { name: /Cancel tournament/i }))
+    expect(screen.getByRole('button', { name: /Confirm cancel/i })).toHaveClass('btn-primary-danger')
     await user.click(screen.getByRole('button', { name: /Confirm cancel/i }))
     await waitFor(() => expect(api.cancelTournament).toHaveBeenCalledWith('t-bracket', 'rally-point-gensan'))
     unmounted.unmount()
@@ -641,7 +714,7 @@ describe('Tournaments pages & TV views (Phase 2)', () => {
     expect(await screen.findByText(/Completed games \(1\)/i)).toBeInTheDocument()
     expect(screen.getByText(/Champion/i)).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /Standings/i }))
-    expect(screen.getByText('W2')).toBeInTheDocument()
+    expect(screen.getByText('2 wins in a row')).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /Players/i }))
     expect(screen.getByText(/Participating players/i)).toBeInTheDocument()
     tvDark.unmount()
@@ -869,7 +942,7 @@ describe('Tournaments pages & TV views (Phase 2)', () => {
     expect(await screen.findByText('Tournament feed error')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Try again/i }))
     await user.click(await screen.findByRole('tab', { name: /Standings/i }))
-    expect(screen.getByText('L2')).toBeInTheDocument()
+    expect(screen.getByText('2 losses in a row')).toBeInTheDocument()
     expect(screen.getByText(/Diff -4/i)).toBeInTheDocument()
     pubDetailErr.unmount()
 
@@ -1130,5 +1203,1481 @@ describe('tournament result corrections and court choices', () => {
     )
     expect(await screen.findByRole('heading', { name: 'Finals' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo result' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Multi-division events, 7 tournament formats, Best-of-3, and live controls', () => {
+  const eventDiv1: TournamentSummary = {
+    ...bracketSummary,
+    id: 't-div-1',
+    event_id: 'ev-open',
+    division_label: "Men's Doubles",
+    division_order: 1,
+    title: "Gensan Open — Men's Doubles",
+    format: 'pools_knockout',
+    match_format: 'best_of_3',
+    pool_count: 2,
+    qualifiers_per_pool: 2,
+    has_third_place: true,
+  }
+  const eventDiv2: TournamentSummary = {
+    ...bracketSummary,
+    id: 't-div-2',
+    event_id: 'ev-open',
+    division_label: 'Mixed Doubles',
+    division_order: 2,
+    title: 'Gensan Open — Mixed Doubles',
+    format: 'swiss',
+    swiss_rounds: 3,
+  }
+  const sampleEvent: TournamentEventDetail = {
+    club: publicClub,
+    event: {
+      id: 'ev-open',
+      club_id: 'club-gensan',
+      venue_id: 'v-1',
+      venue_name: 'Main Hall',
+      title: 'Gensan Open',
+      scheduled_at: '2026-12-20T01:00:00Z',
+      notes: 'Bring hydration',
+      status: 'live',
+      created_at: '2026-12-17T00:00:00Z',
+      division_count: 2,
+      total_players: 8,
+      divisions: [eventDiv1, eventDiv2],
+    },
+    divisions: [eventDiv1, eventDiv2],
+    can_manage: true,
+  }
+
+  it('creates a multi-division event, switches divisions, and adds a division', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }
+
+    vi.mocked(api.listClubTournaments).mockResolvedValue([eventDiv1, eventDiv2])
+    vi.mocked(api.listClubTournamentEvents).mockResolvedValue([sampleEvent.event])
+    vi.mocked(api.createTournamentEvent).mockResolvedValue(sampleEvent)
+    vi.mocked(api.clubTournamentEvent).mockResolvedValue(sampleEvent)
+    vi.mocked(api.clubTournament).mockImplementation(async (id: string) =>
+      id === 't-div-2'
+        ? { ...bracketDetail, tournament: eventDiv2 }
+        : { ...bracketDetail, tournament: eventDiv1 },
+    )
+    const addedDiv: TournamentSummary = {
+      ...bracketSummary,
+      id: 't-div-3',
+      event_id: 'ev-open',
+      division_label: 'Women Open',
+      division_order: 3,
+      format: 'round_robin',
+      team_size: 1,
+    }
+    vi.mocked(api.addEventDivision).mockResolvedValue({ ...bracketDetail, tournament: addedDiv })
+
+    render(
+      <MemoryRouter initialEntries={['/admin/tournaments']}>
+        <Routes>
+          <Route path="/admin/tournaments" element={<AdminTournamentsPage />} />
+          <Route path="/admin/events/:eventId" element={<AdminTournamentEventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Gensan Open')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /New tournament/i }))
+    const dlg = await screen.findByRole('dialog')
+    await user.click(within(dlg).getByRole('button', { name: /Multi-division event/i }))
+    await user.type(within(dlg).getByLabelText(/Event title/i), 'Holiday Classic')
+    await user.click(within(dlg).getByRole('button', { name: /Create event/i }))
+
+    await waitFor(() => expect(api.createTournamentEvent).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Holiday Classic',
+      divisions: expect.arrayContaining([
+        expect.objectContaining({ division_label: "Men's Doubles" }),
+        expect.objectContaining({ division_label: 'Mixed Doubles' }),
+      ]),
+    }), 'rally-point-gensan'))
+
+    expect(await screen.findByRole('tab', { name: /Men's Doubles/i })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('tab', { name: /Mixed Doubles/i }))
+    await waitFor(() => expect(api.clubTournament).toHaveBeenCalledWith('t-div-2'))
+
+    await user.click(screen.getByRole('button', { name: /Add division/i }))
+    await user.type(screen.getByLabelText(/Division name/i), 'Women Open')
+    await user.selectOptions(screen.getByLabelText(/^Format$/i), 'round_robin')
+    await user.click(screen.getByRole('button', { name: /Save division/i }))
+    await waitFor(() => expect(api.addEventDivision).toHaveBeenCalledWith(expect.objectContaining({
+      event_id: 'ev-open',
+      division_label: 'Women Open',
+      format: 'round_robin',
+    }), 'rally-point-gensan'))
+  })
+
+  it('renders Pools -> Knockout, Double Elimination, Swiss, Round Robin, KOTC, and public event view', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }
+
+    const poolsReadyDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: eventDiv1,
+      pool_standings: [
+        {
+          pool_label: 'A',
+          standings: [{
+            rank: 1,
+            team_id: 'team-1',
+            seed: 1,
+            name: 'Mia Member / Jonah Cruz',
+            pool_label: 'A',
+            is_withdrawn: false,
+            wins: 1,
+            losses: 0,
+            byes: 0,
+            games_played: 1,
+            win_pct: 100,
+            points_for: 22,
+            points_against: 14,
+            score_diff: 8,
+            points: 3,
+            players: [],
+          }],
+        },
+      ],
+      matches: [{
+        ...bracketDetail.matches[0],
+        id: 'pm-1',
+        stage: 'pool',
+        pool_label: 'A',
+        round_label: 'Pool A · Round 1',
+        status: 'completed',
+        winner_side: 'a',
+        score_a: 2,
+        score_b: 0,
+        set_scores: [{ a: 11, b: 6 }, { a: 11, b: 8 }],
+      }],
+    }
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(poolsReadyDetail)
+    const poolsView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-div-1']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Pool A')).toBeInTheDocument()
+    expect(screen.getByText('Qualifies')).toBeInTheDocument()
+    expect(screen.getByText('Set 1: 11–6')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Advance to knockout/i }))
+    await waitFor(() => expect(api.advancePoolsToKnockout).toHaveBeenCalledWith('t-div-1', 'rally-point-gensan'))
+    poolsView.unmount()
+
+    const doubleElimDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: { ...bracketSummary, id: 't-de', format: 'double_elimination' },
+      matches: [
+        { ...bracketDetail.matches[0], id: 'de-w1', stage: 'winners', round_label: 'Winners Finals' },
+        { ...bracketDetail.matches[0], id: 'de-l1', stage: 'losers', round_label: 'Losers Finals' },
+        { ...bracketDetail.matches[0], id: 'de-gf', stage: 'grand_finals', round_label: 'Grand Finals' },
+        { ...bracketDetail.matches[0], id: 'de-gfr', stage: 'grand_finals_reset', round_label: 'Grand Finals Reset', status: 'pending', team_a_players: [], team_b_players: [], team_a_id: null, team_b_id: null },
+      ],
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(doubleElimDetail)
+    const deView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-de']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: 'Winners bracket' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Losers bracket' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Grand Finals' })).toBeInTheDocument()
+    expect(screen.getByText(/Played only if the Losers bracket winner/i)).toBeInTheDocument()
+    deView.unmount()
+
+    const swissDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: eventDiv2,
+      matches: [{
+        ...bracketDetail.matches[0],
+        id: 'sw-1',
+        stage: 'swiss',
+        round_number: 1,
+        round_label: 'Round 1',
+        status: 'completed',
+        winner_side: 'a',
+        score_a: 11,
+        score_b: 5,
+      }],
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(swissDetail)
+    const swissView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-div-2']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Round 1 of 3')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Draw next Swiss round/i }))
+    await waitFor(() => expect(api.generateNextSwissRound).toHaveBeenCalledWith('t-div-2', 'rally-point-gensan'))
+    swissView.unmount()
+
+    const rrDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: { ...bracketSummary, id: 't-rr', format: 'round_robin' },
+      matches: [{ ...bracketDetail.matches[0], id: 'rr-1', stage: 'round_robin', round_number: 1, round_label: 'Round 1' }],
+      team_standings: [{
+        rank: 1,
+        team_id: 'team-1',
+        seed: 1,
+        name: 'Mia Member / Jonah Cruz',
+        is_withdrawn: false,
+        wins: 2,
+        losses: 0,
+        byes: 0,
+        games_played: 2,
+        win_pct: 100,
+        points_for: 22,
+        points_against: 12,
+        score_diff: 10,
+        points: 6,
+        players: [],
+      }],
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(rrDetail)
+    const rrView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-rr']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: 'Round 1' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /Standings/i }))
+    expect(await screen.findByText(/Diff \+10 · PF 22/i)).toBeInTheDocument()
+    rrView.unmount()
+
+    const kotcDetail: TournamentDetail = {
+      ...queueDetail,
+      tournament: { ...queueDetail.tournament, id: 't-kotc', format: 'king_of_the_court', kotc_win_streak_cap: 3 },
+      matches: [{
+        ...queueDetail.matches[0],
+        id: 'kotc-1',
+        stage: 'kotc',
+        match_meta: { king_streak: 2 },
+      }],
+    }
+    vi.mocked(api.listPublicClubTournaments).mockResolvedValueOnce([kotcDetail.tournament])
+    vi.mocked(api.publicTournament).mockResolvedValueOnce(kotcDetail)
+    const kotcTvView = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?view=tournament']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<TvBoard />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Defending King \(2 wins\)/i)).toBeInTheDocument()
+    kotcTvView.unmount()
+
+    vi.mocked(api.publicTournamentEvent).mockResolvedValueOnce(sampleEvent)
+    vi.mocked(api.publicTournament).mockResolvedValueOnce({ ...poolsReadyDetail, can_score: false, can_manage: false })
+    const pubEvView = render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan/events/ev-open']}>
+        <Routes>
+          <Route path="/clubs/:slug/events/:eventId" element={<PublicTournamentEventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: 'Gensan Open' })).toBeInTheDocument()
+    expect(await screen.findByText('Pool A')).toBeInTheDocument()
+    pubEvView.unmount()
+  })
+
+  it('validates and submits Best-of-3 sets and walkover matches in ScoreTournamentMatchModal', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-staff', email: 'staff@brinely.info', full_name: 'Sam Staff', role: 'staff', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'staff' }
+
+    const bo3Detail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: { ...bracketSummary, match_format: 'best_of_3' },
+      can_score: true,
+    }
+    vi.mocked(api.clubTournament).mockResolvedValue(bo3Detail)
+    vi.mocked(api.scoreTournamentMatch).mockResolvedValueOnce(bo3Detail)
+
+    render(
+      <MemoryRouter initialEntries={['/staff/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Score match/i }))
+    const dialog = await screen.findByRole('dialog')
+
+    await user.type(within(dialog).getByLabelText(/Set 1 Team A/i), '11')
+    await user.type(within(dialog).getByLabelText(/Set 1 Team B/i), '8')
+    await user.type(within(dialog).getByLabelText(/Set 2 Team A/i), '9')
+    await user.type(within(dialog).getByLabelText(/Set 2 Team B/i), '11')
+    await user.click(within(dialog).getByRole('button', { name: /Mia Member \/ Jonah Cruz won/i }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Set 3/i)
+
+    await user.type(within(dialog).getByLabelText(/Set 3 Team A/i), '11')
+    await user.type(within(dialog).getByLabelText(/Set 3 Team B/i), '6')
+    await user.click(within(dialog).getByRole('button', { name: /Mia Member \/ Jonah Cruz won/i }))
+
+    await waitFor(() => expect(api.scoreTournamentMatch).toHaveBeenCalledWith({
+      tournament_id: 't-bracket',
+      match_id: 'tm-finals',
+      winner_side: 'a',
+      score_a: 2,
+      score_b: 1,
+      set_scores: [{ a: 11, b: 8 }, { a: 9, b: 11 }, { a: 11, b: 6 }],
+      court_id: 'c-1',
+    }, 'rally-point-gensan'))
+
+    // Walkover submission
+    await user.click(await screen.findByRole('button', { name: /Score match/i }))
+    const woDialog = await screen.findByRole('dialog')
+    await user.click(within(woDialog).getByLabelText(/Record as walkover/i))
+    await user.click(within(woDialog).getByRole('button', { name: /Kyla Tan \/ Marco Reyes won/i }))
+
+    await waitFor(() => expect(api.scoreTournamentMatch).toHaveBeenCalledWith({
+      tournament_id: 't-bracket',
+      match_id: 'tm-finals',
+      winner_side: 'b',
+      score_a: null,
+      score_b: null,
+      set_scores: null,
+      court_id: 'c-1',
+      is_walkover: true,
+    }, 'rally-point-gensan'))
+  })
+
+  it('supports setup guests, fixed teams, seed reordering, and live adjustments', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }
+
+    const setupWithEntries: TournamentDetail = {
+      ...bracketDetail,
+      tournament: { ...bracketSummary, status: 'setup', team_mode: 'fixed', active_matches: 0 },
+      entries: [
+        { entry_id: 'en-1', member_id: 'mem-1', is_guest: false, is_active: true, full_name: 'Mia Member' },
+        { entry_id: 'en-2', member_id: 'mem-2', is_guest: false, is_active: true, full_name: 'Jonah Cruz' },
+        { entry_id: 'en-3', member_id: 'mem-3', is_guest: false, is_active: true, full_name: 'Kyla Tan' },
+        { entry_id: 'en-4', member_id: 'mem-4', is_guest: false, is_active: true, full_name: 'Marco Reyes' },
+        { entry_id: 'en-5', member_id: null, guest_name: 'Walkin Willie', is_guest: true, is_active: true, full_name: 'Walkin Willie' },
+        { entry_id: 'en-6', member_id: 'mem-5', is_guest: false, is_active: true, full_name: 'Paolo Lim' },
+      ],
+      teams: [
+        {
+          id: 'team-1',
+          seed: 1,
+          name: 'Team Alpha',
+          entry_ids: ['en-1', 'en-2'],
+          players: [
+            { member_id: 'mem-1', entry_id: 'en-1', full_name: 'Mia Member', nickname: null, photo_url: null },
+            { member_id: 'mem-2', entry_id: 'en-2', full_name: 'Jonah Cruz', nickname: null, photo_url: null },
+          ],
+        },
+        {
+          id: 'team-2',
+          seed: 2,
+          name: 'Team Beta',
+          entry_ids: ['en-3', 'en-4'],
+          players: [
+            { member_id: 'mem-3', entry_id: 'en-3', full_name: 'Kyla Tan', nickname: null, photo_url: null },
+            { member_id: 'mem-4', entry_id: 'en-4', full_name: 'Marco Reyes', nickname: null, photo_url: null },
+          ],
+        },
+      ],
+    }
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(setupWithEntries)
+    const setupView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.type(await screen.findByLabelText(/Walk-in guest name/i), 'Guest Gina')
+    await user.click(screen.getByRole('button', { name: /Add guest/i }))
+    await waitFor(() => expect(api.addTournamentGuest).toHaveBeenCalledWith('t-bracket', 'Guest Gina', 'rally-point-gensan'))
+    setupView.unmount()
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(setupWithEntries)
+    const teamSeedView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.selectOptions(await screen.findByLabelText('Team player 1'), 'en-5')
+    await user.selectOptions(screen.getByLabelText('Team player 2'), 'en-6')
+    await user.type(screen.getByLabelText(/Team name \(optional\)/i), 'Wildcards')
+    await user.click(screen.getByRole('button', { name: /^Add team$/i }))
+    await waitFor(() => expect(api.upsertTournamentTeam).toHaveBeenCalledWith({
+      tournament_id: 't-bracket',
+      entry_1_id: 'en-5',
+      entry_2_id: 'en-6',
+      team_name: 'Wildcards',
+    }, 'rally-point-gensan'))
+    teamSeedView.unmount()
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(setupWithEntries)
+    vi.mocked(api.reorderTournamentSeeds).mockResolvedValueOnce(setupWithEntries)
+    const reorderView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Move Team Alpha down' }))
+    await waitFor(() => expect(api.reorderTournamentSeeds).toHaveBeenCalledWith('t-bracket', ['team-2', 'team-1'], 'rally-point-gensan'))
+    await user.click(screen.getByRole('button', { name: /Shuffle seeds/i }))
+    await waitFor(() => expect(api.shuffleTournamentSeeds).toHaveBeenCalledWith('t-bracket', 'rally-point-gensan'))
+    reorderView.unmount()
+
+    // Live adjustments: substitute, swap, walkover
+    vi.mocked(api.clubTournament).mockResolvedValueOnce({ ...setupWithEntries, tournament: { ...setupWithEntries.tournament, status: 'live' } })
+    const liveView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.click(await screen.findByRole('button', { name: /Live adjustments/i }))
+    await user.selectOptions(screen.getByLabelText('Replacement club member'), 'mem-5')
+    await user.click(screen.getByRole('button', { name: /Substitute player/i }))
+    await waitFor(() => expect(api.substituteTournamentPlayer).toHaveBeenCalledWith({
+      tournament_id: 't-bracket',
+      team_id: 'team-1',
+      old_entry_id: 'en-1',
+      new_member_id: 'mem-5',
+      new_guest_name: null,
+    }, 'rally-point-gensan'))
+
+    await user.selectOptions(screen.getByLabelText('First team to swap'), 'team-1')
+    await user.selectOptions(screen.getByLabelText('Second team to swap'), 'team-2')
+    await user.click(screen.getByRole('button', { name: /Swap teams/i }))
+    await waitFor(() => expect(api.swapUnplayedMatchTeams).toHaveBeenCalledWith('t-bracket', 'team-1', 'team-2', 'rally-point-gensan'))
+
+    await user.selectOptions(screen.getByLabelText('Team to withdraw'), 'team-2')
+    await user.click(screen.getByRole('button', { name: /Withdraw team \(walkover\)/i }))
+    await waitFor(() => expect(api.setTeamWalkover).toHaveBeenCalledWith('t-bracket', 'team-2', 'rally-point-gensan'))
+    liveView.unmount()
+
+    // Pause queue player
+    vi.mocked(api.clubTournament).mockResolvedValueOnce({
+      ...queueDetail,
+      can_manage: true,
+      entries: [{ entry_id: 'en-q1', member_id: 'mem-1', is_guest: false, is_active: true, full_name: 'Mia Member' }],
+    })
+    const pauseView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-queue']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.click(await screen.findByRole('button', { name: /Pause or resume players/i }))
+    await user.click(screen.getByRole('button', { name: /^Pause$/i }))
+    await waitFor(() => expect(api.toggleQueuePlayerActive).toHaveBeenCalledWith('t-queue', 'en-q1', false, 'rally-point-gensan'))
+    pauseView.unmount()
+  })
+
+  it('shows Sign in to register to visitors, blocks superadmin registration, and hides staff queue publicly', async () => {
+    const openSetupDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: {
+        ...bracketSummary,
+        status: 'setup',
+        team_mode: 'fixed',
+        registration_open: true,
+        max_entries: 8,
+        fee_mode: 'per_team',
+        entry_fee_php: 600,
+        confirmed_slots: 2,
+      },
+      registrations: [
+        {
+          id: 'reg-secret',
+          club_id: 'club-gensan',
+          tournament_id: 't-bracket',
+          member_id: 'mem-2',
+          member_name: 'Jonah Cruz',
+          member_code: 'RP-1002',
+          is_free_agent: false,
+          status: 'awaiting_confirmation',
+          fee_amount: 600,
+          payment_reference: 'GCASH-SECRET-999',
+          created_at: '2026-12-17T00:00:00Z',
+        },
+      ],
+    }
+
+    vi.mocked(api.publicTournament).mockResolvedValue(openSetupDetail)
+
+    // Visitor
+    auth.user = null
+    const visitorView = render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('link', { name: /Sign in to register/i })).toHaveAttribute('href', '/login')
+    expect(screen.getByText(/Php 0\.00 platform fee/i)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Player registrations/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('GCASH-SECRET-999')).not.toBeInTheDocument()
+    visitorView.unmount()
+
+    // Superadmin
+    auth.user = { id: 'usr-super', email: 'super@brinely.info', full_name: 'Super Admin', role: 'superadmin', created_at: '2026-01-01' }
+    const superView = render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Platform accounts cannot register as players/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Register for this division/i })).not.toBeInTheDocument()
+    superView.unmount()
+  })
+
+  it('lets a member register with invite code, pay via GCash/Maya zero-fee drawer, and see My registrations', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'usr-mem', email: 'mia@brinely.info', full_name: 'Mia Member', role: 'member', created_at: '2026-01-01' }
+
+    const paidSummary: TournamentSummary = {
+      ...bracketSummary,
+      status: 'setup',
+      team_mode: 'fixed',
+      registration_open: true,
+      max_entries: 8,
+      fee_mode: 'per_team',
+      entry_fee_php: 600,
+      confirmed_slots: 1,
+      waitlist_enabled: true,
+      allow_free_agents: true,
+    }
+    const baseOpenDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: paidSummary,
+      payment_methods: [
+        { id: 'pm-gcash', label: 'GCash', account_name: 'Rally Point Gensan', account_number: '09171234567', qr_url: null },
+      ],
+    }
+
+    const inviteReg: TournamentRegistration = {
+      id: 'reg-1',
+      club_id: 'club-gensan',
+      tournament_id: 't-bracket',
+      member_id: 'mem-1',
+      member_name: 'Mia Member',
+      member_code: 'RP-1001',
+      team_name: 'Smash Duo',
+      is_free_agent: false,
+      invite_code: 'TM-ABC123',
+      status: 'pending_partner',
+      fee_amount: 600,
+      created_at: '2026-12-17T00:00:00Z',
+    }
+
+    const pendingPayReg: TournamentRegistration = {
+      ...inviteReg,
+      partner_member_id: 'mem-2',
+      partner_name: 'Jonah Cruz',
+      partner_code: 'RP-1002',
+      invite_code: null,
+      status: 'pending_payment',
+    }
+
+    const awaitingReg: TournamentRegistration = {
+      ...pendingPayReg,
+      status: 'awaiting_confirmation',
+      payment_method_id: 'pm-gcash',
+      payment_reference: 'GCASH-887766',
+    }
+
+    // 1. Create invite -> displays TM- code
+    vi.mocked(api.clubTournament)
+      .mockResolvedValueOnce(baseOpenDetail)
+      .mockResolvedValueOnce({ ...baseOpenDetail, my_registration: inviteReg })
+    vi.mocked(api.registerForTournament).mockResolvedValueOnce({ registration: inviteReg, tournament: paidSummary })
+
+    const detailView = render(
+      <MemoryRouter initialEntries={['/member/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Register for this division/i }))
+    await user.type(screen.getByLabelText(/Team name \(optional\)/i), 'Smash Duo')
+    await user.click(screen.getByRole('button', { name: /^Create team invite$/i }))
+
+    await waitFor(() =>
+      expect(api.registerForTournament).toHaveBeenCalledWith({
+        tournament_id: 't-bracket',
+        mode: 'create_invite',
+        partner_member_code: null,
+        team_name: 'Smash Duo',
+      }, 'rally-point-gensan'),
+    )
+    expect(await screen.findByText('TM-ABC123')).toBeInTheDocument()
+    detailView.unmount()
+
+    // 2. Join invite -> opens GCash payment drawer -> submit reference
+    vi.mocked(api.clubTournament)
+      .mockResolvedValueOnce(baseOpenDetail)
+      .mockResolvedValueOnce({ ...baseOpenDetail, my_registration: pendingPayReg })
+      .mockResolvedValueOnce({ ...baseOpenDetail, my_registration: awaitingReg })
+    vi.mocked(api.joinTournamentInvite).mockResolvedValueOnce({ registration: pendingPayReg, tournament: paidSummary })
+    vi.mocked(api.submitTournamentPayment).mockResolvedValueOnce(awaitingReg)
+
+    const joinPayView = render(
+      <MemoryRouter initialEntries={['/member/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Join with invite code/i }))
+    await user.type(screen.getByLabelText(/Team invite code/i), 'TM-ABC123')
+    await user.click(screen.getByRole('button', { name: /^Join team$/i }))
+
+    await waitFor(() => expect(api.joinTournamentInvite).toHaveBeenCalledWith('TM-ABC123', 'rally-point-gensan'))
+    expect(await screen.findByRole('heading', { name: /Submit tournament payment/i })).toBeInTheDocument()
+    expect(screen.getByText('09171234567')).toBeInTheDocument()
+    expect(screen.getByText(/Platform fee:/i)).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/Payment reference number/i), 'GCASH-887766')
+    await user.click(screen.getByRole('button', { name: /Submit payment reference/i }))
+
+    await waitFor(() =>
+      expect(api.submitTournamentPayment).toHaveBeenCalledWith('reg-1', 'GCASH-887766', 'pm-gcash', 'rally-point-gensan'),
+    )
+    expect(await screen.findByText(/Payment sent — waiting for club/i)).toBeInTheDocument()
+    joinPayView.unmount()
+
+    // 3. My registrations strip on MemberTournamentsPage
+    vi.mocked(api.myTournamentRegistrations).mockResolvedValueOnce([
+      {
+        ...inviteReg,
+        club_slug: 'rally-point-gensan',
+        club_name: 'Rally Point Gensan',
+        tournament_title: 'Sunday Bracket',
+        tournament_status: 'setup',
+      },
+    ])
+    vi.mocked(api.listClubTournaments).mockResolvedValueOnce([paidSummary])
+    const listView = render(
+      <MemoryRouter initialEntries={['/member/tournaments']}>
+        <Routes>
+          <Route path="/member/tournaments" element={<MemberTournamentsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: /My registrations/i })).toBeInTheDocument()
+    expect(screen.getByText(/Code: TM-ABC123/i)).toBeInTheDocument()
+    listView.unmount()
+  })
+
+  it('supports BR- partner code lookup, free-agent registration, and 2-step withdrawal', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'usr-mem', email: 'mia@brinely.info', full_name: 'Mia Member', role: 'member', created_at: '2026-01-01' }
+
+    const freeOpenSummary: TournamentSummary = {
+      ...bracketSummary,
+      status: 'setup',
+      team_mode: 'fixed',
+      registration_open: true,
+      fee_mode: 'free',
+      entry_fee_php: 0,
+      allow_free_agents: true,
+    }
+    const baseOpen: TournamentDetail = { ...bracketDetail, tournament: freeOpenSummary }
+    const faReg: TournamentRegistration = {
+      id: 'reg-fa',
+      club_id: 'club-gensan',
+      tournament_id: 't-bracket',
+      member_id: 'mem-1',
+      member_name: 'Mia Member',
+      member_code: 'RP-1001',
+      is_free_agent: true,
+      status: 'pending_partner',
+      fee_amount: 0,
+      created_at: '2026-12-17T00:00:00Z',
+    }
+    const cancelledReg: TournamentRegistration = { ...faReg, status: 'cancelled' }
+
+    vi.mocked(api.clubTournament)
+      .mockResolvedValueOnce(baseOpen)
+      .mockResolvedValueOnce({ ...baseOpen, my_registration: { ...faReg, is_free_agent: false, status: 'confirmed' } })
+    vi.mocked(api.registerForTournament)
+      .mockResolvedValueOnce({ registration: { ...faReg, is_free_agent: false, status: 'confirmed' }, tournament: freeOpenSummary })
+      .mockResolvedValueOnce({ registration: faReg, tournament: freeOpenSummary })
+    vi.mocked(api.withdrawTournamentRegistration).mockResolvedValueOnce(cancelledReg)
+
+    // BR- partner code mode
+    const codeView = render(
+      <MemoryRouter initialEntries={['/member/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.click(await screen.findByRole('button', { name: /Register for this division/i }))
+    await user.click(screen.getByRole('button', { name: /Enter partner code/i }))
+    await user.type(screen.getByLabelText(/Partner member code/i), 'BR-PARTNER1')
+    await user.type(screen.getByLabelText(/Team name \(optional\)/i), 'Code Pair')
+    await user.click(screen.getByRole('button', { name: /Confirm registration/i }))
+    await waitFor(() =>
+      expect(api.registerForTournament).toHaveBeenCalledWith({
+        tournament_id: 't-bracket',
+        mode: 'partner_code',
+        partner_member_code: 'BR-PARTNER1',
+        team_name: 'Code Pair',
+      }, 'rally-point-gensan'),
+    )
+    codeView.unmount()
+
+    // Free agent + 2-step withdraw
+    vi.mocked(api.clubTournament)
+      .mockResolvedValueOnce(baseOpen)
+      .mockResolvedValueOnce({ ...baseOpen, my_registration: faReg })
+      .mockResolvedValueOnce({ ...baseOpen, my_registration: cancelledReg })
+    const faView = render(
+      <MemoryRouter initialEntries={['/member/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.click(await screen.findByRole('button', { name: /Register for this division/i }))
+    await user.click(screen.getByRole('button', { name: /Find a partner \(Free agent\)/i }))
+    await user.click(screen.getByRole('button', { name: /^Join as free agent$/i }))
+    expect(await screen.findByText(/Free agent — waiting to be paired/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Withdraw registration/i }))
+    await user.click(screen.getByRole('button', { name: /Confirm withdraw/i }))
+    await waitFor(() => expect(api.withdrawTournamentRegistration).toHaveBeenCalledWith('reg-fa', 'rally-point-gensan'))
+    faView.unmount()
+  })
+
+  it('lets staff confirm or reject payments, promote waitlisted players, and pair free agents without seeing admin controls', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'usr-staff', email: 'staff@brinely.info', full_name: 'Sam Staff', role: 'staff', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'staff' }
+
+    const setupDetail: TournamentDetail = {
+      ...bracketDetail,
+      can_manage: false,
+      tournament: { ...bracketSummary, status: 'setup', registration_open: true, fee_mode: 'per_team', entry_fee_php: 600 },
+    }
+    const queueRegs: TournamentRegistration[] = [
+      {
+        id: 'reg-pay',
+        club_id: 'club-gensan',
+        tournament_id: 't-bracket',
+        member_id: 'mem-1',
+        member_name: 'Mia Member',
+        member_code: 'RP-1001',
+        partner_member_id: 'mem-2',
+        partner_name: 'Jonah Cruz',
+        partner_code: 'RP-1002',
+        team_name: 'Smash Duo',
+        is_free_agent: false,
+        status: 'awaiting_confirmation',
+        fee_amount: 600,
+        payment_reference: 'GCASH-778899',
+        created_at: '2026-12-17T00:00:00Z',
+      },
+      {
+        id: 'reg-wl',
+        club_id: 'club-gensan',
+        tournament_id: 't-bracket',
+        member_id: 'mem-3',
+        member_name: 'Kyla Tan',
+        member_code: 'RP-1003',
+        is_free_agent: false,
+        status: 'waitlisted',
+        waitlist_position: 1,
+        fee_amount: 600,
+        created_at: '2026-12-17T00:01:00Z',
+      },
+      {
+        id: 'reg-fa1',
+        club_id: 'club-gensan',
+        tournament_id: 't-bracket',
+        member_id: 'mem-4',
+        member_name: 'Marco Reyes',
+        member_code: 'RP-1004',
+        is_free_agent: true,
+        status: 'pending_partner',
+        fee_amount: 300,
+        created_at: '2026-12-17T00:02:00Z',
+      },
+      {
+        id: 'reg-fa2',
+        club_id: 'club-gensan',
+        tournament_id: 't-bracket',
+        member_id: 'mem-5',
+        member_name: 'Paolo Lim',
+        member_code: 'RP-1005',
+        is_free_agent: true,
+        status: 'pending_partner',
+        fee_amount: 300,
+        created_at: '2026-12-17T00:03:00Z',
+      },
+    ]
+
+    vi.mocked(api.clubTournament).mockResolvedValue(setupDetail)
+    vi.mocked(api.listTournamentRegistrations).mockResolvedValue(queueRegs)
+    vi.mocked(api.decideTournamentRegistration).mockResolvedValue({
+      registration: { ...queueRegs[0], status: 'confirmed' },
+      detail: { ...setupDetail, registrations: queueRegs },
+    })
+    vi.mocked(api.pairTournamentFreeAgents).mockResolvedValue({
+      registration: { ...queueRegs[2], is_free_agent: false, partner_member_id: 'mem-5', status: 'pending_payment' },
+      detail: { ...setupDetail, registrations: queueRegs },
+    })
+
+    const staffView = render(
+      <MemoryRouter initialEntries={['/staff/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('heading', { name: /Player registrations \(4\)/i })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Tournament setup controls')).not.toBeInTheDocument()
+    expect(screen.getByText('GCASH-778899')).toBeInTheDocument()
+
+    // Confirm payment
+    await user.click(screen.getByRole('button', { name: /Confirm payment/i }))
+    await waitFor(() =>
+      expect(api.decideTournamentRegistration).toHaveBeenCalledWith('reg-pay', 'confirm', null, 'rally-point-gensan'),
+    )
+
+    // Reject with reason
+    await user.click(screen.getByRole('button', { name: /^Reject$/i }))
+    await user.type(screen.getByLabelText(/Reason \(optional\)/i), 'Wrong reference')
+    await user.click(screen.getByRole('button', { name: /Confirm reject/i }))
+    await waitFor(() =>
+      expect(api.decideTournamentRegistration).toHaveBeenCalledWith('reg-pay', 'reject', 'Wrong reference', 'rally-point-gensan'),
+    )
+
+    // Promote waitlist
+    await user.click(screen.getByRole('button', { name: /^Promote$/i }))
+    await waitFor(() =>
+      expect(api.decideTournamentRegistration).toHaveBeenCalledWith('reg-wl', 'promote', null, 'rally-point-gensan'),
+    )
+
+    // Pair free agents
+    await user.selectOptions(screen.getByLabelText('Free agent 1'), 'reg-fa1')
+    await user.selectOptions(screen.getByLabelText('Free agent 2'), 'reg-fa2')
+    await user.type(screen.getByLabelText(/Paired team name \(optional\)/i), 'Agents United')
+    await user.click(screen.getByRole('button', { name: /Pair free agents/i }))
+    await waitFor(() =>
+      expect(api.pairTournamentFreeAgents).toHaveBeenCalledWith('t-bracket', 'reg-fa1', 'reg-fa2', 'Agents United', 'rally-point-gensan'),
+    )
+    staffView.unmount()
+  })
+
+  it('lets club admin update registration & fee settings and configure registration on new event divisions', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'usr-adm', email: 'admin@brinely.info', full_name: 'Ada Admin', role: 'admin', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }
+
+    const adminSetup: TournamentDetail = {
+      ...bracketDetail,
+      can_manage: true,
+      tournament: { ...bracketSummary, status: 'setup', team_mode: 'fixed', registration_open: false },
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(adminSetup)
+    vi.mocked(api.updateTournamentRegistrationSettings).mockResolvedValueOnce({
+      ...adminSetup,
+      tournament: { ...adminSetup.tournament, registration_open: true, max_entries: 8, fee_mode: 'per_team', entry_fee_php: 600 },
+    })
+
+    const adminView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Registration & fees/i }))
+    await user.click(screen.getByLabelText(/Open player self-registration/i))
+    await user.type(screen.getByLabelText(/Max entries/i), '8')
+    await user.click(screen.getByRole('button', { name: /^Per team$/i }))
+    const feeInput = screen.getByLabelText(/Entry fee \(PHP\)/i)
+    await user.clear(feeInput)
+    await user.type(feeInput, '600')
+    await user.click(screen.getByRole('button', { name: /Save registration settings/i }))
+
+    await waitFor(() =>
+      expect(api.updateTournamentRegistrationSettings).toHaveBeenCalledWith({
+        tournament_id: 't-bracket',
+        registration_open: true,
+        registration_opens_at: null,
+        registration_closes_at: null,
+        max_entries: 8,
+        fee_mode: 'per_team',
+        entry_fee_php: 600,
+        waitlist_enabled: true,
+        allow_free_agents: true,
+      }, 'rally-point-gensan'),
+    )
+    adminView.unmount()
+
+    // Create Event modal division registration settings
+    const createView = render(
+      <MemoryRouter initialEntries={['/admin/tournaments']}>
+        <Routes>
+          <Route path="/admin/tournaments" element={<AdminTournamentsPage />} />
+          <Route path="/admin/events/:eventId" element={<div>Event detail</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.click(await screen.findByRole('button', { name: /New tournament/i }))
+    await user.click(screen.getByRole('button', { name: /Multi-division event/i }))
+    await user.type(screen.getByLabelText(/Event title/i), 'Paid Open Cup')
+
+    const openCheckboxes = screen.getAllByLabelText(/Open self-registration/i)
+    await user.click(openCheckboxes[0])
+    await user.selectOptions(screen.getAllByLabelText(/Entry fee/i)[0], 'per_team')
+    const divFeeInput = screen.getByLabelText(/Fee amount \(PHP\)/i)
+    await user.clear(divFeeInput)
+    await user.type(divFeeInput, '500')
+
+    await user.click(screen.getByRole('button', { name: /^Create event$/i }))
+    await waitFor(() => expect(api.createTournamentEvent).toHaveBeenCalled())
+    const payload = vi.mocked(api.createTournamentEvent).mock.calls[0][0]
+    expect(payload.divisions[0]).toMatchObject({
+      registration_open: true,
+      fee_mode: 'per_team',
+      entry_fee_php: 500,
+      waitlist_enabled: true,
+      allow_free_agents: true,
+    })
+    createView.unmount()
+  })
+
+  it('lets a tournament scorer run the courtside live scorekeeper (Side-out, undo, switch serve, TV star, and finalize)', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'usr-staff', email: 'staff@brinely.info', full_name: 'Sam Staff', role: 'staff', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'staff' }
+
+    const readyDetail: TournamentDetail = {
+      ...bracketDetail,
+      can_score: true,
+      can_manage: false,
+    }
+    const playing0: TournamentDetail = {
+      ...readyDetail,
+      matches: [{
+        ...bracketDetail.matches[0],
+        status: 'playing',
+        live_scoring_mode: 'side_out',
+        live_target_points: 15,
+        live_win_by_two: true,
+        live_score_a: 0,
+        live_score_b: 0,
+        live_set_number: 1,
+        live_sets_a: 0,
+        live_sets_b: 0,
+        live_completed_sets: [],
+        live_serving_side: 'a',
+        live_server_number: 2,
+        live_history_count: 0,
+        is_featured_on_tv: false,
+      }],
+    }
+    const playing1: TournamentDetail = {
+      ...playing0,
+      matches: [{ ...playing0.matches[0], live_score_a: 1, live_history_count: 1 }],
+    }
+    const playingSwitched: TournamentDetail = {
+      ...playing0,
+      matches: [{ ...playing0.matches[0], live_score_a: 0, live_serving_side: 'b', live_server_number: 1, live_history_count: 1 }],
+    }
+    const playingFeatured: TournamentDetail = {
+      ...playingSwitched,
+      matches: [{ ...playingSwitched.matches[0], is_featured_on_tv: true }],
+    }
+    const completedDetail: TournamentDetail = {
+      ...readyDetail,
+      tournament: { ...bracketSummary, status: 'completed', champion_label: 'Mia Member / Jonah Cruz' },
+      matches: [{ ...bracketDetail.matches[0], status: 'completed', winner_side: 'a', score_a: 15, score_b: 10 }],
+    }
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(readyDetail)
+    vi.mocked(api.startLiveMatch).mockResolvedValueOnce(playing0)
+    vi.mocked(api.recordLivePoint)
+      .mockResolvedValueOnce(playing1)
+      .mockResolvedValueOnce(playingSwitched)
+    vi.mocked(api.undoLivePoint).mockResolvedValueOnce(playing0)
+    vi.mocked(api.setFeaturedLiveMatch).mockResolvedValueOnce(playingFeatured)
+    vi.mocked(api.finalizeLiveMatch).mockResolvedValueOnce(completedDetail)
+
+    const view = render(
+      <MemoryRouter initialEntries={['/staff/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /^Live score$/i }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: /Side-out \(official\)/i }))
+    await user.click(within(dialog).getByRole('button', { name: /15 pts/i }))
+    await user.click(within(dialog).getByRole('button', { name: /Start live match/i }))
+
+    await waitFor(() =>
+      expect(api.startLiveMatch).toHaveBeenCalledWith({
+        tournament_id: 't-bracket',
+        match_id: 'tm-finals',
+        scoring_mode: 'side_out',
+        target_points: 15,
+        win_by_two: true,
+        serving_side: 'a',
+        court_id: 'c-1',
+      }, 'rally-point-gensan'),
+    )
+    expect(within(dialog).getByText(/Serving · #2/i)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /\+1 Mia Member \/ Jonah Cruz/i }))
+    await waitFor(() => expect(api.recordLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally_a', 'rally-point-gensan'))
+    expect(within(dialog).getByTestId('live-score-a')).toHaveTextContent('1')
+
+    await user.click(within(dialog).getByRole('button', { name: /Undo point/i }))
+    await waitFor(() => expect(api.undoLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally-point-gensan'))
+    expect(within(dialog).getByTestId('live-score-a')).toHaveTextContent('0')
+
+    await user.click(within(dialog).getByRole('button', { name: /Switch serve/i }))
+    await waitFor(() => expect(api.recordLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'switch_serve', 'rally-point-gensan'))
+
+    await user.click(within(dialog).getByRole('button', { name: /Feature on TV/i }))
+    await waitFor(() => expect(api.setFeaturedLiveMatch).toHaveBeenCalledWith('t-bracket', 'tm-finals', true, 'rally-point-gensan'))
+    expect(within(dialog).getByRole('button', { name: /Featured on TV/i })).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /Finish & save match/i }))
+    await user.click(within(dialog).getByRole('button', { name: /Confirm final score/i }))
+    await waitFor(() => expect(api.finalizeLiveMatch).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally-point-gensan'))
+    view.unmount()
+  })
+
+  it('shows read-only live scores on member and public tournament pages without scorer controls', async () => {
+    const livePlayingDetail: TournamentDetail = {
+      ...bracketDetail,
+      can_score: false,
+      can_manage: false,
+      matches: [{
+        ...bracketDetail.matches[0],
+        status: 'playing',
+        live_scoring_mode: 'rally',
+        live_target_points: 11,
+        live_score_a: 7,
+        live_score_b: 5,
+        is_featured_on_tv: true,
+      }],
+    }
+    vi.mocked(api.publicTournament).mockResolvedValueOnce(livePlayingDetail)
+    const pubView = render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('TV Spotlight')).toBeInTheDocument()
+    expect(screen.getByText('7')).toBeInTheDocument()
+    expect(screen.getByText('5')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Open live scorekeeper/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Live score$/i })).not.toBeInTheDocument()
+    pubView.unmount()
+  })
+
+  it('renders TvBoard Live scores view with featured spotlight, multi-court grid, up next, recent results, and empty state', async () => {
+    const user = userEvent.setup()
+    const boardPayload: PublicClubLiveScoreboard = {
+      club: publicClub,
+      updated_at: '2026-12-17T12:00:00Z',
+      featured_match: {
+        id: 'tm-1',
+        tournament_id: 't-1',
+        tournament_title: 'Gensan Open',
+        division_label: "Men's Open",
+        format: 'single_elimination',
+        team_size: 2,
+        match_format: 'best_of_3',
+        round_label: 'Finals',
+        court_id: 'c-1',
+        court_name: 'Court A',
+        team_a_name: 'Smash Bros',
+        team_b_name: 'Dink Kings',
+        team_a_players: [],
+        team_b_players: [],
+        status: 'playing',
+        live_scoring_mode: 'side_out',
+        live_target_points: 11,
+        live_win_by_two: true,
+        live_score_a: 9,
+        live_score_b: 8,
+        live_set_number: 2,
+        live_sets_a: 1,
+        live_sets_b: 0,
+        live_completed_sets: [{ a: 11, b: 6 }],
+        live_serving_side: 'a',
+        live_server_number: 2,
+        live_history_count: 5,
+        is_featured_on_tv: true,
+      },
+      live_matches: [
+        {
+          id: 'tm-1',
+          tournament_id: 't-1',
+          tournament_title: 'Gensan Open',
+          division_label: "Men's Open",
+          format: 'single_elimination',
+          team_size: 2,
+          match_format: 'best_of_3',
+          round_label: 'Finals',
+          court_id: 'c-1',
+          court_name: 'Court A',
+          team_a_name: 'Smash Bros',
+          team_b_name: 'Dink Kings',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'playing',
+          live_scoring_mode: 'side_out',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_score_a: 9,
+          live_score_b: 8,
+          live_set_number: 2,
+          live_sets_a: 1,
+          live_sets_b: 0,
+          live_completed_sets: [{ a: 11, b: 6 }],
+          live_serving_side: 'a',
+          live_server_number: 2,
+          live_history_count: 5,
+          is_featured_on_tv: true,
+        },
+        {
+          id: 'tm-2',
+          tournament_id: 't-2',
+          tournament_title: 'Gensan Open',
+          division_label: 'Mixed Doubles',
+          format: 'round_robin',
+          team_size: 2,
+          match_format: 'single_game',
+          round_label: 'Round 2',
+          court_id: 'c-2',
+          court_name: 'Court B',
+          team_a_name: 'Ace Pair',
+          team_b_name: 'Drop Shotters',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'playing',
+          live_scoring_mode: 'rally',
+          live_target_points: 15,
+          live_win_by_two: true,
+          live_score_a: 12,
+          live_score_b: 10,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_serving_side: 'b',
+          live_server_number: 1,
+          live_history_count: 3,
+          is_featured_on_tv: false,
+        },
+      ],
+      up_next: [
+        {
+          id: 'tm-3',
+          tournament_id: 't-2',
+          tournament_title: 'Gensan Open',
+          division_label: 'Mixed Doubles',
+          format: 'round_robin',
+          team_size: 2,
+          round_label: 'Round 3',
+          court_name: 'Court B',
+          team_a_name: 'Team Next A',
+          team_b_name: 'Team Next B',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'ready',
+          live_scoring_mode: 'rally',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_score_a: 0,
+          live_score_b: 0,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_serving_side: 'a',
+          live_server_number: 1,
+          live_history_count: 0,
+          is_featured_on_tv: false,
+        },
+      ],
+      recent_results: [
+        {
+          id: 'tm-0',
+          tournament_id: 't-1',
+          tournament_title: 'Gensan Open',
+          division_label: "Men's Open",
+          format: 'single_elimination',
+          team_size: 2,
+          round_label: 'Semifinals',
+          team_a_name: 'Smash Bros',
+          team_b_name: 'Early Exit',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'completed',
+          winner_side: 'a',
+          score_a: 11,
+          score_b: 4,
+          live_scoring_mode: 'rally',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_score_a: 11,
+          live_score_b: 4,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_serving_side: 'a',
+          live_server_number: 1,
+          live_history_count: 0,
+          is_featured_on_tv: false,
+        },
+      ],
+    }
+
+    vi.mocked(api.publicClubLiveScoreboard).mockResolvedValueOnce(boardPayload)
+    const tvView = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?venue=v-1']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<TvBoard />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+        <Where />
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Live scores/i }))
+    await waitFor(() => expect(api.publicClubLiveScoreboard).toHaveBeenCalledWith('rally-point-gensan', 'v-1'))
+    expect(screen.getByTestId('where').textContent).toContain('view=live')
+    expect(screen.getByTestId('where').textContent).toContain('venue=v-1')
+
+    expect(await screen.findByText('FEATURED LIVE')).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Featured live match')).getByText(/Smash Bros/i)).toBeInTheDocument()
+    expect(screen.getByText(/Drop Shotters/i)).toBeInTheDocument()
+    expect(screen.getByText(/Team Next A vs Team Next B/i)).toBeInTheDocument()
+    expect(screen.getByText('11–4')).toBeInTheDocument()
+    tvView.unmount()
+
+    vi.mocked(api.publicClubLiveScoreboard).mockResolvedValueOnce({
+      club: publicClub,
+      updated_at: '2026-12-17T12:00:00Z',
+      featured_match: null,
+      live_matches: [],
+      up_next: [],
+      recent_results: [],
+    })
+    const emptyTv = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?view=live']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<TvBoard />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/No live matches on court right now/i)).toBeInTheDocument()
+    emptyTv.unmount()
+  })
+
+  it('auto-pairs remaining unassigned players during fixed-team setup while keeping existing teams', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }
+
+    vi.mocked(api.upsertTournamentTeam).mockClear()
+
+    const rrSetupDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: {
+        ...bracketSummary,
+        format: 'round_robin',
+        status: 'setup',
+        team_mode: 'fixed',
+        active_matches: 0,
+      },
+      entries: [
+        { entry_id: 'en-1', member_id: 'mem-1', is_guest: false, is_active: true, full_name: 'Mia Member' },
+        { entry_id: 'en-2', member_id: 'mem-2', is_guest: false, is_active: true, full_name: 'Jonah Cruz' },
+        { entry_id: 'en-3', member_id: 'mem-3', is_guest: false, is_active: true, full_name: 'Kyla Tan' },
+        { entry_id: 'en-4', member_id: 'mem-4', is_guest: false, is_active: true, full_name: 'Marco Reyes' },
+        { entry_id: 'en-5', member_id: 'mem-5', is_guest: false, is_active: true, full_name: 'Paolo Lim' },
+      ],
+      teams: [
+        {
+          id: 'team-1',
+          seed: 1,
+          name: 'Team Alpha',
+          entry_ids: ['en-1', 'en-2'],
+          players: [
+            { member_id: 'mem-1', entry_id: 'en-1', full_name: 'Mia Member', nickname: null, photo_url: null },
+            { member_id: 'mem-2', entry_id: 'en-2', full_name: 'Jonah Cruz', nickname: null, photo_url: null },
+          ],
+        },
+      ],
+    }
+
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(rrSetupDetail)
+    vi.mocked(api.upsertTournamentTeam).mockImplementationOnce(async (input) => ({
+      ...rrSetupDetail,
+      teams: [
+        ...rrSetupDetail.teams,
+        {
+          id: 'team-2',
+          seed: 2,
+          name: 'Auto Pair',
+          entry_ids: [input.entry_1_id, input.entry_2_id!],
+          players: [],
+        },
+      ],
+    }))
+
+    render(
+      <MemoryRouter initialEntries={['/admin/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const autoPairBtn = await screen.findByRole('button', { name: /Auto-pair remaining/i })
+    await user.click(autoPairBtn)
+
+    await waitFor(() => expect(api.upsertTournamentTeam).toHaveBeenCalledTimes(1))
+    const [callInput, callSlug] = vi.mocked(api.upsertTournamentTeam).mock.calls[0]
+    expect(callSlug).toBe('rally-point-gensan')
+    expect(callInput.tournament_id).toBe('t-bracket')
+    expect(callInput.team_name).toBeNull()
+    expect(['en-3', 'en-4', 'en-5']).toContain(callInput.entry_1_id)
+    expect(['en-3', 'en-4', 'en-5']).toContain(callInput.entry_2_id)
+    expect(callInput.entry_1_id).not.toBe(callInput.entry_2_id)
+
+    expect(await screen.findByText(/Auto Pair/i)).toBeInTheDocument()
+    expect(screen.getByText(/Paired 1 team \(1 player left unassigned\)\./i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Auto-pair remaining/i })).not.toBeInTheDocument()
+  })
+
+  it('lets platform superadmin manage Open Play and Tournaments per club via Club picker', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-sa', email: 'superadmin@brinely.info', full_name: 'Morgan Superadmin', role: 'superadmin', created_at: '2026-01-01' }
+    auth.activeClub = null
+
+    const saClubs = [
+      { club_id: 'club-gensan', name: 'Rally Point Gensan', slug: 'rally-point-gensan', status: 'active' },
+      { club_id: 'club-davao', name: 'Rally Point Davao', slug: 'rally-point-davao', status: 'active' },
+    ]
+    vi.mocked(api.platformClubs).mockResolvedValue(saClubs as never)
+    vi.mocked(api.platformOpenPlayOptions).mockResolvedValue({ venues, courts })
+    vi.mocked(api.platformListOpenPlays).mockResolvedValue([])
+    vi.mocked(api.platformCreateOpenPlay).mockResolvedValue({
+      id: 'op-sa-1',
+      club_id: 'club-davao',
+      venue_id: 'v-1',
+      court_id: 'c-1',
+      title: 'Evening Open Play',
+      start_at: '2026-12-20T10:00:00.000Z',
+      end_at: '2026-12-20T12:00:00.000Z',
+      capacity: 8,
+      fee: 250,
+      skill_level: 'all',
+      status: 'open',
+      created_at: '2026-12-18T00:00:00Z',
+    })
+
+    const opView = render(
+      <MemoryRouter initialEntries={['/superadmin/open']}>
+        <Routes>
+          <Route path="/superadmin/open" element={<SuperadminOpenPlay />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const clubSelect = await screen.findByLabelText('Club')
+    await user.selectOptions(clubSelect, 'club-davao')
+    await waitFor(() => expect(api.platformListOpenPlays).toHaveBeenCalledWith('club-davao', true, 'v-1'))
+    await user.click(await screen.findByRole('button', { name: /New session/i }))
+    await user.click(screen.getByRole('button', { name: /Publish session/i }))
+    await waitFor(() =>
+      expect(api.platformCreateOpenPlay).toHaveBeenCalledWith('club-davao', expect.objectContaining({ title: 'Evening Open Play' })),
+    )
+    opView.unmount()
+
+    vi.mocked(api.listClubTournaments).mockResolvedValue([{ ...bracketSummary, club_id: 'club-davao' }])
+    vi.mocked(api.listClubTournamentEvents).mockResolvedValue([])
+    vi.mocked(api.platformTournamentRoster).mockResolvedValue(roster)
+    vi.mocked(api.clubTournament).mockResolvedValue({
+      ...bracketDetail,
+      club: { id: 'club-davao', slug: 'rally-point-davao', name: 'Rally Point Davao' },
+      tournament: { ...bracketSummary, club_id: 'club-davao', status: 'setup', team_mode: 'fixed' },
+      registrations: [],
+      can_score: true,
+      can_manage: true,
+    })
+
+    const tourListView = render(
+      <MemoryRouter initialEntries={['/superadmin/tournaments?club=club-davao']}>
+        <Routes>
+          <Route path="/superadmin/tournaments" element={<SuperadminTournaments />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Sunday Bracket')).toBeInTheDocument()
+    const cardLink = screen.getByRole('link', { name: /Sunday Bracket/i })
+    expect(cardLink).toHaveAttribute('href', '/superadmin/tournaments/t-bracket?club=club-davao')
+    tourListView.unmount()
+
+    const detailView = render(
+      <MemoryRouter initialEntries={['/superadmin/tournaments/t-bracket?club=club-davao']}>
+        <Routes>
+          <Route path="/superadmin/tournaments/:tournamentId" element={<SuperadminTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Setup controls/i)).toBeInTheDocument()
+    expect(api.platformTournamentRoster).toHaveBeenCalledWith('club-davao')
+    detailView.unmount()
   })
 })

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Award, Check, ChevronRight, RotateCcw, Shuffle, Trophy, Users, X } from 'lucide-react'
+import { Calendar, Check, ChevronRight, Crown, RotateCcw, Shuffle, Trophy, Users, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { MatchTeamRow, StandingDetails } from './LeaderboardView'
 import { MemberAvatar } from './MemberIdentity'
 import { LoadingShapes, SkeletonCard, SkeletonLine, SkeletonRows } from './Skeleton'
+import { formatTournamentType, isQueueLikeFormat, isStructuredTeamFormat } from '../lib/tournamentFormats'
 import { stagger } from '../lib/motion'
 import { useModalDialog } from '../lib/useModalDialog'
 import type {
@@ -11,14 +13,20 @@ import type {
   LeaderboardEntry,
   LeaderboardPlayerSummary,
   MatchSide,
+  PublicTournamentClub,
   ScoreTournamentMatchInput,
   TournamentDetail,
-  TournamentFormat,
+  TournamentEntry,
+  TournamentEventSummary,
   TournamentMatch,
+  TournamentMatchFormat,
+  TournamentPoolStandings,
+  TournamentSetScore,
   TournamentStatus,
   TournamentSummary,
+  TournamentTeamStanding,
 } from '../types'
-import { fmtDateTime } from '../types'
+import { fmtDateTime, peso } from '../types'
 
 function playerLabel(player: Pick<LeaderboardPlayerSummary, 'full_name' | 'nickname'>) {
   return player.nickname?.trim() ? player.nickname.trim() : player.full_name
@@ -29,10 +37,19 @@ function teamDisplay(players: LeaderboardPlayerSummary[], fallbackName?: string 
   return fallbackName?.trim() || 'Waiting on winner'
 }
 
-function formatTournamentType(format: TournamentFormat, teamSize: 1 | 2) {
-  const mode = format === 'single_elimination' ? 'Bracket' : 'Random queue'
-  const team = teamSize === 1 ? 'Singles' : 'Doubles'
-  return `${mode} · ${team}`
+function playerCount(count: number) {
+  return `${count} ${count === 1 ? 'player' : 'players'}`
+}
+
+function signed(value: number) {
+  return value > 0 ? `+${value}` : String(value)
+}
+
+function rankBadgeClass(rank: number, dark: boolean) {
+  if (rank === 1) return dark ? 'bg-amber-400 text-amber-950' : 'bg-amber-100 text-amber-900'
+  if (rank === 2) return dark ? 'bg-slate-200 text-slate-900' : 'bg-slate-200 text-slate-800'
+  if (rank === 3) return dark ? 'bg-orange-300 text-orange-950' : 'bg-orange-100 text-orange-900'
+  return dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
 }
 
 function tournamentStatusBadge(status: TournamentStatus, dark = false): { label: string; className: string } {
@@ -46,19 +63,6 @@ function tournamentStatusBadge(status: TournamentStatus, dark = false): { label:
     return { label: 'Finished', className: dark ? 'bg-slate-700 text-slate-100' : 'bg-slate-200 text-slate-800' }
   }
   return { label: 'Cancelled', className: dark ? 'bg-amber-400 text-amber-950' : 'pill-warn' }
-}
-
-function rankBadgeClass(rank: number, dark: boolean) {
-  if (rank === 1) return dark ? 'bg-amber-400 text-amber-950' : 'bg-amber-100 text-amber-900'
-  if (rank === 2) return dark ? 'bg-slate-200 text-slate-900' : 'bg-slate-200 text-slate-800'
-  if (rank === 3) return dark ? 'bg-orange-300 text-orange-950' : 'bg-orange-100 text-orange-900'
-  return dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
-}
-
-function streakLabel(streak: number) {
-  if (streak >= 2) return `W${streak}`
-  if (streak <= -2) return `L${Math.abs(streak)}`
-  return null
 }
 
 function TournamentLoading({ dark }: { dark: boolean }) {
@@ -108,38 +112,123 @@ export function TournamentListCard({
   /** On the all-clubs Tournaments page: the club it is played at. */
   club?: { name: string, city?: string | null }
 }) {
-  const status = tournamentStatusBadge(tournament.status, false)
+  const showRegMeta = tournament.status === 'setup' && Boolean(tournament.registration_open)
+  const feeLabel = (tournament.fee_mode ?? 'free') !== 'free' && Number(tournament.entry_fee_php ?? 0) > 0
+    ? peso(Number(tournament.entry_fee_php ?? 0))
+    : 'Free'
+  const capLabel = tournament.max_entries != null
+    ? `${tournament.confirmed_slots ?? 0}/${tournament.max_entries}`
+    : null
+
   return (
     <Link
       to={to}
-      className="control-feedback card p-4 flex items-center gap-3 min-h-[76px]"
+      className="control-feedback card flex items-center gap-3 p-3.5"
     >
-      <span className="action-tile-icon shrink-0" aria-hidden>
-        {tournament.format === 'single_elimination' ? <Trophy size={22} /> : <Shuffle size={22} />}
+      <span className="action-tile-icon shrink-0 max-sm:hidden!" aria-hidden>
+        {isQueueLikeFormat(tournament.format) ? <Shuffle size={20} /> : <Trophy size={20} />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <TournamentNameAndStatus tournament={tournament} />
+        {club ? (
+          <p className="text-body font-semibold text-ink">
+            {club.name}
+            {club.city ? <span className="font-normal text-muted"> · {club.city}</span> : null}
+            {tournament.venue_name && tournament.venue_name !== club.name
+              ? <span className="font-normal text-muted"> · {tournament.venue_name}</span>
+              : null}
+          </p>
+        ) : tournament.venue_name ? (
+          <p className="text-body text-muted">{tournament.venue_name}</p>
+        ) : null}
+        <p className="text-body text-muted">
+          {formatTournamentType(tournament.format, tournament.team_size, tournament.match_format)} · {playerCount(tournament.player_count)}
+          {showRegMeta ? ` · ${feeLabel}${capLabel ? ` · ${capLabel}` : ''}` : ''}
+          {tournament.status === 'setup'
+            ? ''
+            : ` · ${tournament.completed_matches} ${tournament.completed_matches === 1 ? 'game' : 'games'} done`}
+        </p>
+        {tournament.champion_label ? (
+          <p className="text-body font-semibold text-ink">Champion: {tournament.champion_label}</p>
+        ) : null}
+      </div>
+      <ChevronRight size={20} className="shrink-0 text-muted" aria-hidden />
+    </Link>
+  )
+}
+
+export function TournamentEventListCard({
+  event,
+  to,
+  club,
+}: {
+  event: TournamentEventSummary
+  to: string
+  club?: PublicTournamentClub
+}) {
+  const status = tournamentStatusBadge(event.status, false)
+  const divisions = event.divisions ?? []
+  const shownDivisions = divisions.slice(0, 4)
+  const hiddenCount = Math.max(0, divisions.length - shownDivisions.length)
+  const divisionText = `${event.division_count} ${event.division_count === 1 ? 'division' : 'divisions'}`
+
+  return (
+    <Link
+      to={to}
+      className="control-feedback card flex items-center gap-3 p-3.5"
+    >
+      <span className="action-tile-icon shrink-0 max-sm:hidden!" aria-hidden>
+        <Calendar size={20} />
       </span>
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-subtitle font-semibold text-ink truncate">{tournament.title}</p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <p className="min-w-0 text-title font-semibold text-ink">{event.title}</p>
           <span className={`pill ${status.className}`}>{status.label}</span>
         </div>
         {club ? (
           <p className="text-body font-semibold text-ink">
             {club.name}
-            {club.city ? <span className="font-normal text-slate-600"> · {club.city}</span> : null}
+            {club.city ? <span className="font-normal text-muted"> · {club.city}</span> : null}
+            {event.venue_name && event.venue_name !== club.name
+              ? <span className="font-normal text-muted"> · {event.venue_name}</span>
+              : null}
           </p>
+        ) : event.venue_name ? (
+          <p className="text-body text-muted">{event.venue_name}</p>
         ) : null}
-        <p className="text-body text-slate-600">
-          {formatTournamentType(tournament.format, tournament.team_size)}
-          {tournament.venue_name ? ` · ${tournament.venue_name}` : ''}
+        <p className="text-body text-muted">
+          {divisionText} · {playerCount(event.total_players)}
+          {event.scheduled_at ? ` · ${fmtDateTime(event.scheduled_at)}` : ''}
         </p>
-        <p className="text-caption text-slate-500">
-          {tournament.player_count} {tournament.player_count === 1 ? 'player' : 'players'} ·{' '}
-          {tournament.completed_matches} {tournament.completed_matches === 1 ? 'game' : 'games'} done
-          {tournament.champion_label ? ` · Champion: ${tournament.champion_label}` : ''}
-        </p>
+        {shownDivisions.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {shownDivisions.map((div) => (
+              <span key={div.id} className="pill bg-slate-100 text-slate-800">
+                {div.division_label ?? div.title}
+              </span>
+            ))}
+            {hiddenCount > 0 ? (
+              <span className="pill bg-slate-100 text-muted">+{hiddenCount} more</span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      <ChevronRight size={20} className="shrink-0 text-slate-400" aria-hidden />
+      <ChevronRight size={20} className="shrink-0 text-muted" aria-hidden />
     </Link>
+  )
+}
+
+/** The event's name with its one status, on the same line where both fit. */
+function TournamentNameAndStatus({ tournament }: { tournament: TournamentSummary }) {
+  const status = tournamentStatusBadge(tournament.status, false)
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <p className="min-w-0 text-title font-semibold text-ink">{tournament.title}</p>
+      <span className={`pill ${status.className}`}>{status.label}</span>
+      {tournament.status === 'setup' && tournament.registration_open ? (
+        <span className="pill pill-ok">Registration open</span>
+      ) : null}
+    </div>
   )
 }
 
@@ -155,6 +244,23 @@ export function ClubTournamentsPreviewCard({
   index?: number
 }) {
   const shown = tournaments?.slice(0, 3) ?? []
+  if (shown.length === 0) {
+    return (
+      <section
+        className="enter-rise card play-empty"
+        style={stagger(index)}
+        aria-labelledby="club-tournaments-preview-heading"
+      >
+        <div className="min-w-0 flex-1">
+          <h2 id="club-tournaments-preview-heading" className="text-title font-semibold text-ink">Tournaments</h2>
+          <p className="text-body text-muted">No tournaments listed right now.</p>
+        </div>
+        <Link to={`/clubs/${clubSlug}/tournaments`} className="control-feedback play-quiet" aria-label="Open tournaments">
+          Open <ChevronRight size={18} aria-hidden />
+        </Link>
+      </section>
+    )
+  }
   return (
     <section
       className="enter-rise card p-4 space-y-3 sm:p-5"
@@ -173,42 +279,30 @@ export function ClubTournamentsPreviewCard({
         <Shuffle size={22} className="shrink-0 text-brand-700 mt-1" aria-hidden />
       </div>
 
-      {shown.length === 0 ? (
-        <p className="text-subtitle text-muted">
-          No active tournaments right now. Upcoming brackets and queue mixers appear here.
-        </p>
-      ) : (
-        <div className="space-y-2.5">
-          {shown.map((t) => {
-            const status = tournamentStatusBadge(t.status, false)
-            return (
-              <Link
-                key={t.id}
-                to={`/clubs/${clubSlug}/tournaments/${t.id}`}
-                className="control-feedback flex items-center justify-between gap-3 rounded-xl border border-line bg-white p-3 min-h-14"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-subtitle font-semibold text-ink truncate">{t.title}</p>
-                    <span className={`pill ${status.className}`}>{status.label}</span>
-                  </div>
-                  <p className="text-caption text-muted">
-                    {formatTournamentType(t.format, t.team_size)} · {t.player_count} players
-                    {t.champion_label ? ` · Winner: ${t.champion_label}` : ''}
-                  </p>
-                </div>
-                <ChevronRight size={18} className="shrink-0 text-slate-400" aria-hidden />
-              </Link>
-            )
-          })}
-        </div>
-      )}
+      <div className="divide-y divide-line">
+        {shown.map((t) => (
+          <Link
+            key={t.id}
+            to={`/clubs/${clubSlug}/tournaments/${t.id}`}
+            className="control-feedback flex items-center justify-between gap-3 py-2.5"
+          >
+            <div className="min-w-0 flex-1">
+              <TournamentNameAndStatus tournament={t} />
+              <p className="text-body text-muted">
+                {formatTournamentType(t.format, t.team_size, t.match_format)} · {playerCount(t.player_count)}
+                {t.champion_label ? ` · Winner: ${t.champion_label}` : ''}
+              </p>
+            </div>
+            <ChevronRight size={20} className="shrink-0 text-muted" aria-hidden />
+          </Link>
+        ))}
+      </div>
 
       <Link
         to={`/clubs/${clubSlug}/tournaments`}
-        className="btn-secondary sm:w-auto! sm:px-6"
+        className="btn-secondary"
       >
-        <span>{shown.length > 0 ? 'See all tournaments' : 'Open tournaments'}</span>
+        <span>See all tournaments</span>
         <ChevronRight size={16} aria-hidden />
       </Link>
     </section>
@@ -221,8 +315,11 @@ function TournamentMatchCard({
   isLive,
   canScore,
   courts,
+  matchFormat,
+  showRound,
   showCancel,
   onScore,
+  onLiveScore,
   onAssignCourt,
   onCancelQueueMatch,
   onUndoResult,
@@ -232,8 +329,12 @@ function TournamentMatchCard({
   isLive: boolean
   canScore: boolean
   courts: Court[]
+  matchFormat?: TournamentMatchFormat
+  /** Off in a bracket, where the round is the heading above. */
+  showRound: boolean
   showCancel: boolean
   onScore?: (match: TournamentMatch) => void
+  onLiveScore?: (match: TournamentMatch) => void
   onAssignCourt?: (matchId: string, courtId: string | null) => Promise<void>
   onCancelQueueMatch?: (matchId: string) => Promise<void>
   /** Scorers only: undo a finished result (the match can be scored again). */
@@ -244,13 +345,26 @@ function TournamentMatchCard({
   const [confirmUndo, setConfirmUndo] = useState(false)
   const isCompleted = match.status === 'completed'
   const isBye = match.status === 'bye'
-  const isReady = match.status === 'ready' || match.status === 'playing'
+  const isPlaying = match.status === 'playing'
+  const isReady = match.status === 'ready'
+  const isActive = isReady || isPlaying
   const hasScore = match.score_a != null && match.score_b != null
+  const displayScoreA = hasScore ? match.score_a : isPlaying ? Number(match.live_score_a ?? 0) : null
+  const displayScoreB = hasScore ? match.score_b : isPlaying ? Number(match.live_score_b ?? 0) : null
   const teamALabel = teamDisplay(match.team_a_players, match.team_a_name)
   const teamBLabel = isBye
     ? 'BYE (advances)'
     : teamDisplay(match.team_b_players, match.team_b_name)
-  const canScoreThis = Boolean(isLive && canScore && !dark && isReady && onScore && match.team_a_players.length > 0 && match.team_b_players.length > 0)
+  const hasTeams = (match.team_a_players.length > 0 || Boolean(match.team_a_id))
+    && (match.team_b_players.length > 0 || Boolean(match.team_b_id))
+  const canScoreThis = Boolean(isLive && canScore && !dark && isActive && onScore && hasTeams)
+  const canLiveScoreThis = Boolean(isLive && canScore && !dark && isActive && onLiveScore && hasTeams)
+  const kingStreak = match.stage === 'kotc' ? Number(match.match_meta?.king_streak ?? 0) : 0
+  const setScores = (match.set_scores && match.set_scores.length > 0)
+    ? match.set_scores
+    : isPlaying
+      ? (match.live_completed_sets ?? [])
+      : []
 
   async function runCardAction(action: () => Promise<void>, fallback: string) {
     if (busyAction) return
@@ -283,103 +397,106 @@ function TournamentMatchCard({
   }
 
   const canUndoThis = Boolean(canScore && !dark && isCompleted && onUndoResult)
+  const canAct = Boolean(canScore && isLive && !dark && isActive)
+  const canPickCourt = Boolean(canAct && onAssignCourt && courts.length > 0)
+  // The picker already shows the court, so the line above doesn't repeat it.
+  const courtInPicker = canPickCourt && courts.some((c) => c.id === match.court_id)
+  const details = [
+    showRound ? match.round_label : null,
+    matchFormat === 'best_of_3' && isPlaying && match.live_set_number
+      ? `Best of 3 · Set ${match.live_set_number}`
+      : matchFormat === 'best_of_3' && isActive
+        ? 'Best of 3'
+        : null,
+    courtInPicker ? null : match.court_name,
+    isBye ? 'Auto advance' : null,
+    match.completed_at ? fmtDateTime(match.completed_at) : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <article
-      className={`rounded-2xl border p-3.5 space-y-2.5 ${
+      className={`rounded-2xl border p-3.5 space-y-1.5 ${
         dark
-          ? isReady
+          ? isActive
             ? 'border-brand-500/60 bg-slate-900 text-white'
             : 'border-slate-800 bg-slate-900 text-white'
-          : isReady
-            ? 'border-brand-300 bg-white text-ink'
-            : 'border-line bg-white text-ink'
+          : isPlaying
+            ? 'border-emerald-400 bg-white text-ink'
+            : isReady
+              ? 'border-brand-300 bg-white text-ink'
+              : 'border-line bg-white text-ink'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
-            {match.round_label}
-          </span>
-          {match.court_name ? (
-            <span className={`pill ${dark ? 'bg-sky-500/20 text-sky-200' : 'pill-brand'}`}>
-              {match.court_name}
-            </span>
-          ) : null}
-          {isBye ? (
-            <span className={`pill ${dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
-              Auto advance
-            </span>
+      {details || isActive || match.is_walkover || kingStreak > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {isPlaying ? (
+            <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950 font-bold' : 'pill-ok'}`}>Live</span>
           ) : isReady ? (
-            <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>
-              Up next
+            <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-brand'}`}>Up next</span>
+          ) : null}
+          {isPlaying && match.is_featured_on_tv ? (
+            <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-brand'}`}>TV Spotlight</span>
+          ) : null}
+          {match.is_walkover ? (
+            <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Walkover</span>
+          ) : null}
+          {kingStreak > 0 ? (
+            <span className={`pill inline-flex items-center gap-1 ${dark ? 'bg-amber-400 text-amber-950' : 'bg-amber-100 text-amber-900'}`}>
+              <Crown size={12} aria-hidden />
+              Defending King ({kingStreak} {kingStreak === 1 ? 'win' : 'wins'})
             </span>
           ) : null}
+          {details ? <p className={dark ? 'text-subtitle text-slate-200' : 'text-body text-muted'}>{details}</p> : null}
         </div>
-        {match.completed_at ? (
-          <span className={`text-caption ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-            {fmtDateTime(match.completed_at)}
-          </span>
-        ) : null}
+      ) : null}
+
+      <div className="play-teams">
+        <MatchTeamRow
+          name={teamALabel}
+          seed={match.team_a_seed}
+          score={displayScoreA}
+          won={isCompleted && match.winner_side === 'a'}
+          waiting={match.team_a_players.length === 0 && !match.team_a_id}
+          dark={dark}
+        />
+        <MatchTeamRow
+          name={teamBLabel}
+          seed={match.team_b_seed}
+          score={displayScoreB}
+          won={isCompleted && match.winner_side === 'b'}
+          waiting={match.team_b_players.length === 0 && !match.team_b_id}
+          dark={dark}
+        />
       </div>
 
-      <div className="space-y-1.5">
-        <div
-          className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
-            isCompleted && match.winner_side === 'a'
-              ? dark ? 'border-emerald-500/70 bg-emerald-950/60' : 'border-emerald-300 bg-emerald-50'
-              : dark ? 'border-slate-800 bg-slate-950/50' : 'border-line bg-slate-50'
-          }`}
-        >
-          <div className="min-w-0 flex-1">
-            <p className="text-body font-semibold truncate">
-              {match.team_a_seed != null ? `#${match.team_a_seed} ` : ''}
-              {teamALabel}
-            </p>
-          </div>
-          {hasScore ? (
-            <span className="text-title font-bold tabular-nums shrink-0">{match.score_a}</span>
-          ) : null}
-          {isCompleted && match.winner_side === 'a' ? (
-            <span className={`pill shrink-0 ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Winner</span>
-          ) : null}
+      {setScores.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5 pt-0.5" aria-label="Set scores">
+          {setScores.map((set, idx) => (
+            <span
+              key={idx}
+              className={`rounded-lg px-2 py-0.5 text-caption font-semibold tabular-nums ${
+                dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              Set {idx + 1}: {set.a}–{set.b}
+            </span>
+          ))}
         </div>
+      ) : null}
 
-        <div
-          className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
-            isCompleted && match.winner_side === 'b'
-              ? dark ? 'border-emerald-500/70 bg-emerald-950/60' : 'border-emerald-300 bg-emerald-50'
-              : dark ? 'border-slate-800 bg-slate-950/50' : 'border-line bg-slate-50'
-          }`}
-        >
-          <div className="min-w-0 flex-1">
-            <p className={`text-body font-semibold truncate ${match.team_b_players.length === 0 ? 'text-slate-500 font-normal' : ''}`}>
-              {match.team_b_seed != null ? `#${match.team_b_seed} ` : ''}
-              {teamBLabel}
-            </p>
-          </div>
-          {hasScore ? (
-            <span className="text-title font-bold tabular-nums shrink-0">{match.score_b}</span>
-          ) : null}
-          {isCompleted && match.winner_side === 'b' ? (
-            <span className={`pill shrink-0 ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Winner</span>
-          ) : null}
-        </div>
-      </div>
-
-      {canScore && isLive && !dark && isReady ? (
-        <div className="pt-1 space-y-2">
-          {onAssignCourt && courts.length > 0 ? (
-            <div>
+      {canAct ? (
+        <div className="action-row pt-1">
+          {canPickCourt ? (
+            <div className="play-court-pick">
               <label className="sr-only" htmlFor={`court-${match.id}`}>Court for {match.round_label}</label>
               <select
                 id={`court-${match.id}`}
-                className="input min-h-12 text-body"
+                className="input"
                 value={match.court_id ?? ''}
                 disabled={busyAction}
                 onChange={(e) => void handleCourtChange(e.target.value)}
               >
-                <option value="">No court assigned</option>
+                <option value="">No court</option>
                 {courts.map((c) => (
                   <option key={c.id} value={c.id} disabled={c.status === 'maintenance' && c.id !== match.court_id}>
                     {c.status === 'maintenance' ? `${c.name} (out of service)` : c.name}
@@ -388,29 +505,46 @@ function TournamentMatchCard({
               </select>
             </div>
           ) : null}
-          <div className="flex flex-wrap gap-2">
-            {canScoreThis ? (
-              <button
-                type="button"
-                className="btn-primary min-h-[52px] flex-1"
-                disabled={busyAction}
-                onClick={() => onScore?.(match)}
-              >
-                <Award size={18} aria-hidden />
-                Score match
-              </button>
-            ) : null}
-            {showCancel && onCancelQueueMatch ? (
-              <button
-                type="button"
-                className="btn-secondary min-h-[52px] px-4"
-                disabled={busyAction}
-                onClick={() => void handleCancel()}
-              >
-                Cancel game
-              </button>
-            ) : null}
-          </div>
+          {isPlaying && canLiveScoreThis ? (
+            <button
+              type="button"
+              className="btn-primary sm:min-w-0"
+              disabled={busyAction}
+              onClick={() => onLiveScore?.(match)}
+            >
+              Open live scorekeeper
+            </button>
+          ) : null}
+          {canScoreThis ? (
+            <button
+              type="button"
+              className={isPlaying && canLiveScoreThis ? 'btn-secondary sm:min-w-0' : 'btn-primary sm:min-w-0'}
+              disabled={busyAction}
+              onClick={() => onScore?.(match)}
+            >
+              Score match
+            </button>
+          ) : null}
+          {!isPlaying && canLiveScoreThis ? (
+            <button
+              type="button"
+              className="btn-secondary sm:min-w-0"
+              disabled={busyAction}
+              onClick={() => onLiveScore?.(match)}
+            >
+              Live score
+            </button>
+          ) : null}
+          {showCancel && onCancelQueueMatch ? (
+            <button
+              type="button"
+              className="btn-compact btn-compact-danger"
+              disabled={busyAction}
+              onClick={() => void handleCancel()}
+            >
+              Cancel game
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -421,7 +555,7 @@ function TournamentMatchCard({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                className="btn-primary min-h-[52px] flex-1"
+                className="btn-primary"
                 disabled={busyAction}
                 onClick={() => void handleUndo()}
               >
@@ -429,7 +563,7 @@ function TournamentMatchCard({
               </button>
               <button
                 type="button"
-                className="btn-secondary min-h-[52px] px-4"
+                className="btn-secondary"
                 disabled={busyAction}
                 onClick={() => { setConfirmUndo(false); setActionError(null) }}
               >
@@ -441,10 +575,10 @@ function TournamentMatchCard({
           <div className="pt-1">
             <button
               type="button"
-              className="btn-secondary min-h-[52px] w-full"
+              className="btn-compact"
               onClick={() => { setConfirmUndo(true); setActionError(null) }}
             >
-              <RotateCcw size={18} aria-hidden />
+              <RotateCcw size={16} className="shrink-0" aria-hidden />
               Undo result
             </button>
           </div>
@@ -466,6 +600,7 @@ export function TournamentLiveView({
   courts = [],
   onRetry,
   onScoreMatch,
+  onLiveScoreMatch,
   onDrawQueueMatch,
   onAssignCourt,
   onCancelQueueMatch,
@@ -478,6 +613,7 @@ export function TournamentLiveView({
   courts?: Court[]
   onRetry?: () => void
   onScoreMatch?: (match: TournamentMatch) => void
+  onLiveScoreMatch?: (match: TournamentMatch) => void
   onDrawQueueMatch?: (courtId: string | null) => Promise<void>
   onAssignCourt?: (matchId: string, courtId: string | null) => Promise<void>
   onCancelQueueMatch?: (matchId: string) => Promise<void>
@@ -505,10 +641,9 @@ export function TournamentLiveView({
     )
   }, [detail])
 
-  const bracketRounds = useMemo(() => {
-    if (!detail || detail.tournament.format !== 'single_elimination') return []
+  function groupMatchesByRound(matches: TournamentMatch[]) {
     const byRound = new Map<number, TournamentMatch[]>()
-    for (const m of detail.matches) {
+    for (const m of matches) {
       const list = byRound.get(m.round_number) ?? []
       list.push(m)
       byRound.set(m.round_number, list)
@@ -520,6 +655,64 @@ export function TournamentLiveView({
         label: list[0]?.round_label ?? `Round ${roundNumber}`,
         matches: list.slice().sort((a, b) => a.match_order - b.match_order),
       }))
+  }
+
+  const singleElimRounds = useMemo(() => {
+    if (!detail || detail.tournament.format !== 'single_elimination') return []
+    return groupMatchesByRound(detail.matches.filter((m) => (m.stage ?? 'main') !== 'third_place'))
+  }, [detail])
+
+  const thirdPlaceMatch = useMemo(() => {
+    if (!detail) return null
+    return detail.matches.find((m) => m.stage === 'third_place' && m.status !== 'voided') ?? null
+  }, [detail])
+
+  const doubleElimGroups = useMemo(() => {
+    if (!detail || detail.tournament.format !== 'double_elimination') {
+      return { winners: [], losers: [], grandFinals: [] as TournamentMatch[] }
+    }
+    return {
+      winners: groupMatchesByRound(detail.matches.filter((m) => m.stage === 'winners')),
+      losers: groupMatchesByRound(detail.matches.filter((m) => m.stage === 'losers')),
+      grandFinals: detail.matches
+        .filter((m) => (m.stage === 'grand_finals' || m.stage === 'grand_finals_reset') && m.status !== 'voided')
+        .slice()
+        .sort((a, b) => a.round_number - b.round_number || a.match_order - b.match_order),
+    }
+  }, [detail])
+
+  const roundRobinRounds = useMemo(() => {
+    if (!detail || (detail.tournament.format !== 'round_robin' && detail.tournament.format !== 'swiss')) return []
+    return groupMatchesByRound(detail.matches.filter((m) => m.status !== 'voided'))
+  }, [detail])
+
+  const poolsKnockoutData = useMemo(() => {
+    if (!detail || detail.tournament.format !== 'pools_knockout') {
+      return { pools: [] as { poolLabel: string; standings: TournamentTeamStanding[]; matches: TournamentMatch[] }[], knockoutRounds: [] as ReturnType<typeof groupMatchesByRound> }
+    }
+    const poolMatches = detail.matches.filter((m) => (m.stage ?? 'main') === 'pool' && m.status !== 'voided')
+    const poolLabels = new Set<string>()
+    for (const p of detail.pool_standings ?? []) poolLabels.add(p.pool_label)
+    for (const m of poolMatches) {
+      if (m.pool_label) poolLabels.add(m.pool_label)
+    }
+    const standingsByPool = new Map<string, TournamentTeamStanding[]>(
+      (detail.pool_standings ?? []).map((p: TournamentPoolStandings) => [p.pool_label, p.standings]),
+    )
+    const pools = [...poolLabels]
+      .sort((a, b) => a.localeCompare(b))
+      .map((poolLabel) => ({
+        poolLabel,
+        standings: standingsByPool.get(poolLabel) ?? [],
+        matches: poolMatches
+          .filter((m) => m.pool_label === poolLabel)
+          .slice()
+          .sort((a, b) => a.round_number - b.round_number || a.match_order - b.match_order),
+      }))
+    const knockoutRounds = groupMatchesByRound(
+      detail.matches.filter((m) => (m.stage ?? 'main') === 'main' && m.status !== 'voided'),
+    )
+    return { pools, knockoutRounds }
   }, [detail])
 
   const activeQueueMatches = useMemo(() => {
@@ -533,6 +726,22 @@ export function TournamentLiveView({
       .filter((m) => m.status === 'completed')
       .slice()
       .sort((a, b) => b.match_order - a.match_order)
+  }, [detail])
+
+  const entryRows: TournamentEntry[] = useMemo(() => {
+    if (!detail) return []
+    if (detail.entries && detail.entries.length > 0) return detail.entries
+    return detail.players.map((p) => ({
+      entry_id: p.entry_id ?? p.member_id,
+      member_id: p.member_id,
+      guest_name: p.is_guest ? p.full_name : null,
+      is_guest: Boolean(p.is_guest),
+      is_active: true,
+      full_name: p.full_name,
+      nickname: p.nickname ?? null,
+      photo_path: p.photo_path ?? null,
+      photo_url: p.photo_url ?? null,
+    }))
   }, [detail])
 
   async function handleDraw() {
@@ -554,7 +763,7 @@ export function TournamentLiveView({
       <section role="alert" className={dark ? 'rounded-2xl border border-red-800 bg-slate-900 p-4 text-red-200 space-y-3' : 'notice notice-error space-y-3'}>
         <p className="text-subtitle font-semibold">{error}</p>
         {onRetry ? (
-          <button type="button" onClick={onRetry} className="btn-secondary sm:w-auto! sm:px-5">
+          <button type="button" onClick={onRetry} className="btn-secondary">
             Try again
           </button>
         ) : null}
@@ -570,37 +779,64 @@ export function TournamentLiveView({
   }
 
   const statusBadge = tournamentStatusBadge(tournament.status, dark)
-  const mainTabLabel = tournament.format === 'single_elimination' ? 'Bracket' : 'Live courts'
+  const mainTabLabel =
+    tournament.format === 'single_elimination'
+      ? 'Bracket'
+      : tournament.format === 'double_elimination'
+        ? 'Brackets'
+        : tournament.format === 'round_robin'
+          ? 'Matches'
+          : tournament.format === 'pools_knockout'
+            ? 'Pools & Bracket'
+            : tournament.format === 'swiss'
+              ? 'Rounds'
+              : 'Live courts'
+  const showTeamStandings = Boolean(
+    isStructuredTeamFormat(tournament.format) && detail.team_standings && detail.team_standings.length > 0,
+  )
+
+  function renderMatchCard(m: TournamentMatch, showRound: boolean, showCancel = false) {
+    return (
+      <TournamentMatchCard
+        key={m.id}
+        match={m}
+        dark={dark}
+        isLive={isLive}
+        canScore={canScore}
+        courts={courts}
+        matchFormat={tournament?.match_format}
+        showRound={showRound}
+        showCancel={showCancel}
+        onScore={onScoreMatch}
+        onLiveScore={onLiveScoreMatch}
+        onAssignCourt={onAssignCourt}
+        onCancelQueueMatch={onCancelQueueMatch}
+        onUndoResult={onUndoResult}
+      />
+    )
+  }
 
   return (
     <div className="space-y-4">
-      <section className={`rounded-2xl border p-4 space-y-2 ${dark ? 'border-slate-800 bg-slate-900 text-white' : 'card'}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={`pill ${statusBadge.className}`}>{statusBadge.label}</span>
-            <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
-              {formatTournamentType(tournament.format, tournament.team_size)}
-            </span>
-          </div>
-          {tournament.venue_name ? (
-            <span className={`text-caption ${dark ? 'text-slate-400' : 'text-slate-500'}`}>{tournament.venue_name}</span>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap gap-3 text-caption">
-          <span className={dark ? 'text-slate-300' : 'text-slate-600'}>
-            {tournament.player_count} {tournament.player_count === 1 ? 'player' : 'players'}
-          </span>
-          <span className={dark ? 'text-slate-300' : 'text-slate-600'}>
-            {tournament.completed_matches} completed · {tournament.active_matches} active
-          </span>
-          <span className={dark ? 'text-slate-300' : 'text-slate-600'}>
-            {tournament.counts_for_leaderboard ? 'Counts for club leaderboard' : 'Friendly event only'}
-          </span>
-        </div>
+      <section className={`rounded-2xl border p-3.5 space-y-1 ${dark ? 'border-slate-800 bg-slate-900 text-white' : 'border-line bg-white'}`}>
+        <p className={`text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>
+          <span className={`pill mr-2 ${statusBadge.className}`}>{statusBadge.label}</span>
+          {formatTournamentType(tournament.format, tournament.team_size, tournament.match_format)}
+          {tournament.venue_name ? ` · ${tournament.venue_name}` : ''}
+        </p>
+        <p className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>
+          {playerCount(tournament.player_count)} · {tournament.completed_matches} completed · {tournament.active_matches} active ·{' '}
+          {tournament.counts_for_leaderboard ? 'Counts for club leaderboard' : 'Friendly event only'}
+          {isStructuredTeamFormat(tournament.format) && tournament.team_mode === 'fixed' ? ' · Fixed teams' : ''}
+        </p>
+        {tournament.scheduled_at ? (
+          <p className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>
+            Starts {fmtDateTime(tournament.scheduled_at)}
+          </p>
+        ) : null}
 
         {tournament.notes ? (
-          <p className={`text-body ${dark ? 'text-slate-300' : 'text-slate-600'}`}>{tournament.notes}</p>
+          <p className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>{tournament.notes}</p>
         ) : null}
       </section>
 
@@ -659,43 +895,228 @@ export function TournamentLiveView({
           aria-selected={tab === 'players'}
           onClick={() => setTab('players')}
         >
-          Players ({detail.players.length})
+          Players ({entryRows.length})
         </button>
       </div>
 
       {tab === 'main' ? (
         tournament.format === 'single_elimination' ? (
-          bracketRounds.length === 0 ? (
+          singleElimRounds.length === 0 ? (
             <section className={`rounded-2xl border p-5 text-center space-y-1 ${dark ? 'border-slate-800 bg-slate-900 text-slate-300' : 'card text-slate-600'}`}>
               <p className="text-subtitle font-semibold">No bracket draw yet</p>
               <p className="text-body">
                 {tournament.status === 'setup'
-                  ? 'Add players and generate the random teams and bracket draw.'
+                  ? 'Add players and generate the bracket draw.'
                   : 'Matches will appear once teams are paired.'}
               </p>
             </section>
           ) : (
-            <div className="space-y-4 md:grid md:grid-flow-col md:auto-cols-[minmax(280px,1fr)] md:gap-4 md:space-y-0 md:overflow-x-auto md:pb-2">
-              {bracketRounds.map((round) => (
-                <section key={round.roundNumber} className="space-y-2.5">
+            <div className="space-y-4">
+              <div className="space-y-4 md:grid md:grid-flow-col md:auto-cols-[minmax(280px,1fr)] md:gap-4 md:space-y-0 md:overflow-x-auto md:pb-2">
+                {singleElimRounds.map((round) => (
+                  <section key={round.roundNumber} className="space-y-2.5">
+                    <h2 className={`text-subtitle font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
+                      {round.label}
+                    </h2>
+                    <div className="space-y-2.5">
+                      {round.matches.map((m) => renderMatchCard(m, false))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+              {thirdPlaceMatch ? (
+                <section className="space-y-2.5">
+                  <h2 className={`text-subtitle font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
+                    3rd-place Bronze match
+                  </h2>
+                  {renderMatchCard(thirdPlaceMatch, false)}
+                </section>
+              ) : null}
+            </div>
+          )
+        ) : tournament.format === 'double_elimination' ? (
+          doubleElimGroups.winners.length === 0 && doubleElimGroups.losers.length === 0 && doubleElimGroups.grandFinals.length === 0 ? (
+            <section className={`rounded-2xl border p-5 text-center space-y-1 ${dark ? 'border-slate-800 bg-slate-900 text-slate-300' : 'card text-slate-600'}`}>
+              <p className="text-subtitle font-semibold">No bracket draw yet</p>
+              <p className="text-body">Add players and generate the double-elimination draw.</p>
+            </section>
+          ) : (
+            <div className="space-y-5">
+              {doubleElimGroups.winners.length > 0 ? (
+                <section className="space-y-2.5">
+                  <h2 className={`text-heading-3 font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
+                    Winners bracket
+                  </h2>
+                  <div className="space-y-4 md:grid md:grid-flow-col md:auto-cols-[minmax(280px,1fr)] md:gap-4 md:space-y-0 md:overflow-x-auto md:pb-2">
+                    {doubleElimGroups.winners.map((round) => (
+                      <section key={`wb-${round.roundNumber}`} className="space-y-2.5">
+                        <h3 className={`text-subtitle font-bold px-1 ${dark ? 'text-slate-200' : 'text-ink'}`}>
+                          {round.label}
+                        </h3>
+                        <div className="space-y-2.5">
+                          {round.matches.map((m) => renderMatchCard(m, false))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+              {doubleElimGroups.losers.length > 0 ? (
+                <section className="space-y-2.5">
+                  <h2 className={`text-heading-3 font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
+                    Losers bracket
+                  </h2>
+                  <div className="space-y-4 md:grid md:grid-flow-col md:auto-cols-[minmax(280px,1fr)] md:gap-4 md:space-y-0 md:overflow-x-auto md:pb-2">
+                    {doubleElimGroups.losers.map((round) => (
+                      <section key={`lb-${round.roundNumber}`} className="space-y-2.5">
+                        <h3 className={`text-subtitle font-bold px-1 ${dark ? 'text-slate-200' : 'text-ink'}`}>
+                          {round.label}
+                        </h3>
+                        <div className="space-y-2.5">
+                          {round.matches.map((m) => renderMatchCard(m, false))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+              {doubleElimGroups.grandFinals.length > 0 ? (
+                <section className="space-y-2.5">
+                  <h2 className={`text-heading-3 font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
+                    Grand Finals
+                  </h2>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {doubleElimGroups.grandFinals.map((m) => (
+                      <div key={m.id} className="space-y-1">
+                        {m.stage === 'grand_finals_reset' && m.status === 'pending' ? (
+                          <p className={`text-body px-1 ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                            Played only if the Losers bracket winner wins Grand Finals.
+                          </p>
+                        ) : null}
+                        {renderMatchCard(m, true)}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+            </div>
+          )
+        ) : tournament.format === 'pools_knockout' ? (
+          poolsKnockoutData.pools.length === 0 && poolsKnockoutData.knockoutRounds.length === 0 ? (
+            <section className={`rounded-2xl border p-5 text-center space-y-1 ${dark ? 'border-slate-800 bg-slate-900 text-slate-300' : 'card text-slate-600'}`}>
+              <p className="text-subtitle font-semibold">No pool draw yet</p>
+              <p className="text-body">Add players and generate pools to begin pool play.</p>
+            </section>
+          ) : (
+            <div className="space-y-5">
+              {poolsKnockoutData.pools.length > 0 ? (
+                <section className="space-y-3">
+                  <h2 className={`text-heading-3 font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
+                    Pool play
+                  </h2>
+                  <div className="space-y-4">
+                    {poolsKnockoutData.pools.map((pool) => (
+                      <div
+                        key={pool.poolLabel}
+                        className={`rounded-2xl border p-3.5 space-y-3 ${
+                          dark ? 'border-slate-800 bg-slate-900 text-white' : 'card'
+                        }`}
+                      >
+                        <h3 className={`text-subtitle font-bold ${dark ? 'text-white' : 'text-ink'}`}>
+                          {pool.poolLabel.startsWith('Pool ') ? pool.poolLabel : `Pool ${pool.poolLabel}`}
+                        </h3>
+                        {pool.standings.length > 0 ? (
+                          <ol className={`divide-y rounded-xl border ${dark ? 'divide-slate-800 border-slate-800' : 'divide-line border-line'}`}>
+                            {pool.standings.map((row) => {
+                              const qualifies = row.rank <= (tournament.qualifiers_per_pool ?? 2) && !row.is_withdrawn
+                              return (
+                                <li
+                                  key={row.team_id}
+                                  className={`flex items-center gap-2.5 px-3 py-2 ${
+                                    qualifies ? (dark ? 'bg-emerald-950/30' : 'bg-emerald-50/70') : ''
+                                  }`}
+                                >
+                                  <span className={`play-rank ${rankBadgeClass(row.rank, dark)}`}>#{row.rank}</span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-x-2">
+                                      <span className="text-subtitle font-semibold truncate">{row.name}</span>
+                                      {qualifies ? (
+                                        <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Qualifies</span>
+                                      ) : null}
+                                    </div>
+                                    <p className={`text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                                      {row.wins}W–{row.losses}L · Diff {signed(row.score_diff)} · PF {row.points_for}
+                                    </p>
+                                  </div>
+                                </li>
+                              )
+                            })}
+                          </ol>
+                        ) : null}
+                        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                          {pool.matches.map((m) => renderMatchCard(m, true))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
+              {poolsKnockoutData.knockoutRounds.length > 0 ? (
+                <section className="space-y-3">
+                  <h2 className={`text-heading-3 font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
+                    Knockout stage
+                  </h2>
+                  <div className="space-y-4 md:grid md:grid-flow-col md:auto-cols-[minmax(280px,1fr)] md:gap-4 md:space-y-0 md:overflow-x-auto md:pb-2">
+                    {poolsKnockoutData.knockoutRounds.map((round) => (
+                      <section key={`ko-${round.roundNumber}`} className="space-y-2.5">
+                        <h3 className={`text-subtitle font-bold px-1 ${dark ? 'text-slate-200' : 'text-ink'}`}>
+                          {round.label}
+                        </h3>
+                        <div className="space-y-2.5">
+                          {round.matches.map((m) => renderMatchCard(m, false))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                  {thirdPlaceMatch ? (
+                    <section className="space-y-2.5">
+                      <h3 className={`text-subtitle font-bold px-1 ${dark ? 'text-slate-200' : 'text-ink'}`}>
+                        3rd-place Bronze match
+                      </h3>
+                      {renderMatchCard(thirdPlaceMatch, false)}
+                    </section>
+                  ) : null}
+                </section>
+              ) : null}
+            </div>
+          )
+        ) : tournament.format === 'round_robin' || tournament.format === 'swiss' ? (
+          roundRobinRounds.length === 0 ? (
+            <section className={`rounded-2xl border p-5 text-center space-y-1 ${dark ? 'border-slate-800 bg-slate-900 text-slate-300' : 'card text-slate-600'}`}>
+              <p className="text-subtitle font-semibold">
+                {tournament.format === 'swiss' ? 'No rounds drawn yet' : 'No match schedule yet'}
+              </p>
+              <p className="text-body">
+                {tournament.format === 'swiss'
+                  ? 'Generate the first Swiss round draw to pair teams.'
+                  : 'Generate the round-robin schedule to begin play.'}
+              </p>
+            </section>
+          ) : (
+            <div className="space-y-4">
+              {tournament.format === 'swiss' && tournament.swiss_rounds ? (
+                <p className={`text-body font-semibold px-1 ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                  Round {roundRobinRounds[roundRobinRounds.length - 1]?.roundNumber ?? 0} of {tournament.swiss_rounds}
+                </p>
+              ) : null}
+              {roundRobinRounds.map((round) => (
+                <section key={`rr-${round.roundNumber}`} className="space-y-2.5">
                   <h2 className={`text-subtitle font-bold px-1 ${dark ? 'text-white' : 'text-ink'}`}>
                     {round.label}
                   </h2>
-                  <div className="space-y-2.5">
-                    {round.matches.map((m) => (
-                      <TournamentMatchCard
-                        key={m.id}
-                        match={m}
-                        dark={dark}
-                        isLive={isLive}
-                        canScore={canScore}
-                        courts={courts}
-                        showCancel={false}
-                        onScore={onScoreMatch}
-                        onAssignCourt={onAssignCourt}
-                        onUndoResult={onUndoResult}
-                      />
-                    ))}
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                    {round.matches.map((m) => renderMatchCard(m, false))}
                   </div>
                 </section>
               ))}
@@ -704,11 +1125,15 @@ export function TournamentLiveView({
         ) : (
           <div className="space-y-4">
             {isLive && canScore && onDrawQueueMatch ? (
-              <section className="card p-4 space-y-3" aria-label="Queue matcher controls">
+              <section className="card p-4 space-y-3" aria-label={tournament.format === 'king_of_the_court' ? 'King of the Court matcher controls' : 'Queue matcher controls'}>
                 <div className="space-y-1">
-                  <p className="text-subtitle font-semibold text-ink">Next random matchup</p>
+                  <p className="text-subtitle font-semibold text-ink">
+                    {tournament.format === 'king_of_the_court' ? 'Next King of the Court match' : 'Next random matchup'}
+                  </p>
                   <p className="text-body text-slate-600">
-                    Picks waiting players with the fewest games and fresh partners automatically.
+                    {tournament.format === 'king_of_the_court'
+                      ? `Winners stay on court against the next waiting challengers.${tournament.kotc_win_streak_cap ? ` Max ${tournament.kotc_win_streak_cap} wins in a row.` : ''}`
+                      : 'Picks waiting players with the fewest games and fresh partners automatically.'}
                   </p>
                 </div>
                 {courts.length > 0 ? (
@@ -716,7 +1141,7 @@ export function TournamentLiveView({
                     <label className="label" htmlFor="draw-court-select">Court (optional)</label>
                     <select
                       id="draw-court-select"
-                      className="input min-h-12"
+                      className="input sm:max-w-[280px]"
                       value={drawCourtId}
                       disabled={drawing}
                       onChange={(e) => setDrawCourtId(e.target.value)}
@@ -736,10 +1161,14 @@ export function TournamentLiveView({
                   disabled={drawing}
                   aria-busy={drawing}
                   onClick={() => void handleDraw()}
-                  className="btn-primary min-h-14"
+                  className="btn-primary max-sm:w-full"
                 >
                   <Shuffle size={18} aria-hidden />
-                  {drawing ? 'Drawing teams…' : 'Draw next random match'}
+                  {drawing
+                    ? 'Drawing teams…'
+                    : tournament.format === 'king_of_the_court'
+                      ? 'Draw next KOTC match'
+                      : 'Draw next random match'}
                 </button>
               </section>
             ) : null}
@@ -755,26 +1184,12 @@ export function TournamentLiveView({
                       ? 'Queue starts as soon as the admin starts the tournament.'
                       : tournament.status === 'completed'
                         ? 'All queue games have finished.'
-                        : 'No game active right now. Draw the next random match above.'}
+                        : 'No game active right now. Draw the next match above.'}
                   </p>
                 </section>
               ) : (
                 <div className={dark ? 'grid grid-cols-1 gap-3 md:grid-cols-2' : 'space-y-2.5'}>
-                  {activeQueueMatches.map((m) => (
-                    <TournamentMatchCard
-                      key={m.id}
-                      match={m}
-                      dark={dark}
-                      isLive={isLive}
-                      canScore={canScore}
-                      courts={courts}
-                      showCancel
-                      onScore={onScoreMatch}
-                      onAssignCourt={onAssignCourt}
-                      onCancelQueueMatch={onCancelQueueMatch}
-                      onUndoResult={onUndoResult}
-                    />
-                  ))}
+                  {activeQueueMatches.map((m) => renderMatchCard(m, true, true))}
                 </div>
               )}
             </section>
@@ -793,6 +1208,8 @@ export function TournamentLiveView({
                       isLive={false}
                       canScore={canScore}
                       courts={courts}
+                      matchFormat={tournament.match_format}
+                      showRound
                       showCancel={false}
                       onUndoResult={onUndoResult}
                     />
@@ -806,44 +1223,56 @@ export function TournamentLiveView({
 
       {tab === 'standings' ? (
         <section className={`rounded-2xl border overflow-hidden ${dark ? 'border-slate-800 bg-slate-900 text-white' : 'border-line bg-white text-ink'}`}>
-          {detail.standings.length === 0 ? (
+          {showTeamStandings ? (
+            <ol className={`divide-y ${dark ? 'divide-slate-800' : 'divide-line'}`}>
+              {detail.team_standings!.map((row) => (
+                <li key={row.team_id} className="play-standing">
+                  <span className={`play-rank ${rankBadgeClass(row.rank, dark)}`}>#{row.rank}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className={`min-w-0 text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>
+                        {row.name}
+                      </span>
+                      <span className={`text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                        Seed #{row.seed}
+                      </span>
+                      {row.pool_label ? (
+                        <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
+                          {row.pool_label.startsWith('Pool ') ? row.pool_label : `Pool ${row.pool_label}`}
+                        </span>
+                      ) : null}
+                      {row.is_withdrawn ? (
+                        <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Withdrawn</span>
+                      ) : null}
+                    </span>
+                    <span className={`flex flex-wrap gap-x-2 text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                      <span>
+                        {row.wins}W–{row.losses}L
+                        {row.byes > 0 ? ` · ${row.byes} BYE` : ''}
+                        {` · Diff ${signed(row.score_diff)} · PF ${row.points_for}`}
+                      </span>
+                    </span>
+                  </span>
+                  <span className={`shrink-0 text-right text-subtitle font-bold tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
+                    {row.points} pts
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : detail.standings.length === 0 ? (
             <p className={`p-4 text-body ${dark ? 'text-slate-400' : 'text-slate-600'}`}>
               No players in this tournament yet.
             </p>
           ) : (
             <ol className={`divide-y ${dark ? 'divide-slate-800' : 'divide-line'}`}>
               {detail.standings.map((entry: LeaderboardEntry) => {
-                const isMe = detail.my_member_id === entry.member_id
-                const streak = streakLabel(entry.streak)
+                const isMe = detail.my_member_id === entry.member_id && !entry.is_guest
                 return (
                   <li
-                    key={entry.member_id}
-                    className={`flex items-center gap-3 p-3.5 ${
-                      isMe ? (dark ? 'bg-brand-950/40' : 'bg-brand-50/70') : ''
-                    }`}
+                    key={entry.entry_id ?? entry.member_id}
+                    className={`play-standing ${isMe ? (dark ? 'bg-brand-950/40' : 'bg-brand-50') : ''}`}
                   >
-                    <span className={`pill shrink-0 tabular-nums ${rankBadgeClass(entry.rank, dark)}`}>
-                      #{entry.rank}
-                    </span>
-                    <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-subtitle font-semibold truncate">
-                        {playerLabel(entry)}
-                        {isMe ? ' (You)' : ''}
-                      </p>
-                      <p className={`text-caption tabular-nums ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-                        {entry.wins}W–{entry.losses}L · {entry.win_pct}% win
-                        {entry.score_diff !== 0 ? ` · Diff ${entry.score_diff > 0 ? `+${entry.score_diff}` : entry.score_diff}` : ''}
-                      </p>
-                    </div>
-                    {streak ? (
-                      <span className={`pill shrink-0 tabular-nums ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
-                        {streak}
-                      </span>
-                    ) : null}
-                    <span className={`text-subtitle font-bold shrink-0 tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
-                      {entry.points} pts
-                    </span>
+                    <StandingDetails entry={entry} isMe={isMe} dark={dark} />
                   </li>
                 )
               })}
@@ -854,16 +1283,24 @@ export function TournamentLiveView({
 
       {tab === 'players' ? (
         <div className="space-y-4">
-          {tournament.format === 'single_elimination' && detail.teams.length > 0 ? (
+          {isStructuredTeamFormat(tournament.format) && detail.teams.length > 0 ? (
             <section className={`rounded-2xl border p-4 space-y-2 ${dark ? 'border-slate-800 bg-slate-900 text-white' : 'card'}`}>
               <h2 className="text-subtitle font-bold">Seeded teams ({detail.teams.length})</h2>
               <div className={`divide-y ${dark ? 'divide-slate-800' : 'divide-line'}`}>
                 {detail.teams.map((team) => (
-                  <div key={team.id} className="flex items-center gap-3 py-2.5">
-                    <span className={`pill shrink-0 tabular-nums ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
+                  <div key={team.id} className="flex flex-wrap items-center gap-2 py-2">
+                    <span className={`min-w-14 shrink-0 text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
                       Seed #{team.seed}
                     </span>
-                    <p className="text-body font-semibold truncate">{team.name}</p>
+                    <p className="min-w-0 flex-1 text-subtitle font-medium">{team.name}</p>
+                    {team.pool_label ? (
+                      <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
+                        {team.pool_label.startsWith('Pool ') ? team.pool_label : `Pool ${team.pool_label}`}
+                      </span>
+                    ) : null}
+                    {team.is_withdrawn ? (
+                      <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Withdrawn</span>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -873,22 +1310,32 @@ export function TournamentLiveView({
           <section className={`rounded-2xl border p-4 space-y-2 ${dark ? 'border-slate-800 bg-slate-900 text-white' : 'card'}`}>
             <div className="flex items-center gap-2">
               <Users size={18} className="shrink-0" aria-hidden />
-              <h2 className="text-subtitle font-bold">Participating players ({detail.players.length})</h2>
+              <h2 className="text-subtitle font-bold">Participating players ({entryRows.length})</h2>
             </div>
-            {detail.players.length === 0 ? (
+            {entryRows.length === 0 ? (
               <p className={`text-body ${dark ? 'text-slate-400' : 'text-slate-600'}`}>
                 No players registered yet.
               </p>
             ) : (
               <ul className={`divide-y ${dark ? 'divide-slate-800' : 'divide-line'}`}>
-                {detail.players.map((player) => (
-                  <li key={player.member_id} className="flex items-center gap-3 py-2.5">
-                    <MemberAvatar name={player.full_name} photoUrl={player.photo_url} size="sm" />
+                {entryRows.map((entry) => (
+                  <li key={entry.entry_id} className="flex items-center gap-2.5 py-2">
+                    <span className="play-avatar">
+                      <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="sm" />
+                    </span>
                     <div className="min-w-0 flex-1">
-                      <p className="text-subtitle font-semibold truncate">{playerLabel(player)}</p>
-                      {player.nickname ? (
-                        <p className={`text-caption truncate ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-                          {player.full_name}
+                      <div className="flex flex-wrap items-center gap-x-2">
+                        <p className="text-subtitle font-medium">{playerLabel(entry)}</p>
+                        {entry.is_guest ? (
+                          <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>Guest</span>
+                        ) : null}
+                        {entry.is_active === false ? (
+                          <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Paused</span>
+                        ) : null}
+                      </div>
+                      {entry.nickname ? (
+                        <p className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                          {entry.full_name}
                         </p>
                       ) : null}
                     </div>
@@ -903,11 +1350,17 @@ export function TournamentLiveView({
   )
 }
 
+interface SetDraft {
+  a: string
+  b: string
+}
+
 export function ScoreTournamentMatchModal({
   open,
   tournamentId,
   match,
   courts,
+  matchFormat = 'single_game',
   onClose,
   onSubmit,
 }: {
@@ -915,11 +1368,18 @@ export function ScoreTournamentMatchModal({
   tournamentId: string
   match: TournamentMatch | null
   courts: Court[]
+  matchFormat?: TournamentMatchFormat
   onClose: () => void
   onSubmit: (input: ScoreTournamentMatchInput) => Promise<void>
 }) {
   const [scoreA, setScoreA] = useState('')
   const [scoreB, setScoreB] = useState('')
+  const [sets, setSets] = useState<SetDraft[]>([
+    { a: '', b: '' },
+    { a: '', b: '' },
+    { a: '', b: '' },
+  ])
+  const [isWalkover, setIsWalkover] = useState(false)
   const [courtId, setCourtId] = useState('')
   const [submitting, setSubmitting] = useState<MatchSide | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -931,6 +1391,12 @@ export function ScoreTournamentMatchModal({
     if (!open || !match) return
     setScoreA('')
     setScoreB('')
+    setSets([
+      { a: '', b: '' },
+      { a: '', b: '' },
+      { a: '', b: '' },
+    ])
+    setIsWalkover(false)
     setCourtId(match.court_id ?? '')
     setSubmitting(null)
     setError(null)
@@ -949,9 +1415,116 @@ export function ScoreTournamentMatchModal({
 
   const teamALabel = teamDisplay(match.team_a_players, match.team_a_name)
   const teamBLabel = teamDisplay(match.team_b_players, match.team_b_name)
+  const isBestOf3 = matchFormat === 'best_of_3'
+
+  function updateSetScore(index: number, side: 'a' | 'b', value: string) {
+    setSets((prev) => prev.map((row, i) => (i === index ? { ...row, [side]: value } : row)))
+  }
 
   async function submitWinner(winnerSide: MatchSide) {
     if (submitting || !match) return
+
+    if (isWalkover) {
+      setSubmitting(winnerSide)
+      setError(null)
+      try {
+        await onSubmit({
+          tournament_id: tournamentId,
+          match_id: match.id,
+          winner_side: winnerSide,
+          score_a: null,
+          score_b: null,
+          set_scores: null,
+          court_id: courtId || null,
+          is_walkover: true,
+        })
+        onClose()
+      } catch (cause) {
+        setError(cause instanceof Error && cause.message ? cause.message : 'Could not save match score.')
+      } finally {
+        setSubmitting(null)
+      }
+      return
+    }
+
+    if (isBestOf3) {
+      const parsedSets: TournamentSetScore[] = []
+      let setsA = 0
+      let setsB = 0
+
+      for (let i = 0; i < 2; i += 1) {
+        const rawSetA = sets[i].a.trim()
+        const rawSetB = sets[i].b.trim()
+        if (rawSetA === '' || rawSetB === '') {
+          setError(`Enter scores for Set 1 and Set 2.`)
+          return
+        }
+        const a = Number(rawSetA)
+        const b = Number(rawSetB)
+        if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a > 99 || b < 0 || b > 99) {
+          setError('Set scores must be whole numbers between 0 and 99.')
+          return
+        }
+        if (a === b) {
+          setError(`Set ${i + 1} cannot end in a tie.`)
+          return
+        }
+        if (a > b) setsA += 1
+        else setsB += 1
+        parsedSets.push({ a, b })
+      }
+
+      const raw3A = sets[2].a.trim()
+      const raw3B = sets[2].b.trim()
+      if (setsA === 1 && setsB === 1) {
+        if (raw3A === '' || raw3B === '') {
+          setError('Enter Set 3 scores to break the 1–1 tie.')
+          return
+        }
+        const a = Number(raw3A)
+        const b = Number(raw3B)
+        if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a > 99 || b < 0 || b > 99) {
+          setError('Set scores must be whole numbers between 0 and 99.')
+          return
+        }
+        if (a === b) {
+          setError('Set 3 cannot end in a tie.')
+          return
+        }
+        if (a > b) setsA += 1
+        else setsB += 1
+        parsedSets.push({ a, b })
+      } else if (raw3A !== '' || raw3B !== '') {
+        setError('Set 3 is only played if the match is tied 1–1.')
+        return
+      }
+
+      if ((winnerSide === 'a' && setsA <= setsB) || (winnerSide === 'b' && setsB <= setsA)) {
+        setError('Selected winner must win 2 sets.')
+        return
+      }
+
+      setSubmitting(winnerSide)
+      setError(null)
+      try {
+        await onSubmit({
+          tournament_id: tournamentId,
+          match_id: match.id,
+          winner_side: winnerSide,
+          score_a: setsA,
+          score_b: setsB,
+          set_scores: parsedSets,
+          court_id: courtId || null,
+        })
+        onClose()
+      } catch (cause) {
+        setError(cause instanceof Error && cause.message ? cause.message : 'Could not save match score.')
+      } finally {
+        setSubmitting(null)
+      }
+      return
+    }
+
     const rawA = scoreA.trim()
     const rawB = scoreB.trim()
     let parsedA: number | null = null
@@ -1005,7 +1578,7 @@ export function ScoreTournamentMatchModal({
         aria-modal="true"
         aria-labelledby="score-tournament-match-title"
         tabIndex={-1}
-        className="w-full max-w-md rounded-t-3xl bg-white p-5 space-y-4 sm:rounded-3xl"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl bg-white p-4 space-y-3 sm:rounded-2xl sm:p-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -1022,49 +1595,110 @@ export function ScoreTournamentMatchModal({
             disabled={Boolean(submitting)}
             onClick={onClose}
             aria-label="Close score dialog"
-            className="min-h-12 min-w-12 rounded-xl border border-line bg-white inline-flex items-center justify-center text-ink"
+            className="control-feedback inline-flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-[10px] border border-line text-ink"
           >
             <X size={20} aria-hidden />
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label" htmlFor="tour-score-a">Team A score (optional)</label>
-            <input
-              id="tour-score-a"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={99}
-              placeholder="11"
-              className="input min-h-12"
-              value={scoreA}
-              onChange={(e) => setScoreA(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="label" htmlFor="tour-score-b">Team B score (optional)</label>
-            <input
-              id="tour-score-b"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={99}
-              placeholder="7"
-              className="input min-h-12"
-              value={scoreB}
-              onChange={(e) => setScoreB(e.target.value)}
-            />
-          </div>
-        </div>
+        <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+          <input
+            id="tour-score-walkover"
+            type="checkbox"
+            checked={isWalkover}
+            onChange={(e) => setIsWalkover(e.target.checked)}
+            className="h-5 w-5 rounded border-field accent-brand-700"
+          />
+          <span className="text-subtitle font-medium text-ink">
+            Record as walkover (no score)
+          </span>
+        </label>
+
+        {!isWalkover ? (
+          isBestOf3 ? (
+            <div className="space-y-2.5">
+              {sets.map((set, idx) => (
+                <div key={idx} className="rounded-xl border border-line p-2.5 space-y-1.5">
+                  <p className="text-body font-semibold text-ink">
+                    {idx === 2 ? 'Set 3 (if needed)' : `Set ${idx + 1}`}
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="label" htmlFor={`tour-set-${idx + 1}-a`}>
+                        Set {idx + 1} Team A
+                      </label>
+                      <input
+                        id={`tour-set-${idx + 1}-a`}
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={99}
+                        placeholder="11"
+                        className="input"
+                        value={set.a}
+                        onChange={(e) => updateSetScore(idx, 'a', e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="label" htmlFor={`tour-set-${idx + 1}-b`}>
+                        Set {idx + 1} Team B
+                      </label>
+                      <input
+                        id={`tour-set-${idx + 1}-b`}
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={99}
+                        placeholder="8"
+                        className="input"
+                        value={set.b}
+                        onChange={(e) => updateSetScore(idx, 'b', e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="label" htmlFor="tour-score-a">Team A score (optional)</label>
+                <input
+                  id="tour-score-a"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={99}
+                  placeholder="11"
+                  className="input"
+                  value={scoreA}
+                  onChange={(e) => setScoreA(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="tour-score-b">Team B score (optional)</label>
+                <input
+                  id="tour-score-b"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={99}
+                  placeholder="7"
+                  className="input"
+                  value={scoreB}
+                  onChange={(e) => setScoreB(e.target.value)}
+                />
+              </div>
+            </div>
+          )
+        ) : null}
 
         {courts.length > 0 ? (
           <div>
             <label className="label" htmlFor="tour-score-court">Court</label>
             <select
               id="tour-score-court"
-              className="input min-h-12"
+              className="input"
               value={courtId}
               onChange={(e) => setCourtId(e.target.value)}
             >
@@ -1086,7 +1720,7 @@ export function ScoreTournamentMatchModal({
             disabled={Boolean(submitting)}
             aria-busy={submitting === 'a'}
             onClick={() => void submitWinner('a')}
-            className="btn-primary min-h-14"
+            className="btn-primary max-sm:w-full"
           >
             <Check size={18} aria-hidden />
             {submitting === 'a' ? 'Saving…' : `${teamALabel} won`}
@@ -1096,7 +1730,7 @@ export function ScoreTournamentMatchModal({
             disabled={Boolean(submitting)}
             aria-busy={submitting === 'b'}
             onClick={() => void submitWinner('b')}
-            className="btn-secondary min-h-14"
+            className="btn-secondary max-sm:w-full"
           >
             <Check size={18} aria-hidden />
             {submitting === 'b' ? 'Saving…' : `${teamBLabel} won`}

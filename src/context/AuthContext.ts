@@ -41,6 +41,9 @@ interface AuthState {
   /** Sends a fresh sign-up code to the email. */
   resendSignupCode: (email: string) => Promise<void>
   resetPassword: (email: string) => Promise<void>
+  canResetPassword: boolean
+  updatePassword: (password: string) => Promise<void>
+  endRecovery: () => void
   signOut: () => Promise<void>
   refresh: () => Promise<void>
 }

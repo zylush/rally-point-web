@@ -90,7 +90,8 @@ with uncovered as (
   union all
   select 9, 'reservation_writes_still_paused', true,
          not exists (select 1 from paused p, (values ('anon'), ('authenticated')) r(role)
-                     where has_function_privilege(r.role, p.signature, 'EXECUTE')),
+                     where has_function_privilege(r.role, p.signature, 'EXECUTE')
+                       and not (r.role = 'authenticated' and p.signature in ('public.create_desk_rental(uuid, uuid, uuid, uuid, text, integer)', 'public.add_member_to_session(uuid, uuid)', 'public.extend_desk_session(uuid, integer)', 'public.end_desk_session(uuid)'))),
          (select count(*)::text from paused) || ' booking functions checked for anon and authenticated'
   union all
   select 10, 'platform_tables_closed', true,

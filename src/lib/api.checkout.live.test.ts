@@ -22,7 +22,11 @@ const live = vi.hoisted(() => {
     const read = { table, calls: [] as Array<[string, unknown[]]> }
     reads.push(read)
     const answer = () => {
-      const value = tables.get(table)
+      // Like PostgREST, a ranged read gets only its own rows, and never more than max_rows.
+      const range = read.calls.find(([method]) => method === 'range')?.[1] as [number, number] | undefined
+      const entry = tables.get(table)
+      const stored: unknown = typeof entry === 'function' ? entry(range) : entry
+      const value = Array.isArray(stored) ? (range ? stored.slice(range[0], range[1] + 1) : stored).slice(0, 1000) : stored
       return value instanceof Error || (value && typeof value === 'object' && 'code' in value)
         ? { data: null, error: value }
         : { data: value ?? null, error: null }
@@ -34,7 +38,7 @@ const live = vi.hoisted(() => {
         return Promise.resolve(answer())
       },
     }
-    for (const method of ['select', 'eq', 'not', 'in', 'order', 'limit']) {
+    for (const method of ['select', 'eq', 'not', 'in', 'order', 'limit', 'range']) {
       query[method] = (...args: unknown[]) => {
         read.calls.push([method, args])
         return query
@@ -163,7 +167,7 @@ describe('member checkout (live)', () => {
 })
 
 describe('staff payment checks (live)', () => {
-  it('lists sent, unchecked payments oldest first, with the member’s name, scoped to the club and venue', async () => {
+  it('lists sent, unchecked payments by confirmation deadline, with the member’s name, scoped to the club and venue', async () => {
     live.tables.set('bookings', [{ ...live.booking, payment_submitted_at: '2099-09-19T00:05:00.000Z', court: live.court }])
     live.tables.set('member_roster', [{ id: 'member-live', full_name: 'Live Member' }])
     const rows = await api.paymentsToConfirm(live.venueId)
@@ -172,7 +176,7 @@ describe('staff payment checks (live)', () => {
       ['eq', ['club_id', live.clubId]],
       ['eq', ['status', 'pending_payment']],
       ['not', ['payment_submitted_at', 'is', null]],
-      ['order', ['payment_submitted_at', { ascending: true }]],
+      ['order', ['confirm_by', { ascending: true }]],
       ['eq', ['venue_id', live.venueId]],
     ]))
     expect(readsOf('member_roster')[0].calls).toContainEqual(['eq', ['club_id', live.clubId]])
@@ -180,6 +184,47 @@ describe('staff payment checks (live)', () => {
     live.reads.length = 0
     await api.paymentsToConfirm()
     expect(readsOf('bookings')[0].calls.some(([method, args]) => method === 'eq' && args[0] === 'venue_id')).toBe(false)
+  })
+
+  it('reads every page, so no waiting payment is left out', async () => {
+    const all = Array.from({ length: 1101 }, (_, index) => ({
+      ...live.booking, id: `booking-${index}`, court: live.court, payment_submitted_at: '2099-09-19T00:05:00.000Z',
+      confirm_by: new Date(Date.parse('2099-09-19T01:00:00.000Z') + index * 60000).toISOString(),
+    }))
+    live.tables.set('bookings', all)
+    live.tables.set('member_roster', [])
+    const rows = await api.paymentsToConfirm(live.venueId)
+    expect(rows.map((row) => row.id)).toEqual(all.map((row) => row.id))
+    // Every page has the same filters and a fixed order, with the id to separate equal deadlines.
+    const pages = readsOf('bookings')
+    expect(pages.length).toBeGreaterThan(1)
+    for (const page of pages) {
+      expect(page.calls).toEqual(expect.arrayContaining([
+        ['eq', ['club_id', live.clubId]],
+        ['eq', ['venue_id', live.venueId]],
+        ['order', ['id', { ascending: true }]],
+      ]))
+    }
+  })
+
+  it('puts a payment for a court starting soon before older payments, also without a saved deadline', async () => {
+    const payment = (id: string, sent: string, start: string, confirmBy: string | null) => ({
+      ...live.booking, id, court: live.court, start_at: start, payment_submitted_at: sent, confirm_by: confirmBy,
+    })
+    live.tables.set('member_roster', [])
+    live.tables.set('bookings', [
+      payment('next-week', '2099-09-19T00:00:00.000Z', '2099-09-27T00:00:00.000Z', '2099-09-22T00:00:00.000Z'),
+      // No confirm_by: 72 hours after it was sent, but never past the start (3:00).
+      payment('in-two-hours', '2099-09-19T01:00:00.000Z', '2099-09-19T03:00:00.000Z', null),
+    ])
+    expect((await api.paymentsToConfirm()).map((row) => row.id)).toEqual(['in-two-hours', 'next-week'])
+  })
+
+  it('fails as a whole when a later page cannot be read, instead of giving a short list', async () => {
+    const firstPage = Array.from({ length: 500 }, (_, index) => ({ ...live.booking, id: `booking-${index}`, court: live.court }))
+    live.tables.set('bookings', (range: [number, number]) => range[0] === 0
+      ? firstPage : { code: '57014', message: 'canceling statement due to statement timeout' })
+    await expect(api.paymentsToConfirm()).rejects.toThrow('canceling statement')
   })
 
   it('confirms and rejects through the staff functions', async () => {

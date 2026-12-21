@@ -48,6 +48,9 @@ const live = vi.hoisted(() => {
   const calls: Array<{ table: string; op: string; args: unknown[] }> = []
   let failNext: { table: string; error: Error; op?: string } | null = null
   let failRpc: { name: string; error: Error } | null = null
+  // The player's bookings, sent in pages of at most `bookingPageCap` rows, as the API does.
+  let customBookings: unknown[] | null = null
+  let bookingPageCap = 1000
   let customTransactions: unknown[] | null = null
 
   function responseFor(query: { table: string; op: string; filters: unknown[][] }, terminal: 'query' | 'single' | 'maybeSingle') {
@@ -67,6 +70,10 @@ const live = vi.hoisted(() => {
     if (table === 'staff_accounts') return { data: [{ user_id: 'staff-live', email: 'staff@example.com', full_name: 'Staff Live', phone: null, role: 'staff', venue_ids: [venueId] }], error: null }
     if (table === 'courts') return { data: [court], error: null }
     if (table === 'court_sessions') return { data: [session], error: null }
+    if (table === 'bookings' && customBookings) {
+      const range = calls.filter((call) => call.table === 'bookings' && call.op === 'range').at(-1)?.args as [number, number]
+      return { data: customBookings.slice(range[0], Math.min(range[1] + 1, range[0] + bookingPageCap)), count: customBookings.length, error: null }
+    }
     if (table === 'bookings') return { data: [{ ...booking, status: 'confirmed' }], error: null }
     if (table === 'transactions') return { data: customTransactions ?? [transaction], error: null }
     if (table === 'notifications') return { data: [notification], error: null }
@@ -99,6 +106,7 @@ const live = vi.hoisted(() => {
       gte: (...args: unknown[]) => any
       order: (...args: unknown[]) => any
       limit: (...args: unknown[]) => any
+      range: (...args: unknown[]) => any
       single: () => Promise<any>
       maybeSingle: () => Promise<any>
       then: (resolve: (value: any) => unknown, reject?: (reason: unknown) => unknown) => Promise<unknown>
@@ -109,12 +117,21 @@ const live = vi.hoisted(() => {
       if (['eq', 'in', 'lt', 'gt', 'gte'].includes(name)) query.filters.push(args)
       return query
     }
-    for (const name of ['select', 'insert', 'update', 'eq', 'in', 'lt', 'gt', 'gte', 'order', 'limit', 'setHeader']) {
+    for (const name of ['select', 'insert', 'update', 'eq', 'neq', 'in', 'lt', 'gt', 'gte', 'order', 'limit', 'range', 'setHeader']) {
       query[name as 'select'] = (...args: unknown[]) => chain(name, args)
+    }
+    // The fixtures hold one page of rows, so a later page is empty, unless the answer pages itself (it has a count).
+    let emptyPage = false
+    query.range = (first, last) => {
+      emptyPage = Number(first) > 0
+      return chain('range', [first, last])
     }
     query.single = () => Promise.resolve(responseFor(query, 'single'))
     query.maybeSingle = () => Promise.resolve(responseFor(query, 'maybeSingle'))
-    query.then = (resolve, reject) => Promise.resolve(responseFor(query, 'query')).then(resolve, reject)
+    query.then = (resolve, reject) => {
+      const answer = responseFor(query, 'query')
+      return Promise.resolve(emptyPage && !('count' in answer) ? { data: [], error: null } : answer).then(resolve, reject)
+    }
     return query
   })
 
@@ -172,9 +189,10 @@ const live = vi.hoisted(() => {
 
   return {
     from, rpc, calls, clubId, venueId, member, venue, court, session, booking, profile, transaction, notification, checkin, walkin, openPlay, signup,
-    reset: () => { calls.length = 0; failNext = null; failRpc = null; customTransactions = null; rpc.mockImplementation(defaultRpc) },
+    reset: () => { calls.length = 0; failNext = null; failRpc = null; customTransactions = null; customBookings = null; rpc.mockImplementation(defaultRpc) },
     setFailure: (table: string, error: Error, op?: string) => { failNext = { table, error, op } },
     setRpcFailure: (name: string, error: Error) => { failRpc = { name, error } },
+    setBookings: (rows: unknown[], cap = 1000) => { customBookings = rows; bookingPageCap = cap },
     setTransactions: (rows: unknown[] | null) => { customTransactions = rows },
   }
 })
@@ -437,6 +455,29 @@ describe('api live tenant adapter', () => {
     expect((await api.listBookings(live.venueId))[0].member?.id).toBe(live.member.id)
   })
 
+  it('asks for past and cancelled open play only when told to', async () => {
+    await api.listOpenPlays(true)
+    const filters = () => live.calls.filter((call) => call.table === 'open_plays' && ['gte', 'neq'].includes(call.op))
+    expect(filters()).toEqual([])
+    await api.listOpenPlays(false)
+    expect(filters()).toEqual([
+      { table: 'open_plays', op: 'gte', args: ['end_at', expect.any(String)] },
+      { table: 'open_plays', op: 'neq', args: ['status', 'cancelled'] },
+    ])
+    // The same half hour of grace as the demo.
+    expect(Date.now() - new Date(String(filters()[0].args[1])).getTime()).toBeGreaterThanOrEqual(30 * 60000)
+  })
+
+  it('reads every page of a player’s bookings, however few rows the server sends at a time', async () => {
+    const rows = Array.from({ length: 1203 }, (_, index) => ({ ...live.booking, id: `booking-${index}` }))
+    live.setBookings(rows)
+    expect((await api.myBookings(live.member.id)).map((row) => row.id)).toEqual(rows.map((row) => row.id))
+    live.setBookings(rows, 200)
+    expect(await api.myBookings(live.member.id)).toHaveLength(1203)
+    // Every location, unless one is asked for.
+    expect(live.calls).not.toContainEqual(expect.objectContaining({ table: 'bookings', op: 'eq', args: ['venue_id', expect.anything()] }))
+  })
+
   it('blocks live online payment and sends operational writes to scoped RPCs', async () => {
     // Live member checkout (hold_court_booking and the GCash steps) is covered in api.checkout.live.test.ts.
     await expect(api.payMembership(live.member.id, 2500, live.profile.id)).rejects.toThrow('Online renewal')
@@ -616,9 +657,9 @@ describe('api live club context', () => {
   })
 
   it('loads the person\'s clubs, platform access and public club lookups through trusted RPCs', async () => {
-    expect(await api.myClubs('user-live')).toEqual([{ club_id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin' }])
+    expect(await api.myClubs('user-live')).toEqual([{ club_id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'admin', logo_url: null }])
     expect(await api.platformAccess('user-live')).toBe('superadmin')
-    expect(await api.publicClub('rally-point-gensan')).toEqual({ id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan' })
+    expect(await api.publicClub('rally-point-gensan')).toEqual({ id: live.clubId, slug: 'rally-point-gensan', name: 'Rally Point Gensan', logo_url: null })
     expect(await api.joinClub('user-live', 'rally-point-davao')).toBe('club-joined')
     expect(live.calls).toContainEqual({ table: 'rpc', op: 'get_public_club', args: [{ p_slug: 'rally-point-gensan' }] })
     expect(live.calls).toContainEqual({ table: 'rpc', op: 'join_club', args: [{ p_slug: 'rally-point-davao' }] })

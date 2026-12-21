@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { ContentsList } from '../components/ContentsList'
 import { PhotoCredits } from '../components/PhotoCredits'
 import { PublicFrame } from '../components/PublicFrame'
 import { AppShell } from '../components/Shell'
@@ -138,34 +139,19 @@ export function PrivacyNoticePage() {
 
   const body = (
     <>
-      <nav aria-labelledby="privacy-contents" className="mt-4 border-y border-line py-4">
-        <p id="privacy-contents" className="text-subtitle font-semibold text-ink">
-          On this page
-        </p>
-        <ul className="mt-1 grid sm:grid-cols-2 sm:gap-x-6">
-          {noticeSections.map(({ title }) => (
-            <li key={title}>
-              <Link
-                to={{ pathname: location.pathname, search: location.search, hash: `#${sectionId(title)}` }}
-                state={location.state}
-                replace
-                onClick={() => {
-                  jumpedByLink.current = true
-                }}
-                className="text-link inline-flex min-h-12 items-center font-normal"
-              >
-                {title}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <ContentsList
+        titles={noticeSections.map(({ title }) => title)}
+        sectionId={sectionId}
+        onJump={() => {
+          jumpedByLink.current = true
+        }}
+      />
 
       <div className="divide-y divide-line">
         {noticeSections.map(({ title, content: sectionBody }) => {
           const id = sectionId(title)
           return (
-            <section key={title} id={id} aria-labelledby={`privacy-${id}`} className="scroll-mt-24 py-6">
+            <section key={title} id={id} aria-labelledby={`privacy-${id}`} className="scroll-mt-24 py-5">
               <h2 id={`privacy-${id}`} tabIndex={-1} className="text-heading-3 font-semibold text-ink focus:outline-none">
                 {title}
               </h2>

@@ -252,7 +252,7 @@ describe("LoginPage authentication form safety", () => {
     const bookingQuestion = screen.getByText("How do I book a court?");
     await user.click(bookingQuestion);
     expect(
-      screen.getByText(/choose a date, court, and time, then complete payment/i),
+      screen.getByText(/held for 15 minutes while you pay the club.*up to 72 hours/i),
     ).toBeInTheDocument();
   });
 
@@ -423,6 +423,30 @@ describe("LoginPage authentication form safety", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Check your inbox for a password reset link.",
     );
+  });
+
+  it("gives the same reset response for an unknown email", async () => {
+    const user = userEvent.setup();
+    authState.resetPassword.mockRejectedValue({ code: "user_not_found" });
+    renderLogin();
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    await user.type(screen.getByLabelText("Email"), "unknown@example.com");
+    await user.click(screen.getByRole("button", { name: "Send reset link" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Check your inbox for a password reset link.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("makes clear that the demo sends no reset email", async () => {
+    const user = userEvent.setup();
+    authState.demo = true;
+    renderLogin();
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    await user.type(screen.getByLabelText("Email"), "player@example.com");
+    await user.click(screen.getByRole("button", { name: "Send reset link" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/no email is sent/i);
+    expect(screen.queryByText(/check your inbox/i)).toBeNull();
   });
 
   it("returns to login when back from reset mode", async () => {

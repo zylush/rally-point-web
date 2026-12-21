@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
+import { ChevronLeft, Search } from 'lucide-react'
 import { PublicFrame as Frame } from '../components/PublicFrame'
-import { ClubCard, ClubCardsLoading } from '../components/ClubCard'
+import { ClubCard, ClubCardsLoading, FeaturedClubs } from '../components/ClubCard'
 import { ClubImage } from '../components/ClubImage'
 import { OwnersStrip } from '../components/OwnersStrip'
-import { clubContactLinks, clubGrid, pesoKeep, plural, shortClubGrid } from '../lib/clubFormat'
+import { FiltersButton } from '../components/FiltersButton'
+import { byDefaultThenName, clubContactLinks, clubGrid, featuredClubsOf, plural } from '../lib/clubFormat'
 import { CourtArt } from '../components/CourtArt'
 import { ClubLeaderboardPreviewCard } from '../components/LeaderboardView'
 import { ClubTournamentsPreviewCard } from '../components/TournamentView'
@@ -23,41 +24,37 @@ import { LoadingShapes } from '../components/Skeleton'
 import { stagger } from '../lib/motion'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
-import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
 import type { ClubLeaderboardSnapshot, CourtType, PublicClubDetail, PublicClubListing, PublicClubProfile, TournamentSummary } from '../types'
-import { courtTypeLabel, isCourtType, openingHoursLabel } from '../types'
+import { courtTypeLabel, isCourtType, openingHoursLabel, peso } from '../types'
 import { directionsUrl, mapEmbedUrl, placeLine } from '../lib/maps'
 
 const textLink = 'text-link inline-flex min-h-12 items-center gap-1 text-subtitle'
-/** Public-page buttons fill the width on phones and size to their words from small tablets up. */
-const fitButton = 'sm:w-auto! sm:px-6'
-
 /** The club page's shape (photo, summary, one location with two courts) while it loads. */
 function ClubDetailLoading() {
   return (
     <LoadingShapes label="Loading club…">
       <div className="space-y-4" aria-hidden>
-        <div className="skeleton aspect-[16/9] max-h-80 w-full rounded-[12px]!" />
+        <div className="skeleton aspect-[16/9] max-h-64 w-full rounded-[12px]!" />
         <div className="skeleton h-5 w-3/5" />
-        <div className="skeleton h-[54px] w-full rounded-[10px]! sm:w-48 lg:hidden" />
+        <div className="skeleton h-[52px] w-[144px] rounded-[10px]! sm:h-[48px] lg:hidden" />
         <div className="card p-4 space-y-3">
           <div className="space-y-2">
             <div className="skeleton h-7 w-1/2" />
             <div className="skeleton h-5 w-2/3" />
             <div className="skeleton h-5 w-2/5" />
           </div>
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <ul className="divide-y divide-line">
             {[0, 1].map((key) => (
-              <li key={key} className="overflow-hidden rounded-[10px] border border-line">
-                <div className="skeleton aspect-[16/7] rounded-none!" />
-                <div className="space-y-2 p-3">
-                  <div className="skeleton h-6 w-3/4" />
-                  <div className="skeleton h-5 w-1/2" />
+              <li key={key} className="flex items-center gap-3 py-3">
+                <div className="skeleton h-[60px] w-[88px] shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="skeleton h-6 w-1/2" />
+                  <div className="skeleton h-5 w-2/3" />
                 </div>
               </li>
             ))}
           </ul>
-          <div className="skeleton h-[54px] w-full rounded-[10px]!" />
+          <div className="skeleton h-[52px] w-48 sm:h-[48px] rounded-[10px]!" />
         </div>
       </div>
     </LoadingShapes>
@@ -72,8 +69,11 @@ function courtBookPath(clubSlug: string, venueId: string, courtId?: string) {
   return `/clubs/${clubSlug}/book?${params.toString()}`
 }
 
-/** A single browseable court card; clicking in-service courts goes straight into its booking environment. */
-function CourtCard({
+/**
+ * One court in a location's list: its picture, then its name, type and price with the Book button
+ * beside them. A sample drawing stays a small thumbnail; a club's own photos get more room.
+ */
+function CourtRow({
   clubSlug,
   venueId,
   court,
@@ -86,33 +86,32 @@ function CourtCard({
 }) {
   const target = courtBookPath(clubSlug, venueId, court.id)
   return (
-    <li className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-white">
+    <li className={`flex gap-3 py-3 last:pb-0 ${court.photos?.length ? 'max-sm:flex-col sm:items-center' : 'items-center'}`}>
       <CourtPictures court={court} />
-      <div className="flex flex-1 flex-col justify-between p-3">
-        <div>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0">
           <p className="text-subtitle font-semibold text-ink">{court.name}</p>
           <CourtTypeLine type={court.court_type} />
           {/* Courts open for booking say so with their price and Book button; only a closed court gets a label. */}
           {court.in_service ? (
             <>
-              <p className="text-subtitle font-normal text-muted">{pesoKeep(court.hourly_rate)} per hour</p>
+              <p className="text-body font-semibold text-ink">{peso(court.hourly_rate)} per hour</p>
               {court.member_rate != null && court.member_rate < court.hourly_rate ? (
-                <p className="text-subtitle font-normal text-ink">Members {pesoKeep(court.member_rate)}</p>
+                <p className="text-body text-muted">Members {peso(court.member_rate)}</p>
               ) : null}
             </>
           ) : (
-            <span className="pill pill-warn mt-2">Out of service</span>
+            <span className="pill pill-warn mt-1">Out of service</span>
           )}
         </div>
         {court.in_service && canBook ? (
           <Link
             to={target}
             aria-label={`Book ${court.name}`}
-            className="btn-compact mt-3 w-full"
+            className="btn-compact"
           >
-            {/* The card already names the court, so the button just says Book. */}
-            <span>Book</span>
-            <ChevronRight size={18} className="shrink-0" aria-hidden />
+            {/* The row already names the court, so the button just says Book. */}
+            Book
           </Link>
         ) : null}
       </div>
@@ -123,19 +122,19 @@ function CourtCard({
 /** "Indoor" or "Outdoor" under a court's name; nothing when the club has not set it. */
 function CourtTypeLine({ type }: { type: CourtType | null | undefined }) {
   const label = courtTypeLabel(type)
-  return label ? <p className="text-subtitle font-normal text-muted">{label}</p> : null
+  return label ? <p className="text-body text-muted">{label}</p> : null
 }
 
 /** A court's photos, swipeable when there are several; a sample drawing when there are none. */
 function CourtPictures({ court }: { court: PublicCourt }) {
   const photos = court.photos ?? []
   if (photos.length === 0) {
-    // The drawing is a stand-in, so it stays shorter than a real photo.
-    return <CourtArt seed={court.id} muted={!court.in_service} className="aspect-[16/7]" />
+    // The drawing is a stand-in, so it stays much smaller than a real photo.
+    return <CourtArt seed={court.id} muted={!court.in_service} className="court-thumb h-[60px] w-[88px] shrink-0 rounded-[8px]" />
   }
   const several = photos.length > 1
   return (
-    <div className={`relative ${court.in_service ? '' : 'grayscale opacity-70'}`}>
+    <div className={`relative w-full shrink-0 overflow-hidden rounded-[10px] sm:w-[220px] ${court.in_service ? '' : 'grayscale opacity-70'}`}>
       <div
         className="flex aspect-[16/10] snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] focus-visible:outline focus-visible:outline-3 focus-visible:outline-brand-700"
         {...(several ? { role: 'region', tabIndex: 0, 'aria-label': `Photos of ${court.name}. Swipe or use the arrow keys to see more.` } : {})}
@@ -155,15 +154,8 @@ function CourtPictures({ court }: { court: PublicCourt }) {
   )
 }
 
-/** Default club first, then alphabetical. */
-function byDefaultThenName(a: PublicClubListing, b: PublicClubListing) {
-  if (a.slug === DEFAULT_CLUB_SLUG && b.slug !== DEFAULT_CLUB_SLUG) return -1
-  if (b.slug === DEFAULT_CLUB_SLUG && a.slug !== DEFAULT_CLUB_SLUG) return 1
-  return a.name.localeCompare(b.name)
-}
-
 const COURT_TYPE_FILTERS: { value: '' | CourtType; label: string }[] = [
-  { value: '', label: 'All' },
+  { value: '', label: 'All courts' },
   { value: 'indoor', label: 'Indoor' },
   { value: 'outdoor', label: 'Outdoor' },
 ]
@@ -180,14 +172,16 @@ function hasCourtType(club: PublicClubListing, type: CourtType) {
  */
 export function ClubDirectory() {
   const [clubs, setClubs] = useState<PublicClubListing[] | null>(null)
-  const [featuredClub, setFeaturedClub] = useState<PublicClubDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  // Phones only: whether the city and court type filters show under the search.
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const query = searchParams.get('q') ?? ''
   const city = searchParams.get('city') ?? ''
   const typeParam = searchParams.get('type')
   const courtType: '' | CourtType = isCourtType(typeParam) ? typeParam : ''
+  const filtersInUse = (city ? 1 : 0) + (courtType ? 1 : 0)
 
   const setFilter = useCallback((name: 'q' | 'city' | 'type', value: string) => {
     setSearchParams((current) => {
@@ -221,17 +215,6 @@ export function ClubDirectory() {
       .catch((e) => {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load clubs')
       })
-    if (typeof api.publicClubDetail === 'function') {
-      api.publicClubDetail(DEFAULT_CLUB_SLUG)
-        .then((detail) => {
-          if (!cancelled && detail?.slug === DEFAULT_CLUB_SLUG) {
-            setFeaturedClub(detail)
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setFeaturedClub(null)
-        })
-    }
     return () => { cancelled = true }
   }, [reloadKey])
 
@@ -240,6 +223,7 @@ export function ClubDirectory() {
     [clubs],
   )
   const orderedClubs = useMemo(() => (clubs ? clubs.slice().sort(byDefaultThenName) : []), [clubs])
+  const featuredClubs = useMemo(() => featuredClubsOf(clubs ?? []), [clubs])
   // The type choice appears once any club has said which of its courts are indoor or outdoor
   // (or a shared link already picked one, so it can be changed back).
   const showTypeFilter = Boolean(courtType) || (clubs ?? []).some((club) => club.indoor_courts > 0 || club.outdoor_courts > 0)
@@ -250,9 +234,11 @@ export function ClubDirectory() {
     const matchesQuery = !q || [club.name, club.address, ...club.cities].some((field) => field?.toLowerCase().includes(q))
     return matchesQuery && (!city || club.cities.includes(city)) && (!courtType || hasCourtType(club, courtType))
   })
-  // One or two clubs share their row with the owners tile instead of leaving a column empty.
-  const short = shortClubGrid(shown.length)
-  const clubItems = shown.map((club, index) => (
+  // The superadmin's featured clubs lead the full list, each shown once. A search or filter drops
+  // the featured section, so its results always hold every club that matches.
+  const featured = filtering ? [] : featuredClubs
+  const listed = filtering ? shown : shown.filter((club) => !featured.includes(club))
+  const clubItems = listed.map((club, index) => (
     <li key={club.slug} className="enter-rise" style={stagger(index)}>
       <ClubCard club={club} />
     </li>
@@ -263,10 +249,15 @@ export function ClubDirectory() {
       title="Find a court"
       subtitle="Pickleball clubs you can book online."
     >
-      {/* The same columns as the club cards below, so the search lines up with them. */}
-      <div role="search" aria-label="Search clubs" className={clubGrid}>
-        <div className="lg:col-span-2">
-          <label className="label" htmlFor="club-search">Search</label>
+      {/*
+        * Phones: the search and a Filters button that opens the city and court type below them.
+        * Wider: one compact bar. The labels are for screen readers; the placeholder, "All cities"
+        * and "All courts" say the same on screen. The filters box stays in the page when closed,
+        * hidden by CSS on phones only, so wider screens always show it.
+        */}
+      <div role="search" aria-label="Search clubs" className="filter-bar flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="min-w-0 flex-1 sm:basis-48">
+          <label className="sr-only" htmlFor="club-search">Search</label>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" size={18} aria-hidden />
             <input
@@ -275,23 +266,28 @@ export function ClubDirectory() {
               className="input input-with-icon"
               value={query}
               onChange={(event) => setFilter('q', event.target.value)}
-              placeholder="Club name or city"
+              placeholder="Club or city"
               autoComplete="off"
             />
           </div>
         </div>
-        <div>
-          <label className="label" htmlFor="club-city">City</label>
-          <select id="club-city" className="input" value={city} onChange={(event) => setFilter('city', event.target.value)}>
-            <option value="">All cities</option>
-            {cities.map((name) => <option key={name} value={name}>{name}</option>)}
-            {city && clubs && !cities.includes(city) ? <option value={city}>{city}</option> : null}
-          </select>
-        </div>
-        {showTypeFilter ? (
-          <div className="sm:col-span-2 lg:col-span-3" role="group" aria-labelledby="club-type-label">
-            <p id="club-type-label" className="label">Indoor or outdoor</p>
-            <div className="segmented">
+        <FiltersButton
+          open={filtersOpen}
+          count={filtersInUse}
+          controls="club-filters"
+          onToggle={() => setFiltersOpen((open) => !open)}
+        />
+        <div id="club-filters" className={`grid basis-full gap-2 sm:contents ${filtersOpen ? '' : 'max-sm:hidden'}`}>
+          <div className="sm:w-48 sm:flex-none">
+            <label className="sr-only" htmlFor="club-city">City</label>
+            <select id="club-city" className="input" value={city} onChange={(event) => setFilter('city', event.target.value)}>
+              <option value="">All cities</option>
+              {cities.map((name) => <option key={name} value={name}>{name}</option>)}
+              {city && clubs && !cities.includes(city) ? <option value={city}>{city}</option> : null}
+            </select>
+          </div>
+          {showTypeFilter ? (
+            <div role="group" aria-label="Indoor or outdoor" className="segmented sm:flex-none">
               {COURT_TYPE_FILTERS.map((option) => (
                 <button
                   key={option.value || 'all'}
@@ -303,8 +299,8 @@ export function ClubDirectory() {
                 </button>
               ))}
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
 
       {error ? (
@@ -314,54 +310,9 @@ export function ClubDirectory() {
             {error !== 'Could not load clubs' ? <p className="text-body">{error}</p> : null}
             <p className="text-body">Check your connection and try again.</p>
           </div>
-          <button type="button" onClick={loadDirectory} className={`btn-secondary ${fitButton}`}>
+          <button type="button" onClick={loadDirectory} className="btn-secondary">
             Try again
           </button>
-        </section>
-      ) : null}
-
-      {!query.trim() && !city && !courtType && featuredClub ? (
-        <section
-          aria-label={`${featuredClub.name} court environment`}
-          className="card p-4 space-y-3 sm:p-5"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="text-caption font-semibold text-brand-800">Featured court environment</p>
-              <h2 className="text-heading-3 font-semibold text-ink">{featuredClub.name}</h2>
-              {featuredClub.city ? (
-                <p className="text-caption text-ink-muted">{featuredClub.city}</p>
-              ) : null}
-            </div>
-            <Link
-              to={`/clubs/${featuredClub.slug}`}
-              className="btn-outline min-h-[38px] px-3 py-1.5 text-caption"
-            >
-              Full club profile
-            </Link>
-          </div>
-          <div className="space-y-3">
-            {featuredClub.venues.map((venue) => (
-              <div key={venue.id} className="space-y-2">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="text-body font-semibold text-ink">{venue.name}</p>
-                  <p className="text-caption text-ink-muted">
-                    Choose a court to select date, time, and payment
-                  </p>
-                </div>
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {venue.courts.map((court) => (
-                    <CourtCard
-                      key={court.id}
-                      clubSlug={featuredClub.slug}
-                      venueId={venue.id}
-                      court={court}
-                    />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
         </section>
       ) : null}
 
@@ -379,27 +330,26 @@ export function ClubDirectory() {
                 : 'No clubs are taking bookings yet.'}
           </p>
           {shown.length === 0 && filtering ? (
-            <button type="button" onClick={clearFilters} className={`btn-secondary ${fitButton}`}>
+            <button type="button" onClick={clearFilters} className="btn-secondary">
               Clear search
             </button>
           ) : null}
         </div>
       ) : null}
 
-      {/* Keyed by city and type so picking one replays the entrance; typing a search does not. */}
-      {shown.length && short ? (
-        <div key={`${city || 'all'}:${courtType || 'all'}`} className={clubGrid}>
-          <ul className={short.list}>{clubItems}</ul>
-          <OwnersStrip className={short.tile} />
-        </div>
-      ) : (
-        <>
-          {shown.length ? <ul key={`${city || 'all'}:${courtType || 'all'}`} className={clubGrid}>{clubItems}</ul> : null}
-          <div className="pt-4">
-            <OwnersStrip />
-          </div>
-        </>
-      )}
+      <FeaturedClubs clubs={featured} />
+
+      {listed.length ? (
+        <section aria-label={featured.length ? undefined : 'Clubs'} aria-labelledby={featured.length ? 'more-clubs' : undefined} className="space-y-2">
+          {featured.length ? <h2 id="more-clubs" className="text-heading-3 font-semibold text-ink">More clubs</h2> : null}
+          {/* Keyed by city and type so picking one replays the entrance; typing a search does not. */}
+          <ul key={`${city || 'all'}:${courtType || 'all'}`} className={listed.length < 3 ? 'grid grid-cols-1 gap-4 sm:grid-cols-2' : clubGrid}>{clubItems}</ul>
+        </section>
+      ) : null}
+
+      <div className="pt-2">
+        <OwnersStrip />
+      </div>
     </Frame>
   )
 }
@@ -423,7 +373,7 @@ function ClubSideCard({
   const several = club.venues.length > 1
   const wideOnly = 'hidden lg:block'
   return (
-    <aside aria-label="Booking summary" className="card p-5 space-y-4 lg:sticky lg:top-20">
+    <aside aria-label="Booking summary" className="card p-4 space-y-3 lg:sticky lg:top-20">
       {club.venues.length ? (
         <div className={wideOnly}>
           <h2 className="text-subtitle font-semibold text-ink">Hours today</h2>
@@ -439,14 +389,14 @@ function ClubSideCard({
       {fromRate != null ? (
         <div className={wideOnly}>
           <h2 className="text-subtitle font-semibold text-ink">Price</h2>
-          <p className="text-subtitle text-muted">From {pesoKeep(fromRate)} per hour</p>
+          <p className="text-subtitle text-muted">From {peso(fromRate)} per hour</p>
         </div>
       ) : null}
       {bookPath ? (
         // Phones already have this button under the club's facts, just above this card.
         <Link to={bookPath} className="btn-primary hidden! lg:inline-flex!">Book a court</Link>
       ) : null}
-      <p className={`${wideOnly} text-subtitle text-muted`}>You pay the club by GCash. Staff confirm your booking.</p>
+      <p className={`${wideOnly} text-subtitle text-muted`}>You pay the club directly online. Staff confirm your booking.</p>
       <ClubContactLinks profile={info} title="Contact" />
     </aside>
   )
@@ -498,7 +448,7 @@ export function ClubDetailPage() {
       <Frame title="We could not load this club" back={back}>
         <section role="alert" className="notice notice-error space-y-3">
           <p className="text-subtitle">{loadError}</p>
-          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className={`btn-secondary ${fitButton}`}>
+          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="btn-secondary">
             Try again
           </button>
         </section>
@@ -510,7 +460,7 @@ export function ClubDetailPage() {
     return (
       <Frame title="This club is not taking bookings">
         <p className="text-subtitle text-muted">Check the link, or pick another club from the list.</p>
-        <Link to="/clubs" className={`btn-secondary ${fitButton}`}>See all clubs</Link>
+        <Link to="/clubs" className="btn-secondary">See all clubs</Link>
       </Frame>
     )
   }
@@ -527,13 +477,12 @@ export function ClubDetailPage() {
   const fromRate = openRates.length ? Math.min(...openRates) : null
   const bookVenue = club.venues.find((venue) => venue.courts.some((court) => court.in_service))
   const bookPath = canBook && bookVenue ? courtBookPath(club.slug, bookVenue.id) : null
-  // With several locations, each location card has its own directions link instead.
-  const clubDirections = club.venues.length === 1 ? directionsUrl(club.venues[0]) : null
   // Location covers first, then court photos; ClubImage falls back to a labelled sample.
   const heroPhotos = [
     ...club.venues.map((venue) => venue.cover_photo),
     ...courts.flatMap((court) => court.photos ?? []),
   ]
+  const heroPhoto = heroPhotos.find(Boolean)
 
   const cannotBookNotice = isClubStaff ? (
     <p className="notice text-subtitle" role="note">Staff accounts cannot book online. Log in with a player account to book.</p>
@@ -542,7 +491,7 @@ export function ClubDetailPage() {
   ) : null
 
   return (
-    <Frame title={club.name} subtitle={placeLine(club) || undefined} back={back}>
+    <Frame title={club.name} subtitle={placeLine(club) || undefined} back={back} logoUrl={club.logo_url}>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-x-8">
         <div className="space-y-4 lg:col-start-1">
@@ -553,24 +502,17 @@ export function ClubDetailPage() {
             kind="club"
             priority
             sizes="(min-width: 1024px) 66vw, 100vw"
-            className="enter-rise block aspect-[16/9] max-h-80 w-full overflow-hidden rounded-[12px]"
+            className="enter-rise block aspect-[16/9] max-h-64 w-full overflow-hidden rounded-[12px]"
           />
 
           <p className="text-subtitle font-normal text-muted">
             {plural(club.venues.length, 'location')} · {plural(courts.length, 'court')}
-            {fromRate != null ? ` · From ${pesoKeep(fromRate)} per hour` : ''}
+            {fromRate != null ? ` · From ${peso(fromRate)} per hour` : ''}
           </p>
 
           {hasCourts ? (
             <>
-              {bookPath || clubDirections ? (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  {bookPath ? <Link to={bookPath} className={`btn-primary ${fitButton} lg:hidden!`}>Book a court</Link> : null}
-                  {clubDirections ? (
-                    <a className={textLink} href={clubDirections} target="_blank" rel="noopener noreferrer">Get directions</a>
-                  ) : null}
-                </div>
-              ) : null}
+              {bookPath ? <Link to={bookPath} className="btn-primary lg:hidden!">Book a court</Link> : null}
               {cannotBookNotice}
             </>
           ) : (
@@ -596,24 +538,25 @@ export function ClubDetailPage() {
             const directions = directionsUrl(venue)
             const mapUrl = mapEmbedUrl(venue)
             return (
-              <section key={venue.id} className="enter-rise card p-4 space-y-3 sm:p-5" style={stagger(venueIndex + 1)} aria-labelledby={`venue-${venue.id}`}>
-                {venue.cover_photo ? (
-                  <Photo src={venue.cover_photo} alt={`Cover photo of ${venue.name}`} className="block aspect-[16/9] max-h-64 w-full rounded-[10px]" lazy />
+              <section key={venue.id} className="enter-rise card p-4 space-y-2" style={stagger(venueIndex + 1)} aria-labelledby={`venue-${venue.id}`}>
+                {/* The club picture above is usually the first location's cover; it is not shown twice. */}
+                {venue.cover_photo && venue.cover_photo !== heroPhoto ? (
+                  <Photo src={venue.cover_photo} alt={`Cover photo of ${venue.name}`} className="block aspect-[16/9] max-h-48 w-full rounded-[10px]" lazy />
                 ) : null}
                 <div>
                   <h2 id={`venue-${venue.id}`} className="text-heading-3 font-semibold text-ink">{venue.name}</h2>
-                  {venuePlace ? <p className="text-subtitle font-normal text-muted">{venuePlace}</p> : null}
-                  <p className="text-subtitle font-normal text-muted">{openingHoursLabel(venue.open_hour, venue.close_hour)}</p>
+                  {venuePlace ? <p className="text-body text-muted">{venuePlace}</p> : null}
+                  <p className="text-body text-muted">{openingHoursLabel(venue.open_hour, venue.close_hour)}</p>
                   {directions ? (
                     <a className={textLink} href={directions} target="_blank" rel="noopener noreferrer">Get directions</a>
                   ) : null}
                 </div>
 
-                <h3 className="text-title font-semibold text-ink">Courts</h3>
+                <h3 className="text-subtitle font-semibold text-ink">Courts</h3>
                 {venue.courts.length === 0 ? <p className="text-subtitle text-muted">No courts listed yet.</p> : (
-                  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <ul className="divide-y divide-line">
                     {venue.courts.map((court) => (
-                      <CourtCard
+                      <CourtRow
                         key={court.id}
                         clubSlug={club.slug}
                         venueId={venue.id}
@@ -637,7 +580,7 @@ export function ClubDetailPage() {
                 {canBook && venue.courts.length > 0 ? (
                   <button
                     type="button"
-                    className={`btn-primary ${fitButton}`}
+                    className="btn-secondary"
                     disabled={!bookable}
                     // Short on screen; the full name tells screen readers which location it books.
                     aria-label={bookable ? `Book a court here at ${venue.name}` : undefined}

@@ -46,7 +46,8 @@ with paused_tables(name) as (
            where has_table_privilege(r.name, format('public.%I', t.name), 'INSERT, UPDATE, DELETE, TRUNCATE'))
          and not exists (
            select 1 from paused_functions f, api_roles r
-           where has_function_privilege(r.name, to_regprocedure(f.signature), 'EXECUTE')),
+           where has_function_privilege(r.name, to_regprocedure(f.signature), 'EXECUTE')
+             and not (r.name = 'authenticated' and f.signature in ('public.create_desk_rental(uuid, uuid, uuid, uuid, text, integer)', 'public.add_member_to_session(uuid, uuid)', 'public.extend_desk_session(uuid, integer)', 'public.end_desk_session(uuid)'))),
          'no API role can write paused tables or run paused booking functions'
   union all
   select 3, 'photo_records_admin_read_only', true,

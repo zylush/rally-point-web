@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { SuperadminBookings } from './SuperadminBookings'
+import { SuperadminLeaderboard } from './SuperadminLeaderboard'
+import { SuperadminOpenPlay } from './SuperadminOpenPlay'
+import { SuperadminTournaments } from './SuperadminTournaments'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  ArrowDown,
+  ArrowUp,
   Building2,
   ChevronDown,
   Clock3,
@@ -13,17 +19,20 @@ import {
   ReceiptText,
   RefreshCw,
   Search,
+  Star,
   TrendingUp,
   TriangleAlert,
-  Users,
+  X,
 } from 'lucide-react'
-import { AppHeader, AppShell, LoadingBlock, SignOutButton } from '../components/Shell'
+import { AppHeader, AppShell, ClubBadge, LoadingBlock, SignOutButton } from '../components/Shell'
+import { PickPhotos } from './AdminPhotos'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
-import { AttentionList, Section, SortableTable, StatCard, UpdatedStamp } from '../components/dashboard'
+import { AttentionList, FigureGrid, FigureGridLoading, Section, SortableTable, StatCard, UpdatedStamp } from '../components/dashboard'
 import { PlatformAnalyticsView } from './SuperadminAnalytics'
+import { SuperadminFeeBills } from './SuperadminFeeBills'
 import type { PlatformAnalytics } from '../lib/analytics'
 import { api, summarizePlatform } from '../lib/api'
-import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
+import { DEFAULT_CLUB_SLUG, MAX_FEATURED_CLUBS } from '../lib/tenant'
 import { callDayLabel, ownerCallTimeLabel } from '../lib/ownerRequests'
 import type {
   ClubOwnerInvite,
@@ -40,7 +49,17 @@ import type {
 } from '../types'
 import { DEFAULT_BOOKING_FEE, fmtDate, fmtDateTime, fmtTime, peso } from '../types'
 
-export type SuperadminSection = 'overview' | 'analytics' | 'clubs' | 'ledger' | 'requests'
+export type SuperadminSection =
+  | 'overview'
+  | 'analytics'
+  | 'clubs'
+  | 'ledger'
+  | 'fees'
+  | 'bookings'
+  | 'open'
+  | 'tournaments'
+  | 'leaderboard'
+  | 'requests'
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
 
@@ -51,9 +70,9 @@ const statusLabel: Record<ClubStatus, string> = {
 }
 
 const statusStyle: Record<ClubStatus, string> = {
-  provisioning: 'bg-amber-100 text-amber-900',
-  active: 'bg-emerald-100 text-emerald-900',
-  suspended: 'bg-slate-200 text-slate-800',
+  provisioning: 'pill-warn',
+  active: 'pill-ok',
+  suspended: 'pill-muted',
 }
 
 const sectionTitle: Record<SuperadminSection, string> = {
@@ -61,6 +80,11 @@ const sectionTitle: Record<SuperadminSection, string> = {
   analytics: 'Platform analytics',
   clubs: 'Clubs',
   ledger: 'Fee ledger',
+  fees: 'Fee bills',
+  bookings: 'Club bookings',
+  open: 'Club open play',
+  tournaments: 'Club tournaments',
+  leaderboard: 'Club leaderboard',
   requests: 'Owner requests',
 }
 
@@ -81,6 +105,8 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
   const [ledger, setLedger] = useState<PlatformCommission[]>([])
   const [actions, setActions] = useState<PlatformAction[]>([])
   const [supportSessions, setSupportSessions] = useState<SupportSession[]>([])
+  // Featured club ids in order. Null when they could not load; the rest of the portal still works.
+  const [featured, setFeatured] = useState<string[] | null>(null)
   const [ledgerClub, setLedgerClub] = useState('')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -93,20 +119,24 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
   // The last 30 days against the 30 before, for the overview cards. Null hides the trends.
   const [recent, setRecent] = useState<PlatformAnalytics | null>(null)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
-  // Changing it remounts the analytics view, so Refresh reloads its figures too.
+  // Changing it reloads the analytics and fee bill figures too.
   const [refreshKey, setRefreshKey] = useState(0)
 
   const load = useCallback(async () => {
     try {
-      const [clubRows, ledgerRows, actionRows, sessionRows, requestRows, recentFigures] = await Promise.all([
+      const [clubRows, ledgerRows, actionRows, sessionRows, requestRows, recentFigures, logoLinks, featuredIds] = await Promise.all([
         api.platformClubs(),
         api.platformLedger(ledgerClub || null, 200),
         api.platformRecentActions(20),
         api.mySupportSessions(),
         api.platformOwnerCallRequests().catch(() => null),
         section === 'overview' ? Promise.resolve().then(() => api.platformAnalytics(30)).catch(() => null) : Promise.resolve(null),
+        // Logos are extra: the club list still shows, with initials, if they cannot load.
+        Promise.resolve().then(() => api.clubLogoLinks()).catch(() => ({} as Record<string, string>)),
+        Promise.resolve().then(() => api.platformFeaturedClubs()).catch(() => null),
       ])
-      setClubs(clubRows)
+      setClubs(clubRows.map((club) => ({ ...club, logo_url: logoLinks[club.slug] ?? null })))
+      setFeatured(featuredIds)
       setLedger(ledgerRows)
       setActions(actionRows)
       setSupportSessions(sessionRows)
@@ -153,7 +183,7 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="btn-compact min-w-12 px-3 sm:px-4"
+              className="btn-compact min-w-12"
               onClick={() => {
                 setRefreshing(true)
                 setRefreshKey((key) => key + 1)
@@ -172,6 +202,14 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
       />
 
       <main className="safe-bottom app-content-rail space-y-4 px-4 pt-4">
+        {section === 'overview' ? (
+          <div className="flex flex-wrap gap-2 md:hidden!">
+            <Link to="/superadmin/bookings" className="btn-secondary">Bookings</Link>
+            <Link to="/superadmin/open" className="btn-secondary">Open Play</Link>
+            <Link to="/superadmin/tournaments" className="btn-secondary">Tournaments</Link>
+            <Link to="/superadmin/leaderboard" className="btn-secondary">Leaderboard</Link>
+          </div>
+        ) : null}
         {notice ? (
           <p
             role={notice.tone === 'error' ? 'alert' : 'status'}
@@ -184,7 +222,17 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
         ) : null}
 
         {section === 'analytics' ? (
-          <PlatformAnalyticsView key={refreshKey} />
+          <PlatformAnalyticsView refreshKey={refreshKey} />
+        ) : section === 'fees' ? (
+          <SuperadminFeeBills refreshKey={refreshKey} />
+        ) : section === 'bookings' ? (
+          <SuperadminBookings key={refreshKey} />
+        ) : section === 'open' ? (
+          <SuperadminOpenPlay key={refreshKey} />
+        ) : section === 'tournaments' ? (
+          <SuperadminTournaments key={refreshKey} />
+        ) : section === 'leaderboard' ? (
+          <SuperadminLeaderboard key={refreshKey} />
         ) : loading ? (
           section === 'overview' ? (
             <OverviewLoading />
@@ -204,6 +252,7 @@ export function SuperadminPage({ section = 'overview' }: { section?: SuperadminS
         ) : section === 'clubs' ? (
           <ClubDirectory
             clubs={clubs}
+            featured={featured}
             openSession={supportSessions.find((session) => session.is_open) ?? null}
             createdSlug={createdSlug}
             onSetUp={() => setSetupDraft(emptyDraft())}
@@ -261,17 +310,7 @@ function OverviewLoading() {
   return (
     <LoadingShapes label="Loading platform overview…">
       <div className="space-y-4" aria-hidden>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((key) => (
-            <div key={key} className="card p-4">
-              <SkeletonBlock className="h-[22px] w-[22px] rounded-md!" />
-              <SkeletonLine className="mt-2 w-4/5" />
-              <div className="flex h-8 items-center">
-                <div className="skeleton h-6 w-3/5" />
-              </div>
-            </div>
-          ))}
-        </div>
+        <FigureGridLoading cards={[true, true, false, false]} chart />
         <div>
           <SkeletonLine className="w-full" />
           <SkeletonLine className="w-2/3" />
@@ -326,7 +365,7 @@ function Overview({
   const inSetup = clubs.filter((club) => club.status === 'provisioning')
   const suspended = clubs.filter((club) => club.status === 'suspended')
   const recentByClub = new Map((recent?.top_clubs ?? []).map((club) => [club.club_id, club]))
-  const last30 = 'last 30 days vs the 30 before'
+  const last30 = 'vs the 30 days before'
   const attention = [
     newRequests > 0
       ? {
@@ -360,13 +399,14 @@ function Overview({
   ].filter((item): item is NonNullable<typeof item> => item !== null)
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="enter-rise flex justify-end">
         <UpdatedStamp at={updatedAt} />
       </div>
-      <section aria-label="Platform totals" className="enter-rise grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <FigureGrid label="Platform totals" className="enter-rise">
         <StatCard
-          label="Commission revenue"
+          label="Platform fees recorded"
+          wide
           value={peso(stats.totalCommissionsEarned)}
           icon={Coins}
           tone="ok"
@@ -378,6 +418,7 @@ function Overview({
         />
         <StatCard
           label="Court charges recorded"
+          wide
           value={peso(stats.totalGrossVolume)}
           icon={TrendingUp}
           sub={recent ? `${peso(recent.current.gross)} in the last 30 days` : 'All time'}
@@ -397,18 +438,18 @@ function Overview({
         <StatCard
           label="Ledger entries"
           value={stats.totalEntriesCount.toLocaleString('en-PH')}
-          icon={Users}
+          icon={ReceiptText}
           tone="muted"
-          sub="All time"
+          sub={recent ? `${recent.current.lines.toLocaleString('en-PH')} in the last 30 days` : 'All time'}
           current={recent?.current.lines}
           previous={recent?.previous.lines}
           compareLabel={last30}
           to="/superadmin/ledger"
         />
-      </section>
+      </FigureGrid>
       <RecordedNote />
 
-      <div className="grid gap-5 lg:grid-cols-[2fr_3fr]">
+      <div className="grid items-start gap-4 lg:grid-cols-[2fr_3fr]">
         <Section title="Needs attention" icon={Clock3} id="platform-attention">
           <AttentionList items={attention} empty="Nothing needs you right now." />
         </Section>
@@ -417,11 +458,11 @@ function Overview({
           {actions.length === 0 ? (
             <p className="text-body text-slate-600">No platform actions yet.</p>
           ) : (
-            <ul className="divide-y divide-line">
+            <ul className="-my-2 divide-y divide-line">
               {actions.slice(0, 8).map((action) => (
-                <li key={action.id} className="py-2.5 text-body text-slate-700">
+                <li key={action.id} className="py-2 text-body text-slate-700">
                   <span className="font-semibold text-slate-900">{describeAction(action)}</span>
-                  <span className="block text-caption text-slate-500">
+                  <span className="block text-status text-muted">
                     {action.actor_email ?? 'System'} · {fmtDateTime(action.created_at)}
                   </span>
                 </li>
@@ -497,7 +538,7 @@ function describeAction(action: PlatformAction) {
     case 'club.status':
       return `${club} is now ${statusLabel[to as ClubStatus] ?? to}`
     case 'club.booking_fee':
-      return `${club} booking fee set to ${to === '' ? '—' : peso(Number(to))}`
+      return `${club} fee per online booking set to ${to === '' ? '—' : peso(Number(to))}`
     case 'club.commission_rate':
       // Recorded before the flat booking fee.
       return `${club} commission set to ${to}%`
@@ -505,6 +546,12 @@ function describeAction(action: PlatformAction) {
       return `Added an admin to ${club}`
     case 'club.admin_revoke':
       return `Removed an admin from ${club}`
+    case 'club.feature':
+      return `Featured ${club}`
+    case 'club.unfeature':
+      return `Removed ${club} from the featured clubs`
+    case 'club.feature_move':
+      return `Moved ${club} to number ${to} in the featured clubs`
     case 'club.owner_invite':
       return `Invited the owner of ${club}`
     case 'club.owner_invite_cancel':
@@ -523,6 +570,66 @@ function describeAction(action: PlatformAction) {
       return 'Granted platform access'
     case 'platform_role.delete':
       return 'Removed platform access'
+    case 'open_play.create':
+      return `Created an open play session at ${club}`
+    case 'tournament.create':
+      return `Created a tournament at ${club}`
+    case 'tournament.event_create':
+      return `Created a tournament event at ${club}`
+    case 'tournament.event_update':
+      return `Updated a tournament event at ${club}`
+    case 'tournament.division_add':
+      return `Added a tournament division at ${club}`
+    case 'tournament.players_set':
+      return `Updated tournament players at ${club}`
+    case 'tournament.guest_add':
+      return `Added a tournament guest at ${club}`
+    case 'tournament.entry_remove':
+      return `Removed a tournament player at ${club}`
+    case 'tournament.team_upsert':
+      return `Updated a tournament team at ${club}`
+    case 'tournament.team_remove':
+      return `Removed a tournament team at ${club}`
+    case 'tournament.seeds_reorder':
+      return `Updated tournament seed order at ${club}`
+    case 'tournament.seeds_shuffle':
+      return `Shuffled tournament seeds at ${club}`
+    case 'tournament.draw_generate':
+      return `Generated a tournament draw at ${club}`
+    case 'tournament.start':
+      return `Started a tournament at ${club}`
+    case 'tournament.pools_advance':
+      return `Advanced pools to knockout at ${club}`
+    case 'tournament.swiss_next_round':
+      return `Generated next Swiss round at ${club}`
+    case 'tournament.complete':
+      return `Marked a tournament complete at ${club}`
+    case 'tournament.cancel':
+      return `Cancelled a tournament at ${club}`
+    case 'tournament.scorer_set':
+      return `Updated tournament scorer access at ${club}`
+    case 'tournament.queue_player_toggle':
+      return `Updated tournament queue player status at ${club}`
+    case 'tournament.player_substitute':
+      return `Substituted a tournament player at ${club}`
+    case 'tournament.teams_swap':
+      return `Swapped tournament match teams at ${club}`
+    case 'tournament.team_walkover':
+      return `Recorded a tournament walkover at ${club}`
+    case 'tournament.registration_settings':
+      return `Updated tournament registration settings at ${club}`
+    case 'tournament.registration_decide':
+      return `Reviewed a tournament registration at ${club}`
+    case 'tournament.free_agents_pair':
+      return `Paired tournament free agents at ${club}`
+    case 'tournament.match_operate':
+      return `Updated a tournament match or live score at ${club}`
+    case 'leaderboard.match_record':
+      return `Recorded a match on the leaderboard at ${club}`
+    case 'leaderboard.match_void':
+      return `Voided a leaderboard match at ${club}`
+    case 'leaderboard.scorer_set':
+      return `Updated leaderboard scorer access at ${club}`
     default:
       return action.action
   }
@@ -530,7 +637,7 @@ function describeAction(action: PlatformAction) {
 
 function StatusBadge({ status }: { status: ClubStatus }) {
   return (
-    <span className={`inline-block rounded-full px-2.5 py-0.5 text-caption font-bold ${statusStyle[status]}`}>
+    <span className={`pill whitespace-nowrap ${statusStyle[status]}`}>
       {statusLabel[status]}
     </span>
   )
@@ -554,7 +661,7 @@ const clubFilters: { value: Exclude<ClubFilter, 'needs-admin'>; label: string }[
 const clubSorts: { value: ClubSort; label: string }[] = [
   { value: 'name', label: 'Name (A to Z)' },
   { value: 'newest', label: 'Newest first' },
-  { value: 'commission', label: 'Commission revenue' },
+  { value: 'commission', label: 'Platform fees recorded' },
   { value: 'members', label: 'Most members' },
   { value: 'courts', label: 'Most courts' },
 ]
@@ -598,12 +705,15 @@ function isClubFilter(value: string | null): value is ClubFilter {
  */
 function ClubDirectory({
   clubs,
+  featured,
   openSession,
   createdSlug,
   onSetUp,
   run,
 }: {
   clubs: PlatformClub[]
+  /** Featured club ids in order; null when they could not load. */
+  featured: string[] | null
   openSession: SupportSession | null
   /** The link name of a club just set up here, opened so its admin can be added at once. */
   createdSlug: string | null
@@ -690,10 +800,12 @@ function ClubDirectory({
         <p className="min-w-0 flex-1 text-body text-slate-600">
           New clubs start in setup and stay hidden from players until you activate them.
         </p>
-        <button type="button" className="btn-primary min-h-12 sm:w-auto!" onClick={onSetUp}>
+        <button type="button" className="btn-primary" onClick={onSetUp}>
           <Plus size={18} aria-hidden /> Set up a club
         </button>
       </div>
+
+      <FeaturedClubsPanel clubs={clubs} featured={featured} run={run} />
 
       <section className="card min-w-0" aria-label="All clubs">
         <div className="space-y-3 border-b border-line p-4">
@@ -734,7 +846,7 @@ function ClubDirectory({
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-            <div role="group" aria-label="Show clubs" className="flex flex-wrap gap-1.5 sm:gap-2">
+            <div role="group" aria-label="Show clubs" className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
               {clubFilters.map((option) => (
                 <FilterChip
                   key={option.value}
@@ -785,14 +897,14 @@ function ClubDirectory({
           <>
             <div
               aria-hidden
-              className={`hidden border-b border-line px-4 py-2 text-status font-semibold text-muted lg:grid ${clubRowGrid}`}
+              className={`hidden items-end border-b border-line px-4 py-2 text-status font-semibold text-muted lg:grid ${clubRowGrid}`}
             >
               <span>Club</span>
               <span>Status</span>
               <span className="text-right">Courts</span>
               <span className="text-right">Members</span>
-              <span className="text-right">Fee per booking</span>
-              <span className="text-right">Commission revenue</span>
+              <span className="text-right">Fee per online booking</span>
+              <span className="text-right">Platform fees recorded</span>
               <span />
             </div>
             <ul className="divide-y divide-line">
@@ -800,6 +912,7 @@ function ClubDirectory({
                 <ClubRow
                   key={club.club_id}
                   club={club}
+                  featured={featured}
                   expanded={expandedId === club.club_id}
                   supportSession={openSession?.club_id === club.club_id ? openSession : null}
                   onToggle={(row) => toggle(club.club_id, row)}
@@ -830,6 +943,114 @@ function ClubDirectory({
   )
 }
 
+/**
+ * The clubs players see first on Find a court and the home page, in order. Clubs are added from
+ * their own row in the list below; here they are put in order or taken out.
+ */
+function FeaturedClubsPanel({ clubs, featured, run }: { clubs: PlatformClub[]; featured: string[] | null; run: Run }) {
+  const [busy, setBusy] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const rows = (featured ?? []).map((id) => clubs.find((club) => club.club_id === id)).filter((club): club is PlatformClub => !!club)
+
+  // The buttons stay focusable while one works, so keyboard users keep their place in the list.
+  async function act(action: () => Promise<void>, success: string) {
+    if (busy) return false
+    setBusy(true)
+    const ok = (await run(action, success)) === null
+    setBusy(false)
+    return ok
+  }
+
+  return (
+    <section className="card px-[14px] sm:px-[18px]" aria-labelledby="featured-clubs-heading">
+      <details>
+        <summary className="disclosure-summary">
+          <h2 id="featured-clubs-heading" ref={headingRef} tabIndex={-1} className="text-subtitle font-bold text-ink">
+            Featured clubs
+          </h2>
+          {featured ? (
+            <p className="text-body font-semibold text-muted">
+              {rows.length} of {MAX_FEATURED_CLUBS}
+            </p>
+          ) : (
+            <p className="text-body font-semibold text-amber-800">Could not load</p>
+          )}
+        </summary>
+        <div className="space-y-2">
+          {featured === null ? (
+            <p className="text-body text-slate-700">Could not load the featured clubs. Press Refresh to try again.</p>
+          ) : (
+            <>
+              <p className="text-body text-slate-600">
+                Players see these first on Find a court and the home page. To add one, open a club below and press Feature this club.
+              </p>
+              {rows.length === 0 ? (
+                <p className="text-body font-semibold text-slate-700">No featured clubs. Players see only the full list.</p>
+              ) : (
+                <ol className="divide-y divide-line border-t border-line">
+                  {rows.map((club, index) => {
+                    const first = index === 0
+                    const last = index === rows.length - 1
+                    return (
+                      <li key={club.club_id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2">
+                        <span className="w-5 shrink-0 text-right text-body font-semibold tabular-nums text-muted">{index + 1}</span>
+                        <span className="min-w-0 flex-1 basis-40">
+                          <span className="block text-body font-semibold text-ink">{club.name}</span>
+                          {club.status !== 'active' ? (
+                            <span className="block text-status text-amber-800">Hidden from players while {statusLabel[club.status].toLowerCase()}</span>
+                          ) : club.venue_count === 0 ? (
+                            <span className="block text-status text-amber-800">Hidden from players until it has a location</span>
+                          ) : null}
+                        </span>
+                        <span className="flex gap-2">
+                          <button
+                            type="button"
+                            className="btn-compact min-w-12"
+                            aria-label={`Move ${club.name} up`}
+                            aria-disabled={first || busy}
+                            onClick={() => {
+                              if (!first) void act(() => api.moveFeaturedClub(club.club_id, true), `${club.name} moved up.`)
+                            }}
+                          >
+                            <ArrowUp size={18} aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-compact min-w-12"
+                            aria-label={`Move ${club.name} down`}
+                            aria-disabled={last || busy}
+                            onClick={() => {
+                              if (!last) void act(() => api.moveFeaturedClub(club.club_id, false), `${club.name} moved down.`)
+                            }}
+                          >
+                            <ArrowDown size={18} aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-compact"
+                            aria-label={`Remove ${club.name} from featured`}
+                            aria-disabled={busy}
+                            onClick={async () => {
+                              const ok = await act(() => api.setClubFeatured(club.club_id, false), `${club.name} is no longer featured.`)
+                              if (ok) headingRef.current?.focus()
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
+            </>
+          )}
+        </div>
+      </details>
+    </section>
+  )
+}
+
 function FilterChip({
   label,
   count,
@@ -854,7 +1075,7 @@ function FilterChip({
       aria-pressed={pressed}
       aria-label={`${label} ${count}`}
       onClick={onClick}
-      className={`inline-flex min-h-12 items-center gap-1.5 rounded-full border-[1.5px] px-3 text-body font-semibold sm:gap-2 sm:px-4 ${tone}`}
+      className={`inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full border-[1.5px] px-3 text-body font-semibold sm:gap-2 sm:px-4 ${tone}`}
     >
       {warn ? <TriangleAlert size={16} aria-hidden className={`max-sm:hidden ${pressed ? '' : 'text-amber-700'}`} /> : null}
       {label}
@@ -882,12 +1103,14 @@ const clubRowGrid =
 
 function ClubRow({
   club,
+  featured,
   expanded,
   supportSession,
   onToggle,
   run,
 }: {
   club: PlatformClub
+  featured: string[] | null
   expanded: boolean
   supportSession: SupportSession | null
   onToggle: (row: HTMLElement) => void
@@ -917,7 +1140,7 @@ function ClubRow({
         <span className="col-start-1 row-start-1 min-w-0 lg:col-start-auto lg:row-start-auto">
           <span className="line-clamp-2 text-base font-semibold text-ink lg:text-body xl:block xl:truncate">{club.name}</span>
           <Pause />
-          <span className="block truncate text-status text-muted">{club.city || 'No city yet'}</span>
+          <span className="block text-status text-muted wrap-anywhere">{club.city || 'No city yet'}</span>
           <Pause />
         </span>
         {/* On a phone these sit on one wrapped line under the name; from desktop width each is a column. */}
@@ -926,7 +1149,7 @@ function ClubRow({
             <StatusBadge status={club.status} />
             <Pause />
             {flag ? (
-              <span className={`inline-flex items-center gap-1 text-caption font-bold ${flag.className}`}>
+              <span className={`inline-flex items-center gap-1 text-status font-semibold ${flag.className}`}>
                 {flag.text === 'Ready to activate' ? null : <TriangleAlert size={13} aria-hidden />}
                 {flag.text}
                 <Pause />
@@ -953,7 +1176,7 @@ function ClubRow({
           <span className={`block text-base lg:text-body ${club.commission_amount > 0 ? 'font-bold text-ink' : 'text-muted'}`}>
             {peso(club.commission_amount)}
           </span>
-          <span className="block text-caption text-muted lg:sr-only">commission</span>
+          <span className="block text-status text-muted lg:sr-only">platform fees</span>
         </span>
         <ChevronDown
           size={20}
@@ -963,14 +1186,24 @@ function ClubRow({
       </button>
       {expanded ? (
         <div id={detailId} className="border-t border-line bg-canvas px-4 pb-4 pt-3 sm:px-5">
-          <ClubCard club={club} supportSession={supportSession} run={run} />
+          <ClubCard club={club} featured={featured} supportSession={supportSession} run={run} />
         </div>
       ) : null}
     </li>
   )
 }
 
-function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSession: SupportSession | null; run: Run }) {
+function ClubCard({
+  club,
+  featured,
+  supportSession,
+  run,
+}: {
+  club: PlatformClub
+  featured: string[] | null
+  supportSession: SupportSession | null
+  run: Run
+}) {
   const [showSupport, setShowSupport] = useState(false)
   const [fee, setFee] = useState(String(club.booking_fee))
   // A reload can bring a fee another superadmin saved; show it instead of the old value.
@@ -986,6 +1219,9 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
   // A club in setup with no admin opens its admin section, since adding one is the next step.
   const [adminsStartOpen] = useState(() => club.status === 'provisioning' && club.admin_count === 0)
   const isDefault = club.slug === DEFAULT_CLUB_SLUG
+  const featuredPlace = featured ? featured.indexOf(club.club_id) + 1 : 0
+  const isFeatured = featuredPlace > 0
+  const featuredFull = !isFeatured && (featured?.length ?? 0) >= MAX_FEATURED_CLUBS
 
   const loadAdmins = useCallback(async () => {
     const [adminRows, inviteRows] = await Promise.all([
@@ -1058,7 +1294,6 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
               key={label}
               type="button"
               className={next === 'suspended' ? 'btn-compact' : 'btn-primary'}
-              style={next === 'suspended' ? undefined : { width: 'auto' }}
               disabled={busy}
               onClick={() => void act(() => api.setClubStatus(club.club_id, next), `${club.name} is now ${statusLabel[next].toLowerCase()}.`)}
             >
@@ -1068,18 +1303,75 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
         </div>
       </header>
 
+      <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+        <ClubBadge name={club.name} size="large" logoUrl={club.logo_url} />
+        <p className="min-w-0 flex-1 text-body font-semibold text-slate-800">Club logo</p>
+        <div className="flex flex-wrap gap-2">
+          <PickPhotos
+            label="Upload logo"
+            disabled={busy}
+            onPick={(files) => void act(() => api.platformSetClubLogo(club.club_id, files[0]), `${club.name} logo saved.`)}
+          />
+          <button
+            type="button"
+            className="btn-compact"
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm(`Remove the logo of ${club.name}? Players will see its initials instead.`)) return
+              void act(() => api.platformSetClubLogo(club.club_id, null), `${club.name} logo removed.`)
+            }}
+          >
+            Remove logo
+          </button>
+        </div>
+      </div>
+
+      {featured ? (
+        <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+          <p className="min-w-0 flex-1 basis-60 text-body text-slate-600">
+            <span className="block font-semibold text-slate-800">Featured club</span>
+            {isFeatured
+              ? `Featured, number ${featuredPlace} of ${featured.length}.`
+              : club.status !== 'active'
+                ? 'Activate this club before featuring it.'
+                : featuredFull
+                  ? `${MAX_FEATURED_CLUBS} clubs are featured already. Remove one first.`
+                  : 'Not featured. Players see it in the full list.'}
+          </p>
+          {isFeatured ? (
+            <button
+              type="button"
+              className="btn-compact"
+              disabled={busy}
+              onClick={() => void act(() => api.setClubFeatured(club.club_id, false), `${club.name} is no longer featured.`)}
+            >
+              Remove from featured
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-compact"
+              disabled={busy || featuredFull || club.status !== 'active'}
+              onClick={() => void act(() => api.setClubFeatured(club.club_id, true), `${club.name} is now featured.`)}
+            >
+              <Star size={18} aria-hidden /> Feature this club
+            </button>
+          )}
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
         <form
-          className="flex items-center gap-2"
+          className="action-row"
           onSubmit={(event: FormEvent) => {
             event.preventDefault()
-            void act(() => api.setBookingFee(club.club_id, Number(fee)), `${club.name} booking fee set to ${peso(Number(fee))}.`)
+            void act(() => api.setBookingFee(club.club_id, Number(fee)), `${club.name} fee per online booking set to ${peso(Number(fee))}.`)
           }}
         >
-          <label className="flex items-center gap-2">
-            <span className="whitespace-nowrap text-body font-semibold text-slate-800">Booking fee (₱)</span>
+          <label className="flex flex-wrap items-center gap-2">
+            <span className="text-body font-semibold text-slate-800">Fee per online booking (₱)</span>
             <input
-              className="input min-h-12 w-28"
+              className="input min-h-12 max-w-28"
               type="number"
               inputMode="decimal"
               min={0}
@@ -1090,7 +1382,7 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
               required
             />
           </label>
-          <button type="submit" className="btn-compact whitespace-nowrap" disabled={busy}>
+          <button type="submit" className="btn-compact" disabled={busy}>
             Save fee
           </button>
         </form>
@@ -1184,7 +1476,7 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
             }
           }}
         >
-          <label className="block min-w-[14rem] flex-1">
+          <label className="block min-w-0 flex-auto basis-60">
             <span className="label">Add an admin by email</span>
             <input
               className="input min-h-12 w-full"
@@ -1197,10 +1489,10 @@ function ClubCard({ club, supportSession, run }: { club: PlatformClub; supportSe
               required
             />
           </label>
-          <button type="submit" className="btn-primary" style={{ width: 'auto' }} disabled={busy}>
+          <button type="submit" className="btn-primary max-sm:w-full" disabled={busy}>
             Add admin
           </button>
-          <p id={`admin-hint-${club.club_id}`} className="w-full text-caption text-slate-500">
+          <p id={`admin-hint-${club.club_id}`} className="w-full text-status text-muted">
             No account yet? They are invited, and become an admin once they sign up with this email and confirm it.
           </p>
         </form>
@@ -1279,6 +1571,20 @@ function useModal<T extends HTMLElement>(onClose: () => void) {
   return { dialog, firstField }
 }
 
+/** A dialog's title with a close button that stays in reach while a long form scrolls under it. */
+function DialogHeading({ id, onClose, children }: { id: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 rounded-t-[12px] border-b border-line bg-white py-1 pl-4 pr-2">
+      <h2 id={id} className="min-w-0 text-heading-3 font-semibold text-ink">
+        {children}
+      </h2>
+      <button type="button" className="grid size-12 shrink-0 place-items-center rounded-lg border-0 bg-transparent text-ink" aria-label="Close" onClick={onClose}>
+        <X size={22} aria-hidden />
+      </button>
+    </div>
+  )
+}
+
 /** A dialog's own error line, scrolled into view because long dialogs scroll on phones. */
 function DialogError({ text }: { text: string | null }) {
   const line = useRef<HTMLParagraphElement>(null)
@@ -1313,11 +1619,9 @@ function SupportDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 sm:items-center">
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="support-title" className="card w-full max-w-lg p-5">
-        <h2 id="support-title" className="text-heading-2 font-bold text-slate-900">
-          Support view of {clubName}
-        </h2>
-        <p className="mt-1 text-body text-slate-600">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="support-title" className="card max-h-[90dvh] w-full max-w-[480px] overflow-y-auto px-4 py-4">
+        <DialogHeading id="support-title" onClose={onClose}>Support view of {clubName}</DialogHeading>
+        <p className="mt-3 text-body text-slate-600">
           Read-only, for a limited time. Every view is logged, and no member contact details are shown.
         </p>
         <form
@@ -1354,10 +1658,10 @@ function SupportDialog({
           </label>
           <DialogError text={error} />
           <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <button type="button" className="btn-secondary min-h-12" onClick={onClose}>
+            <button type="button" className="btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-primary min-h-12" disabled={saving} aria-busy={saving}>
+            <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
               {saving ? 'Opening…' : 'Open support view'}
             </button>
           </div>
@@ -1393,10 +1697,10 @@ function SupportPanel({ session, onEnd }: { session: SupportSession; onEnd: () =
           <p className="text-body text-amber-900">Reason: {session.reason}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-secondary min-h-12" onClick={() => void look()}>
+          <button type="button" className="btn-secondary" onClick={() => void look()}>
             Refresh
           </button>
-          <button type="button" className="btn-primary min-h-12" onClick={() => void onEnd()}>
+          <button type="button" className="btn-primary" onClick={() => void onEnd()}>
             End support view
           </button>
         </div>
@@ -1470,35 +1774,41 @@ function Ledger({
   return (
     <div className="enter-rise space-y-4">
       <RecordedNote />
-      <label className="block max-w-xs">
-        <span className="label">Club</span>
-        <select className="input min-h-12 w-full" value={clubFilter} onChange={(event) => onFilter(event.target.value)}>
-          <option value="">All clubs</option>
-          {clubs.map((club) => (
-            <option key={club.club_id} value={club.club_id}>
-              {club.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+        <label className="block w-full max-w-xs">
+          <span className="label">Club</span>
+          <select className="input min-h-12 w-full" value={clubFilter} onChange={(event) => onFilter(event.target.value)}>
+            <option value="">All clubs</option>
+            {clubs.map((club) => (
+              <option key={club.club_id} value={club.club_id}>
+                {club.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Link to="/superadmin/fees" className="text-link inline-flex min-h-12 items-center">
+          Weekly fee bills
+        </Link>
+      </div>
       {rows.length === 0 ? (
         <p className="card p-4 text-body text-slate-600">No platform fees recorded yet.</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="card divide-y divide-line">
           {rows.map((row) => (
-            <li key={row.id} className="card flex flex-wrap items-start justify-between gap-3 p-4">
-              <div>
-                <p className="text-base font-bold text-slate-900">{row.club_name}</p>
-                <p className="text-body text-slate-700">{row.description}</p>
-                <p className="text-caption text-slate-500">
-                  {fmtDateTime(row.created_at)} ·{' '}
-                  {row.verification_status === 'verified' ? 'Verified' : 'Recorded, not verified'}
-                </p>
-              </div>
-              <div className="text-right text-body">
-                <p className="font-bold text-slate-900">Platform fee {peso(row.commission_amount)}</p>
-                <p className="text-slate-600">Charge {peso(row.gross_amount)}</p>
-                <p className="text-slate-600">Club keeps {peso(row.club_net_amount)}</p>
+            <li
+              key={row.id}
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 px-[14px] py-[10px] text-body sm:px-[18px] lg:grid-cols-[minmax(0,1fr)_11.5rem_10.5rem_11.5rem]"
+            >
+              <p className="text-subtitle font-semibold text-ink wrap-anywhere">{row.club_name}</p>
+              <p className="whitespace-nowrap text-right font-bold tabular-nums text-ink">Platform fee {peso(row.commission_amount)}</p>
+              <p className="col-span-2 text-slate-700 wrap-anywhere lg:col-span-1 lg:col-start-1 lg:row-start-2">{row.description}</p>
+              <p className="col-span-2 text-muted lg:col-span-3 lg:col-start-2 lg:row-start-2 lg:text-right">
+                {fmtDateTime(row.created_at)} ·{' '}
+                {row.verification_status === 'verified' ? 'Verified' : 'Recorded, not verified'}
+              </p>
+              <div className="col-span-2 flex flex-wrap gap-x-4 tabular-nums text-slate-700 lg:contents">
+                <p className="whitespace-nowrap lg:col-start-3 lg:row-start-1 lg:text-right">Charge {peso(row.gross_amount)}</p>
+                <p className="whitespace-nowrap lg:col-start-4 lg:row-start-1 lg:text-right">Club keeps {peso(row.club_net_amount)}</p>
               </div>
             </li>
           ))}
@@ -1553,7 +1863,7 @@ function draftFromRequest(request: OwnerCallRequest): SetupDraft {
 
 function setupMessage(name: string, email: string, result: OwnerSetupResult, feeError: string | null = null) {
   const main = ownerSetupMessage(name, email, result)
-  return feeError ? `${main} The booking fee was not saved (${feeError}). Set it on the club card.` : main
+  return feeError ? `${main} The fee per online booking was not saved (${feeError}). Set it on the club card.` : main
 }
 
 function ownerSetupMessage(name: string, email: string, result: OwnerSetupResult) {
@@ -1596,12 +1906,10 @@ function SetUpClubDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="setup-club-title"
-        className="card max-h-[90dvh] w-full max-w-lg overflow-y-auto p-5"
+        className="card max-h-[90dvh] w-full max-w-[560px] overflow-y-auto px-4 py-4"
       >
-        <h2 id="setup-club-title" className="text-heading-2 font-bold text-slate-900">
-          Set up a club
-        </h2>
-        <p className="mt-1 text-body text-slate-600">
+        <DialogHeading id="setup-club-title" onClose={onClose}>Set up a club</DialogHeading>
+        <p className="mt-3 text-body text-slate-600">
           It starts in setup with one venue and its courts. Add an admin, then activate it.
         </p>
         <form
@@ -1615,7 +1923,7 @@ function SetUpClubDialog({
             setSaving(true)
             setError(null)
             if (feeText.trim() === '') {
-              setError('Enter the booking fee in pesos. Use 0 for no fee.')
+              setError('Enter the fee per online booking in pesos. Use 0 for no fee.')
               setSaving(false)
               return
             }
@@ -1623,104 +1931,123 @@ function SetUpClubDialog({
             setSaving(false)
           }}
         >
-          <Field label="Club name">
-            <input
-              ref={firstField}
-              className="input min-h-12 w-full"
-              value={form.name}
-              onChange={(event) => {
-                update('name', event.target.value)
-                if (!linkTouched) update('slug', toLinkName(event.target.value))
-              }}
-              required
-            />
-          </Field>
-          <Field label="Link name" hint={`Players join at ${joinLink(form.slug || 'link-name')}`}>
-            <input
-              className="input min-h-12 w-full"
-              value={form.slug}
-              onChange={(event) => {
-                setLinkTouched(true)
-                update('slug', event.target.value.toLowerCase())
-              }}
-              // Browsers read this with the v flag, where a bare "-" inside [ ] is an error.
-              pattern="[a-z0-9][a-z0-9\-]{1,48}[a-z0-9]"
-              title="3 to 50 lowercase letters, numbers or dashes"
-              required
-            />
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="City">
-              <input className="input min-h-12 w-full" value={form.city} onChange={(event) => update('city', event.target.value)} />
+          <SetupGroup title="Club">
+            <Field label="Club name">
+              <input
+                ref={firstField}
+                className="input min-h-12 w-full"
+                value={form.name}
+                onChange={(event) => {
+                  update('name', event.target.value)
+                  if (!linkTouched) update('slug', toLinkName(event.target.value))
+                }}
+                required
+              />
             </Field>
-            <Field label="Address">
-              <input className="input min-h-12 w-full" value={form.address} onChange={(event) => update('address', event.target.value)} />
+            <Field label="Link name" hint={`Players join at ${joinLink(form.slug || 'link-name')}`}>
+              <input
+                className="input min-h-12 w-full"
+                value={form.slug}
+                onChange={(event) => {
+                  setLinkTouched(true)
+                  update('slug', event.target.value.toLowerCase())
+                }}
+                // Browsers read this with the v flag, where a bare "-" inside [ ] is an error.
+                pattern="[a-z0-9][a-z0-9\-]{1,48}[a-z0-9]"
+                title="3 to 50 lowercase letters, numbers or dashes"
+                required
+              />
             </Field>
-            <Field label="Contact email">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="City">
+                <input className="input min-h-12 w-full" value={form.city} onChange={(event) => update('city', event.target.value)} />
+              </Field>
+              <Field label="Address">
+                <input className="input min-h-12 w-full" value={form.address} onChange={(event) => update('address', event.target.value)} />
+              </Field>
+            </div>
+          </SetupGroup>
+          <SetupGroup title="Booking">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Fee per online booking (₱)">
+                <input
+                  className="input min-h-12 w-full"
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={10000}
+                  step="0.01"
+                  value={feeText}
+                  onChange={(event) => setFeeText(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Courts">
+                <input
+                  className="input min-h-12 w-full"
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={form.court_count}
+                  onChange={(event) => update('court_count', Number(event.target.value))}
+                  required
+                />
+              </Field>
+            </div>
+          </SetupGroup>
+          <SetupGroup title="Contact">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Contact email">
+                <input
+                  className="input min-h-12 w-full"
+                  type="email"
+                  value={form.contact_email}
+                  onChange={(event) => update('contact_email', event.target.value)}
+                />
+              </Field>
+              <Field label="Contact phone">
+                <input
+                  className="input min-h-12 w-full"
+                  type="tel"
+                  value={form.contact_phone}
+                  onChange={(event) => update('contact_phone', event.target.value)}
+                />
+              </Field>
+            </div>
+            <Field
+              label="Owner’s email (optional)"
+              hint="They become the club’s admin once they sign up with this email and confirm it. If they already have an account, they become admin now."
+            >
               <input
                 className="input min-h-12 w-full"
                 type="email"
-                value={form.contact_email}
-                onChange={(event) => update('contact_email', event.target.value)}
+                autoComplete="off"
+                value={ownerEmail}
+                onChange={(event) => setOwnerEmail(event.target.value)}
               />
             </Field>
-            <Field label="Contact phone">
-              <input
-                className="input min-h-12 w-full"
-                type="tel"
-                value={form.contact_phone}
-                onChange={(event) => update('contact_phone', event.target.value)}
-              />
-            </Field>
-            <Field label="Booking fee (₱)">
-              <input
-                className="input min-h-12 w-full"
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={10000}
-                step="0.01"
-                value={feeText}
-                onChange={(event) => setFeeText(event.target.value)}
-                required
-              />
-            </Field>
-            <Field label="Courts">
-              <input
-                className="input min-h-12 w-full"
-                type="number"
-                min={1}
-                max={12}
-                value={form.court_count}
-                onChange={(event) => update('court_count', Number(event.target.value))}
-                required
-              />
-            </Field>
-          </div>
-          <Field
-            label="Owner’s email (optional)"
-            hint="They become the club’s admin once they sign up with this email and confirm it. If they already have an account, they become admin now."
-          >
-            <input
-              className="input min-h-12 w-full"
-              type="email"
-              autoComplete="off"
-              value={ownerEmail}
-              onChange={(event) => setOwnerEmail(event.target.value)}
-            />
-          </Field>
+          </SetupGroup>
           <DialogError text={error} />
           <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <button type="button" className="btn-secondary min-h-12" onClick={onClose}>
+            <button type="button" className="btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-primary min-h-12" disabled={saving} aria-busy={saving}>
+            <button type="submit" className="btn-primary max-sm:w-full" disabled={saving} aria-busy={saving}>
               {saving ? 'Setting up…' : 'Set up club'}
             </button>
           </div>
         </form>
       </div>
     </div>
+  )
+}
+
+function SetupGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <fieldset className="space-y-3 border-t border-line pt-3 first:border-t-0 first:pt-0">
+      <legend className="float-left mb-2 w-full text-title font-semibold text-ink">{title}</legend>
+      <div className="clear-both space-y-3">{children}</div>
+    </fieldset>
   )
 }
 
@@ -1732,7 +2059,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
         <span className="label">{label}</span>
         {children}
       </label>
-      {hint ? <p className="mt-1 text-caption text-slate-500">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-status text-muted wrap-anywhere">{hint}</p> : null}
     </div>
   )
 }
@@ -1746,9 +2073,9 @@ const requestFilters: { value: OwnerCallStatus | 'all'; label: string }[] = [
 
 const requestStatusLabel: Record<OwnerCallStatus, string> = { new: 'New', called: 'Called', closed: 'Closed' }
 const requestStatusStyle: Record<OwnerCallStatus, string> = {
-  new: 'bg-amber-100 text-amber-900',
-  called: 'bg-sky-100 text-sky-900',
-  closed: 'bg-slate-200 text-slate-800',
+  new: 'pill-warn',
+  called: 'pill-brand',
+  closed: 'pill-muted',
 }
 
 /** Court owners who asked for a call. Contact details stay on this screen; the audit log keeps ids only. */
@@ -1823,8 +2150,8 @@ function OwnerRequestCard({
     : ''
 
   return (
-    <li className="card space-y-3 p-4">
-      <article aria-labelledby={`request-${request.id}`} className="space-y-3">
+    <li className="card px-[14px] py-[12px] sm:px-[18px]">
+      <article aria-labelledby={`request-${request.id}`} className="space-y-2">
         <header className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 id={`request-${request.id}`} className="text-subtitle font-bold text-slate-900">
@@ -1834,7 +2161,7 @@ function OwnerRequestCard({
               {request.city} · {request.court_count === 1 ? '1 court' : `${request.court_count} courts`}
             </p>
           </div>
-          <span className={`inline-block rounded-full px-2.5 py-0.5 text-caption font-bold ${requestStatusStyle[request.status]}`}>
+          <span className={`pill ${requestStatusStyle[request.status]}`}>
             {requestStatusLabel[request.status]}
           </span>
         </header>
@@ -1852,12 +2179,12 @@ function OwnerRequestCard({
         </dl>
         <div className="flex flex-wrap gap-2">
           {request.phone ? (
-            <a href={`tel:${request.phone.replace(/[^\d+]/g, '')}`} className="btn-secondary min-h-12">
+            <a href={`tel:${request.phone.replace(/[^\d+]/g, '')}`} className="btn-secondary">
               <Phone size={18} aria-hidden /> {request.phone}
             </a>
           ) : null}
           {request.email ? (
-            <a href={`mailto:${request.email}`} className="btn-secondary min-h-12 break-all">
+            <a href={`mailto:${request.email}`} className="btn-secondary break-all">
               <Mail size={18} aria-hidden /> {request.email}
             </a>
           ) : null}
@@ -1865,7 +2192,7 @@ function OwnerRequestCard({
         {request.message ? (
           <p className="whitespace-pre-line rounded-xl bg-slate-50 p-3 text-body text-slate-700">{request.message}</p>
         ) : null}
-        <p className="text-caption text-slate-500">
+        <p className="text-body text-muted">
           Received {fmtDateTime(request.created_at)}
           {handled}
         </p>
@@ -1873,20 +2200,20 @@ function OwnerRequestCard({
           {request.status === 'new' ? (
             <button
               type="button"
-              className="btn-primary min-h-12"
+              className="btn-primary"
               disabled={busy}
               onClick={() => void setStatus('called', `Marked ${request.club_name} as called.`)}
             >
               Mark as called
             </button>
           ) : null}
-          <button type="button" className="btn-secondary min-h-12" onClick={() => onSetUp(request)}>
+          <button type="button" className="btn-secondary" onClick={() => onSetUp(request)}>
             <Plus size={18} aria-hidden /> Set up this club
           </button>
           {request.status === 'closed' ? (
             <button
               type="button"
-              className="btn-secondary min-h-12"
+              className="btn-secondary"
               disabled={busy}
               onClick={() => void setStatus('new', `Reopened the request from ${request.club_name}.`)}
             >
@@ -1895,7 +2222,7 @@ function OwnerRequestCard({
           ) : (
             <button
               type="button"
-              className="btn-secondary min-h-12"
+              className="btn-secondary"
               disabled={busy}
               onClick={() => void setStatus('closed', `Closed the request from ${request.club_name}.`)}
             >

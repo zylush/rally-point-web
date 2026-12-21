@@ -350,12 +350,12 @@ select extensions.lives_ok(
 reset role;
 select extensions.is(
   (select b.status::text || ':' || b.payment_reference || ':' || (b.payment_submitted_at = now())::text || ':'
-          || (b.confirm_by = now() + interval '15 minutes')::text || ':' || b.payment_method::text || ':' || a.status
+          || (b.confirm_by = least(now() + interval '72 hours', b.start_at))::text || ':' || b.payment_method::text || ':' || a.status
    from public.bookings b
    join public.court_allocations a on a.source = 'booking' and a.source_id = b.id
    where b.id = nullif(current_setting('test.h1', true), '')::uuid),
   'pending_payment:1012345678901:true:true:gcash:held',
-  'the reference is saved without spaces, the club gets 15 minutes to check it, and the hours stay held');
+  'the reference is saved without spaces, the club gets 72 hours (never past the start) to check it, and the hours stay held');
 set local role authenticated;
 select extensions.throws_ok(
   $$select public.submit_booking_payment(nullif(current_setting('test.h1', true), '')::uuid, '1012345678901')$$,

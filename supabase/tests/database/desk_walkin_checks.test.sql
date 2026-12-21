@@ -40,17 +40,15 @@ select extensions.ok(
     select 1
     from unnest(array[
       'public.create_unpaid_desk_booking(uuid, uuid, uuid, uuid, date, integer, integer)',
-      'public.create_desk_rental(uuid, uuid, uuid, uuid, text, integer)',
-      'public.add_member_to_session(uuid, uuid)',
-      'public.extend_desk_session(uuid, integer)',
-      'public.end_desk_session(uuid)',
+      -- create_desk_rental, add_member_to_session, extend_desk_session and end_desk_session
+      -- resumed in phase 1 (20261208090000-20261208090300); the other five stay paused.
       'public.create_open_play_session(uuid, uuid, uuid, text, timestamptz, timestamptz, integer, numeric, public.skill_level, text)',
       'public.join_open_play_session(uuid, uuid)',
       'public.leave_open_play_session(uuid, uuid)',
       'public.cancel_booking_reservation(uuid)']) f,
       (values ('anon'), ('authenticated')) r(role)
     where has_function_privilege(r.role, f, 'EXECUTE')),
-  'create_desk_walkin is not a paused booking function, and the nine paused ones stay closed');
+  'create_desk_walkin is not a paused booking function, and the five still-paused ones stay closed');
 select extensions.ok(
   not exists (select 1 from pg_constraint c
               where c.conrelid in ('public.walkins'::regclass, 'public.transactions'::regclass)

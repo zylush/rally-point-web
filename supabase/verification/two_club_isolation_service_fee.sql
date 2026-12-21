@@ -343,8 +343,9 @@ select extensions.ok(
       'public.join_open_play_session(uuid, uuid)', 'public.leave_open_play_session(uuid, uuid)',
       'public.cancel_booking_reservation(uuid)']) f,
       (values ('anon'), ('authenticated')) r(role)
-    where has_function_privilege(r.role, f, 'EXECUTE')),
-  'the nine paused booking functions stay paused');
+    where has_function_privilege(r.role, f, 'EXECUTE')
+      and not (r.role = 'authenticated' and f in ('public.create_desk_rental(uuid, uuid, uuid, uuid, text, integer)', 'public.add_member_to_session(uuid, uuid)', 'public.extend_desk_session(uuid, integer)', 'public.end_desk_session(uuid)'))),
+  'the five booking functions still paused stay paused (the four desk functions may be open to signed-in callers)');
 select extensions.is(
   (select string_agg(action, ',' order by created_at) from public.platform_audit_log
    where club_id = current_setting('t2c.club_b')::uuid),

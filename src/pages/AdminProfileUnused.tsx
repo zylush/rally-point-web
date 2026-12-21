@@ -52,11 +52,11 @@ export function UnusedPicturesCard({ index, busy, run }: { index: number; busy: 
   return (
     <section className="enter-rise card p-4 space-y-3" style={stagger(index)} aria-labelledby="profile-unused">
       <SectionTitle id="profile-unused">Old picture files</SectionTitle>
-      <p className="text-sm text-slate-700">
+      <p className="text-body text-slate-700">
         {files} no longer used on your club page or courts: a removal that did not finish, or an upload that was
         never saved. They can still open from their old links until you delete them.
       </p>
-      <button type="button" id="unused-delete" className="btn-secondary w-full" disabled={busy !== null} aria-busy={busy === 'unused'} onClick={() => void deleteThem()}>
+      <button type="button" id="unused-delete" className="btn-secondary" disabled={busy !== null} aria-busy={busy === 'unused'} onClick={() => void deleteThem()}>
         {busy === 'unused' ? 'Deleting…' : 'Delete old picture files'}
       </button>
     </section>

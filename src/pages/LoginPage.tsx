@@ -126,6 +126,7 @@ type LoginPageProps =
       joinClub?: PublicClub
       dialog?: false
       clubName?: never
+      clubLogoUrl?: never
       clubSlug?: never
       bookingSummary?: never
       onClose?: never
@@ -135,6 +136,8 @@ type LoginPageProps =
       dialog: true
       /** Shown at the top of the dialog, so people see which club they are booking with. */
       clubName?: string
+      /** The club's logo for the dialog badge; initials show without one. */
+      clubLogoUrl?: string | null
       /** The club slug for the Privacy Notice link inside the booking dialog. */
       clubSlug?: string
       /** The booking being made, shown under the title, e.g. "Court A · Nov 25 · 6–7 AM · Php 500.00". */
@@ -153,6 +156,7 @@ type LoginPageProps =
 export default function LoginPage({
   joinClub,
   clubName,
+  clubLogoUrl,
   clubSlug,
   bookingSummary,
   dialog = false,
@@ -169,7 +173,9 @@ export default function LoginPage({
   const returnTo = navState?.from
   // The court-owner page opens sign-up with a note: owners use the email they gave bRineLy.
   const ownerSignup = navState?.owner === true && !joinClub
-  const [mode, setMode] = useState<Mode>(joinClub || navState?.mode === 'join' ? 'join' : 'login')
+  const [mode, setMode] = useState<Mode>(
+    joinClub || navState?.mode === 'join' ? 'join' : navState?.mode === 'reset' ? 'reset' : 'login',
+  )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [passwordVisible, setPasswordVisible] = useState(false)
@@ -257,7 +263,7 @@ export default function LoginPage({
     if (dialog && !loading && user) reportAuthenticated(user)
   }, [dialog, loading, user, reportAuthenticated])
 
-  if (!loading && user) {
+  if (!loading && user && mode !== 'reset') {
     // The dialog's caller closes it once told; the page sends the person to their home.
     return dialog ? null : <Navigate to={afterSignIn(user.role, returnTo)} replace />
   }
@@ -348,6 +354,7 @@ export default function LoginPage({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
+    if (mode === 'reset' && busy) return
     if (mode === 'join') {
       const privacyProblem = privacyGate.validate()
       if (privacyProblem) {
@@ -384,7 +391,9 @@ export default function LoginPage({
         finishSignIn(profile, joinClub ? `/join/${joinClub.slug}` : undefined)
       }
     } catch (err) {
-      if (mode === 'login' && isEmailNotConfirmedError(err)) {
+      if (mode === 'reset' && errorDetail(err, 'code') === 'user_not_found') {
+        setResetSuccess(true)
+      } else if (mode === 'login' && isEmailNotConfirmedError(err)) {
         setPassword('')
         setPasswordVisible(false)
         openCodeStep(email.trim().toLowerCase(), {
@@ -436,7 +445,7 @@ export default function LoginPage({
   const Heading = dialog ? 'h3' : 'h1'
   const headingClass = dialog
     ? 'text-heading-3 font-semibold text-ink'
-    : 'text-heading-1 font-semibold text-ink'
+    : 'text-[26px]/[33px] font-semibold text-ink'
   const formHeading =
     mode === 'join'
       ? 'Create your player account'
@@ -452,7 +461,9 @@ export default function LoginPage({
         ? 'For players only. Book and pay for courts, join open play, and use your QR pass.'
         : 'For players only. View availability, open play, and your QR pass.'
       : mode === 'reset'
-      ? 'Enter your email and we’ll send a password reset link.'
+      ? demo
+        ? 'You can try this form in the demo. No email is sent.'
+        : 'If your email matches an account, we’ll send a password reset link.'
       : joinClub
       ? `Already have an account? Log in, then confirm joining ${joinClub.name}.`
       : dialog
@@ -467,7 +478,7 @@ export default function LoginPage({
       : `${mode === 'join' ? 'Sign up' : 'Log in'} to book${dialogClub ? ` at ${dialogClub}` : ''}`
 
   const modeButtons = (
-    <div className="mb-5 text-tabs text-tabs-fill" role="group" aria-label="Log in or sign up">
+    <div className="mb-4 text-tabs text-tabs-fill" role="group" aria-label="Log in or sign up">
       <button
         type="button"
         className="min-h-12"
@@ -551,7 +562,7 @@ export default function LoginPage({
           </p>
         ) : null}
 
-        <button className="btn-primary" type="submit" disabled={busy} aria-busy={busy}>
+        <button className="btn-primary w-full" type="submit" disabled={busy} aria-busy={busy}>
           {busy ? 'Checking code…' : 'Confirm and continue'}
         </button>
         <button
@@ -609,7 +620,7 @@ export default function LoginPage({
             type="button"
             onClick={() => void onGoogleClick()}
             disabled={busy}
-            className="btn-secondary gap-2.5"
+            className="btn-secondary max-sm:w-full gap-2.5"
           >
             <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden>
               <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.85z" />
@@ -747,7 +758,7 @@ export default function LoginPage({
 
         {resetSuccess ? (
           <p role="status" className="notice text-body font-semibold">
-            Check your inbox for a password reset link.
+            {demo ? 'This is a demo. No email is sent.' : 'Check your inbox for a password reset link.'}
           </p>
         ) : null}
 
@@ -760,7 +771,7 @@ export default function LoginPage({
           />
         ) : null}
 
-        <button className="btn-primary" type="submit" disabled={busy} aria-busy={busy}>
+        <button className="btn-primary w-full" type="submit" disabled={busy} aria-busy={busy}>
           {busy
             ? 'Please wait…'
             : mode === 'join'
@@ -798,7 +809,7 @@ export default function LoginPage({
           Already have an account?{' '}
           <button
             type="button"
-            className="text-link inline-flex min-h-12 cursor-pointer items-center"
+            className="text-link inline-flex min-h-12 min-w-12 cursor-pointer items-center justify-center"
             onClick={() => switchMode('login')}
           >
             Log in
@@ -849,7 +860,7 @@ export default function LoginPage({
             <div className="flex min-w-0 items-center gap-3">
               {/* The club's own badge: the bRineLy mark here would read as the club's logo. */}
               {dialogClub ? (
-                <ClubBadge name={dialogClub} size="large" />
+                <ClubBadge name={dialogClub} size="large" logoUrl={clubLogoUrl} />
               ) : (
                 <BrinelyLogo variant="mark" title="" className="h-11 w-11 shrink-0 object-contain" />
               )}
@@ -881,14 +892,15 @@ export default function LoginPage({
   return (
     <PublicFrame title={mode === 'join' ? 'Sign up' : 'Log in'} accountLinks="none" heading="none">
       <div className="grid gap-6 lg:grid-cols-2 lg:gap-12">
-        <div className="lg:sticky lg:top-20 lg:self-start">
+        {/* Desktop only: phones and tablets start with the form. Lazy, so they never download it. */}
+        <div className="hidden lg:sticky lg:top-20 lg:block lg:self-start">
           <Photo
             src={stockSrc(LOGIN_PHOTO, 'small')}
             srcSet={stockSrcSet(LOGIN_PHOTO)}
-            sizes="(min-width: 1024px) 50vw, 100vw"
+            sizes="50vw"
             alt={LOGIN_PHOTO.alt}
-            priority
-            className="aspect-[16/7] w-full rounded-[12px] lg:aspect-auto lg:h-[min(44rem,calc(100dvh-7rem))]"
+            lazy
+            className="h-[min(44rem,calc(100dvh-7rem))] w-full rounded-[12px]"
           />
         </div>
 
@@ -897,7 +909,7 @@ export default function LoginPage({
           {codeEmail ? codeStep : formStep}
 
           {demo ? (
-            <section className="mt-8 border-t border-line pt-5" aria-labelledby="demo-logins-title">
+            <section className="mt-5 border-t border-line pt-4" aria-labelledby="demo-logins-title">
               <h2 id="demo-logins-title" className="text-title font-semibold text-ink">
                 Quick demo logins
               </h2>
@@ -927,17 +939,17 @@ export default function LoginPage({
             </p>
           )}
 
-          <section className="mt-8 border-t border-line pt-5" aria-labelledby="login-faq-title">
+          <section className="mt-5 border-t border-line pt-4" aria-labelledby="login-faq-title">
             <h2 id="login-faq-title" className="text-title font-semibold text-ink">
               Quick questions
             </h2>
             <div className="mt-1 divide-y divide-line">
               {helpFaqs.slice(0, 3).map(({ question, answer }) => (
                 <details key={question}>
-                  <summary className="flex min-h-12 cursor-pointer items-center py-1 text-subtitle font-semibold text-ink">
+                  <summary className="disclosure-summary text-subtitle font-semibold text-ink">
                     {question}
                   </summary>
-                  <p className="pb-3 text-body text-muted">{answer}</p>
+                  <p className="text-body text-muted">{answer}</p>
                 </details>
               ))}
             </div>

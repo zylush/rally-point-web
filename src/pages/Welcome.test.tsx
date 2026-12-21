@@ -62,7 +62,10 @@ describe('Landing page', () => {
   it('shows the hero heading and photo', async () => {
     renderWelcome()
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Book a pickleball court near you.' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Find a pickleball court' })).toBeInTheDocument()
+    expect(
+      screen.getByText('See free hours, book a court and pay the club directly online.'),
+    ).toBeInTheDocument()
     expect(screen.getByRole('img', { name: HERO_PHOTO.alt })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'I own a court' })).toHaveAttribute('href', '/owners')
     // The moving B mark sits above the heading as decoration, so screen readers skip it.
@@ -97,7 +100,10 @@ describe('Landing page', () => {
     const items = within(steps).getAllByRole('listitem')
     expect(items).toHaveLength(3)
     expect(items[0]).toHaveTextContent('Pick a club and a time')
+    // The booking page shows seven days, counting today.
+    expect(items[0]).toHaveTextContent('See free hours for the next 7 days, including today.')
     expect(items[1]).toHaveTextContent('Your hours are held for 15 minutes.')
+    expect(items[2]).toHaveTextContent('up to 72 hours')
     expect(items[2]).toHaveTextContent('The club confirms')
     await screen.findByText('Rally Point Gensan')
   })
@@ -114,6 +120,22 @@ describe('Landing page', () => {
       '/clubs/cebu-courts',
     ])
     expect(within(section).getByRole('link', { name: 'See all clubs' })).toHaveAttribute('href', '/clubs')
+  })
+
+  it('puts the featured clubs first, in the chosen order', async () => {
+    vi.mocked(api.listPublicClubs).mockResolvedValue(
+      clubs.map((club) => ({ ...club, featured_place: club.slug === 'zamboanga-smash' ? 1 : club.slug === 'davao-paddle' ? 2 : null })),
+    )
+    renderWelcome()
+
+    const section = screen.getByRole('heading', { level: 2, name: 'Clubs on bRineLy' }).closest('section')!
+    await within(section).findByText('Zamboanga Smash')
+    const cards = within(section).getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/clubs/'))
+    expect(cards.map((card) => card.getAttribute('href'))).toEqual([
+      '/clubs/zamboanga-smash',
+      '/clubs/davao-paddle',
+      '/clubs/rally-point-gensan',
+    ])
   })
 
   it('shows a loading status while clubs load', () => {

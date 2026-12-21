@@ -3,6 +3,7 @@ import { useAuth } from './context/AuthContext'
 import { AuthProvider } from './context/AuthProvider'
 import type { Role } from './types'
 import LoginPage from './pages/LoginPage'
+import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import {
   MemberNotifications,
   MemberTransactions,
@@ -32,6 +33,7 @@ import { useEffect } from 'react'
 import { api } from './lib/api'
 import { HelpPage } from './pages/HelpPage'
 import { SuperadminPage } from './pages/Superadmin'
+import { AdminPlatformFee } from './pages/AdminPlatformFee'
 
 import { JoinClubPage } from './pages/JoinClub'
 import {
@@ -42,14 +44,20 @@ import {
 } from './pages/Leaderboard'
 import {
   AdminTournamentDetailPage,
+  AdminTournamentEventDetailPage,
   AdminTournamentsPage,
   MemberTournamentDetailPage,
+  MemberTournamentEventDetailPage,
   MemberTournamentsPage,
   PublicClubTournamentsPage,
   PublicTournamentsPage,
   PublicTournamentDetailPage,
+  PublicTournamentEventDetailPage,
   StaffTournamentDetailPage,
+  StaffTournamentEventDetailPage,
   StaffTournamentsPage,
+  SuperadminTournamentDetailPage,
+  SuperadminTournamentEventDetailPage,
 } from './pages/Tournaments'
 import { homeFor } from './lib/roleHome'
 import { PrivacyNoticePage } from './pages/PrivacyNoticePage'
@@ -100,6 +108,7 @@ function AppRoutes() {
     <ErrorBoundary resetKey={pathname}>
       <Routes key={activeClub?.club_id ?? 'no-club'}>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/privacy" element={<PrivacyNoticePage />} />
         <Route path="/terms" element={<TermsPage />} />
         {/* Find a court & court booking environment: open to visitors; payment asks them to sign in. */}
@@ -111,6 +120,7 @@ function AppRoutes() {
         <Route path="/coaches" element={<PublicCoachesPage />} />
         {/* Tournaments from every club, each naming its club. Open to visitors. */}
         <Route path="/tournaments" element={<PublicTournamentsPage />} />
+        <Route path="/clubs/:slug/events/:eventId" element={<PublicTournamentEventDetailPage />} />
         <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
         <Route path="/clubs/:slug/book" element={<MemberBook />} />
         {/* Court owners: how listing works, and a request for a call. Open to visitors. */}
@@ -130,6 +140,7 @@ function AppRoutes() {
           <Route path="/member/leaderboard" element={<MemberLeaderboardPage />} />
           <Route path="/member/tournaments" element={<MemberTournamentsPage />} />
           <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+          <Route path="/member/events/:eventId" element={<MemberTournamentEventDetailPage />} />
           <Route path="/member/pass" element={<MemberPass />} />
           {/* Memberships are asked for on Account and confirmed by club staff; old links land there. */}
           <Route path="/member/pay" element={<Navigate to="/member" replace />} />
@@ -157,6 +168,7 @@ function AppRoutes() {
           <Route path="/staff/leaderboard" element={<StaffLeaderboardPage />} />
           <Route path="/staff/tournaments" element={<StaffTournamentsPage />} />
           <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+          <Route path="/staff/events/:eventId" element={<StaffTournamentEventDetailPage />} />
           <Route path="/staff/courts" element={<StaffCourts />} />
           <Route path="/staff/help" element={<HelpPage />} />
         </Route>
@@ -165,6 +177,7 @@ function AppRoutes() {
         <Route element={<Protected roles={['admin']} />}>
           <Route path="/admin" element={<AdminHome />} />
           <Route path="/admin/analytics" element={<AdminAnalytics />} />
+          <Route path="/admin/platform-fee" element={<AdminPlatformFee />} />
           <Route path="/admin/members" element={<AdminMembers />} />
           <Route path="/admin/members/new" element={<AdminMemberForm />} />
           <Route path="/admin/members/:id" element={<AdminMemberForm />} />
@@ -174,6 +187,7 @@ function AppRoutes() {
           <Route path="/admin/leaderboard" element={<AdminLeaderboardPage />} />
           <Route path="/admin/tournaments" element={<AdminTournamentsPage />} />
           <Route path="/admin/tournaments/:tournamentId" element={<AdminTournamentDetailPage />} />
+          <Route path="/admin/events/:eventId" element={<AdminTournamentEventDetailPage />} />
           <Route path="/admin/bookings" element={<AdminBookings />} />
           <Route path="/admin/transactions" element={<AdminTransactions />} />
           <Route path="/admin/users" element={<AdminUsers />} />
@@ -187,6 +201,13 @@ function AppRoutes() {
           <Route path="/superadmin/analytics" element={<SuperadminPage section="analytics" />} />
           <Route path="/superadmin/clubs" element={<SuperadminPage section="clubs" />} />
           <Route path="/superadmin/ledger" element={<SuperadminPage section="ledger" />} />
+          <Route path="/superadmin/fees" element={<SuperadminPage section="fees" />} />
+          <Route path="/superadmin/bookings" element={<SuperadminPage section="bookings" />} />
+          <Route path="/superadmin/open" element={<SuperadminPage section="open" />} />
+          <Route path="/superadmin/tournaments" element={<SuperadminPage section="tournaments" />} />
+          <Route path="/superadmin/tournaments/:tournamentId" element={<SuperadminTournamentDetailPage />} />
+          <Route path="/superadmin/events/:eventId" element={<SuperadminTournamentEventDetailPage />} />
+          <Route path="/superadmin/leaderboard" element={<SuperadminPage section="leaderboard" />} />
           <Route path="/superadmin/requests" element={<SuperadminPage section="requests" />} />
           {/* Platform FAQs and contacts only; Help loads no club data for superadmins. */}
           <Route path="/superadmin/help" element={<HelpPage />} />
@@ -207,6 +228,8 @@ function RootRedirect() {
       </div>
     )
   }
+  // Auth has finished clearing the implicit grant hash. It is safe to route now.
+  if (window.history.state?.recovery) return <Navigate to="/reset-password" replace />
   // Visitors, players and members see the welcome page (members with their account menu);
   // staff, admins and superadmins go to their own desk.
   if (!user || user.role === 'member') return <WelcomePage />

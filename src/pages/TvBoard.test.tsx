@@ -74,6 +74,18 @@ describe('TV board', () => {
     expect(api.publicDaySchedule).toHaveBeenCalledWith(today, undefined, 'club-gensan')
   })
 
+  it("shows the club's logo beside its name, and nothing extra for a club without one", async () => {
+    const { container, unmount } = renderBoard()
+    await screen.findByText('3 courts · 1 booking today')
+    expect(container.querySelector('img')).toBeNull()
+    unmount()
+
+    vi.mocked(api.publicClub).mockResolvedValue({ id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', logo_url: 'https://cdn.example/gensan.webp' })
+    const withLogo = renderBoard()
+    await screen.findByText('3 courts · 1 booking today')
+    expect(withLogo.container.querySelector('img[src="https://cdn.example/gensan.webp"]')).not.toBeNull()
+  })
+
   it('narrows to one location and keeps the choice in the link', async () => {
     const user = userEvent.setup()
     vi.mocked(api.publicDaySchedule).mockResolvedValue([])

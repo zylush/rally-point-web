@@ -18,6 +18,7 @@ vi.mock('../lib/api', () => ({
   api: {
     listVenues: vi.fn(), listCourts: vi.fn(), playingSessions: vi.fn(),
     recentCheckins: vi.fn(), memberRoster: vi.fn(), listMembers: vi.fn(),
+    paymentsToConfirm: vi.fn(), coachMyProfiles: vi.fn(),
     checkIn: vi.fn(), checkInByQr: vi.fn(), membershipRequests: vi.fn(),
   },
 }))
@@ -33,6 +34,8 @@ describe('staff venue read boundary', () => {
     vi.mocked(api.listCourts).mockResolvedValue([])
     vi.mocked(api.playingSessions).mockResolvedValue([])
     vi.mocked(api.recentCheckins).mockResolvedValue([])
+    vi.mocked(api.paymentsToConfirm).mockResolvedValue([])
+    vi.mocked(api.coachMyProfiles).mockResolvedValue([])
     vi.mocked(api.memberRoster).mockResolvedValue([])
     vi.mocked(api.membershipRequests).mockResolvedValue([])
   })
@@ -55,11 +58,13 @@ describe('staff venue read boundary', () => {
     expect(api.listVenues).toHaveBeenCalledWith('u-staff', 'staff')
     expect(api.playingSessions).not.toHaveBeenCalled()
     expect(api.recentCheckins).not.toHaveBeenCalled()
+    expect(api.paymentsToConfirm).not.toHaveBeenCalled()
 
     await act(async () => { resolveVenues([assignedVenue]) })
     await screen.findByText('Currently playing')
     await waitFor(() => expect(api.playingSessions).toHaveBeenCalledWith(assignedVenue.id))
     expect(api.recentCheckins).toHaveBeenCalledWith(assignedVenue.id)
+    expect(api.paymentsToConfirm).toHaveBeenCalledWith(assignedVenue.id)
   })
 
   it('does not permit check-in before a venue is assigned', async () => {
@@ -70,11 +75,11 @@ describe('staff venue read boundary', () => {
     } as Awaited<ReturnType<typeof api.checkInByQr>>)
     render(<MemoryRouter><StaffCheckIn /></MemoryRouter>)
     await user.type(screen.getByRole('textbox'), 'RP-1001')
-    expect(screen.getByRole('button', { name: 'Check in via QR' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Check in' })).toBeDisabled()
     expect(api.checkInByQr).not.toHaveBeenCalled()
 
     await act(async () => { resolveVenues([assignedVenue]) })
-    await user.click(screen.getByRole('button', { name: 'Check in via QR' }))
+    await user.click(screen.getByRole('button', { name: 'Check in' }))
     expect(api.checkInByQr).toHaveBeenCalledWith('RP-1001', 'u-staff', assignedVenue.id)
   })
 
@@ -160,7 +165,7 @@ describe('staff venue read boundary', () => {
     await act(async () => { resolveVenues([assignedVenue]) })
 
     expect(await screen.findByText('Court status unavailable')).toBeInTheDocument()
-    expect(screen.queryByText('No active sessions.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No one is playing right now.')).not.toBeInTheDocument()
   })
 
   it('reports a failed court read and keeps rental closed', async () => {

@@ -70,7 +70,8 @@ describe('demo GCash checkout (mirrors the member_gcash_checkout functions)', ()
     expect(sent).toMatchObject({ status: 'pending_payment', payment_method: 'gcash', payment_reference: '1234567890123' })
     expect(checkoutState(sent)).toBe('awaiting_confirmation')
     const confirmWithin = new Date(sent.confirm_by ?? 0).getTime() - new Date(sent.payment_submitted_at ?? 0).getTime()
-    expect(confirmWithin).toBe(CONFIRM_PAYMENT_MINUTES * 60000)
+    // 72 hours for the club, but never past the booking's start.
+    expect(confirmWithin).toBe(Math.min(CONFIRM_PAYMENT_MINUTES * 60000, new Date(sent.start_at).getTime() - new Date(sent.payment_submitted_at ?? 0).getTime()))
     expect(new Date(sent.payment_submitted_at ?? 0).getTime()).toBeGreaterThanOrEqual(sentAt)
     expect(demoStore.myBooking(held.id)?.payment_reference).toBe('1234567890123')
 
@@ -289,7 +290,7 @@ describe('demo GCash checkout (mirrors the member_gcash_checkout functions)', ()
     expect(demoStore.staffConfirmBookingPayment(lagao.id).status).toBe('confirmed')
   })
 
-  it('lists sent payments oldest first, in the active club only', () => {
+  it('lists sent payments by confirmation deadline, in the active club only', () => {
     const first = hold(6)
     demoStore.submitBookingPayment({ booking_id: first.id, reference: 'FIRST12345' })
     const second = hold(7)
@@ -297,8 +298,9 @@ describe('demo GCash checkout (mirrors the member_gcash_checkout functions)', ()
     updateDb((db) => {
       const a = db.bookings.find((row) => row.id === first.id)
       const b = db.bookings.find((row) => row.id === second.id)
-      if (a) a.payment_submitted_at = '2099-01-01T01:00:00.000Z'
-      if (b) b.payment_submitted_at = '2099-01-01T00:00:00.000Z'
+      // The second was sent later but must be checked sooner: its court starts sooner.
+      if (a) Object.assign(a, { payment_submitted_at: '2099-01-01T00:00:00.000Z', confirm_by: '2099-01-04T00:00:00.000Z' })
+      if (b) Object.assign(b, { payment_submitted_at: '2099-01-01T01:00:00.000Z', start_at: '2099-01-01T03:00:00.000Z', confirm_by: null })
     })
     signIn(ADMIN)
     setActiveClubId(DEMO_CLUB_ID)

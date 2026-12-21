@@ -157,6 +157,55 @@ export const bookingFeeBreakdownChecks = Object.freeze([
   'service_fee_counts', 'holds_quoted_before_the_fee',
 ])
 
+export const deskBillsLogosChecks = Object.freeze([
+  'ledger_has_desk_bills_logos', 'reservation_writes_still_paused', 'public_functions_keep_settings',
+  'public_functions_open_to_the_right_callers', 'private_helpers_closed', 'new_tables_closed', 'new_foreign_keys_indexed',
+  'desk_functions_check_club_and_hours', 'bills_checked_by_role', 'booking_management_checked_by_role',
+  'payment_checks_kept', 'logos_checked_by_club', 'first_billed_week_is_a_monday',
+  'release_counts', 'lapsed_holds_not_swept',
+])
+
+export const deskResumeChecks = Object.freeze([
+  'ledger_has_desk_resume', 'desk_functions_open_to_signed_in_only', 'desk_functions_definer_owner_search_path',
+  'desk_functions_check_club_and_role', 'other_five_functions_still_paused', 'paused_tables_closed_to_api_writes',
+])
+
+export const platformFeeWeeklyBillsChecks = Object.freeze([
+  'ledger_has_platform_fee_weekly_bills', 'fee_tables_have_row_security', 'fee_tables_written_only_by_functions',
+  'fee_functions_signed_in_only', 'email_queue_service_role_only', 'billing_run_private',
+  'reservation_tables_still_paused', 'one_settings_row', 'pay_to_qr_set', 'bill_count',
+])
+
+export const clubConfirm72hChecks = Object.freeze([
+  'ledger_has_club_confirm_72h', 'submit_payment_gives_72_hours', 'lapse_sweep_only_unpaid_holds',
+  'manage_functions_signed_in_only', 'manage_helpers_private', 'reservation_tables_still_paused',
+  'paused_functions_still_paused', 'payments_waiting',
+])
+
+export const clubLogosChecks = Object.freeze([
+  'ledger_has_club_logos', 'bucket_public_1mb_images_only', 'table_closed_to_the_api',
+  'storage_policies_insert_select_delete_only', 'logo_functions_signed_in_only', 'public_logo_list_readable',
+  'logo_helpers_private', 'reservation_tables_still_paused', 'paused_functions_still_paused', 'logos_saved',
+])
+
+export const lapsedHoldsChecks = Object.freeze([
+  'ledger_has_lapsed_holds_fix', 'reservation_writes_still_paused', 'changed_functions_keep_settings',
+  'role_check_before_the_sweep', 'sweep_only_unpaid_holds_and_private', 'lapsed_holds_waiting',
+])
+
+export const featuredClubsChecks = Object.freeze([
+  'ledger_has_featured_clubs', 'reservation_writes_still_paused', 'featured_table_closed', 'at_most_six_places',
+  'functions_keep_settings', 'only_the_superadmin_changes_them', 'featured_foreign_keys_indexed', 'featured_count',
+])
+
+export const tournamentEventsChecks = Object.freeze([
+  'ledger_has_tournament_events', 'reservation_writes_still_paused', 'new_tables_closed',
+  'tournament_foreign_keys_indexed', 'functions_keep_settings', 'staff_never_decide_their_own_entry',
+  'partner_code_needs_acceptance', 'payment_reference_used_once', 'superadmin_sees_no_staff_email',
+  'superadmin_writes_audited', 'open_play_releases_lapsed_holds', 'payload_hides_voided_matches',
+  'live_scoring_guards', 'late_confirmations_keep_the_draw', 'roster_and_open_play_columns', 'tournament_counts',
+])
+
 export const isolationCheckCount = 55
 
 const same = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message)
@@ -190,7 +239,10 @@ export function evaluateChecks(rows, kind, { ignore = [] } = {}) {
     memberAccount: memberAccountChecks, dashboardAnalytics: dashboardAnalyticsChecks,
     leaderboardTournaments: leaderboardTournamentsChecks, tournamentFixes: tournamentFixesChecks,
     coachesCourtTypes: coachesCourtTypesChecks, flatBookingFee: flatBookingFeeChecks, securityFixes: securityFixesChecks,
-    bookingFeeBreakdown: bookingFeeBreakdownChecks }
+    bookingFeeBreakdown: bookingFeeBreakdownChecks, deskBillsLogos: deskBillsLogosChecks,
+    deskResume: deskResumeChecks, platformFeeWeeklyBills: platformFeeWeeklyBillsChecks,
+    clubConfirm72h: clubConfirm72hChecks, clubLogos: clubLogosChecks,
+    lapsedHolds: lapsedHoldsChecks, featuredClubs: featuredClubsChecks, tournamentEvents: tournamentEventsChecks }
   const expected = Object.hasOwn(kinds, kind) ? kinds[kind] : null
   assert.ok(expected, 'Unknown check kind')
   assert.ok(ignore.every(name => expected.includes(name)), `${kind}: unknown check in ignore list`)

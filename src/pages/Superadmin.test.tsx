@@ -19,6 +19,12 @@ vi.mock('../context/AuthContext', () => ({
   }),
 }))
 
+// jsdom cannot draw images, so the cropping step is replaced; its checks are tested in clubLogo.test.ts.
+vi.mock('../lib/clubLogo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/clubLogo')>()),
+  prepareClubLogoDataUrl: vi.fn(async () => 'data:image/webp;base64,TEST'),
+}))
+
 function renderSection(section: 'overview' | 'clubs' | 'ledger' | 'requests', path = '/') {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -84,11 +90,18 @@ function askForCall() {
 }
 
 describe('SuperadminPage', () => {
+  it('links to platform bookings from the overview outside the desktop sidebar', async () => {
+    renderSection('overview')
+    const overview = within(screen.getByRole('main'))
+    expect(await overview.findByRole('link', { name: 'Bookings' })).toHaveAttribute('href', '/superadmin/bookings')
+    expect(overview.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
+  })
+
   it('shows platform totals and every club, labelled as recorded rather than collected money', async () => {
     renderSection('overview')
     expect(await screen.findByRole('heading', { name: 'Platform overview' })).toBeInTheDocument()
     const totals = screen.getByRole('region', { name: 'Platform totals' })
-    expect(within(totals).getByText('Commission revenue')).toBeInTheDocument()
+    expect(within(totals).getByText('Platform fees recorded')).toBeInTheDocument()
     expect(within(totals).getByText('Active clubs')).toBeInTheDocument()
     expect(within(totals).getByText('2')).toBeInTheDocument()
     expect(screen.getByText(/not collected money/)).toBeInTheDocument()
@@ -97,12 +110,57 @@ describe('SuperadminPage', () => {
     expect(within(glance).getByText('Rally Point Davao')).toBeInTheDocument()
   })
 
+  it('features a club from its row, puts featured clubs in order and takes one out', async () => {
+    const user = userEvent.setup()
+    renderSection('clubs')
+    const panel = within(await screen.findByRole('region', { name: 'Featured clubs' }))
+    // Closed until asked for, with its count, so the club list comes first.
+    expect(panel.getByRole('group')).not.toHaveAttribute('open')
+    await user.click(panel.getByText('Featured clubs'))
+    expect(panel.getByRole('group')).toHaveAttribute('open')
+    const names = () => panel.queryAllByRole('listitem').map((row) => row.querySelector('span span')?.textContent)
+    expect(names()).toEqual(['Rally Point Gensan'])
+    expect(panel.getByText('1 of 6')).toBeInTheDocument()
+
+    const davao = await openClub(user, 'Rally Point Davao')
+    await user.click(within(davao).getByRole('button', { name: 'Feature this club' }))
+    expect(await screen.findByText('Rally Point Davao is now featured.')).toBeInTheDocument()
+    await waitFor(() => expect(names()).toEqual(['Rally Point Gensan', 'Rally Point Davao']))
+    expect(within(davao).getByText('Featured, number 2 of 2.')).toBeInTheDocument()
+
+    // The last club cannot go further down; the button says so and does nothing.
+    const down = panel.getByRole('button', { name: 'Move Rally Point Davao down' })
+    expect(down).toHaveAttribute('aria-disabled', 'true')
+    await user.click(down)
+    expect(names()).toEqual(['Rally Point Gensan', 'Rally Point Davao'])
+
+    const up = panel.getByRole('button', { name: 'Move Rally Point Davao up' })
+    await user.click(up)
+    await waitFor(() => expect(names()).toEqual(['Rally Point Davao', 'Rally Point Gensan']))
+    expect(panel.getByRole('button', { name: 'Move Rally Point Davao up' })).toHaveFocus()
+
+    await user.click(panel.getByRole('button', { name: 'Remove Rally Point Gensan from featured' }))
+    await waitFor(() => expect(names()).toEqual(['Rally Point Davao']))
+    expect(panel.getByRole('heading', { name: 'Featured clubs' })).toHaveFocus()
+    await user.click(within(davao).getByRole('button', { name: 'Remove from featured' }))
+    expect(await panel.findByText(/No featured clubs/)).toBeInTheDocument()
+  })
+
+  it('cannot feature a club that is still in setup', async () => {
+    const user = userEvent.setup()
+    setUpClubs(1)
+    renderSection('clubs')
+    const club = await openClub(user, 'Test Club 01')
+    expect(within(club).getByRole('button', { name: 'Feature this club' })).toBeDisabled()
+    expect(within(club).getByText('Activate this club before featuring it.')).toBeInTheDocument()
+  })
+
   it('sets up a club in setup, refuses to activate it without an admin, then activates it once an admin is added', async () => {
     const user = userEvent.setup()
     renderSection('clubs')
     await user.click(await screen.findByRole('button', { name: /Set up a club/ }))
     const dialog = screen.getByRole('dialog', { name: 'Set up a club' })
-    expect(within(dialog).getByLabelText('Booking fee (₱)')).toHaveValue(15)
+    expect(within(dialog).getByLabelText('Fee per online booking (₱)')).toHaveValue(15)
     await user.type(within(dialog).getByLabelText('Club name'), 'Cebu Hub')
     expect(within(dialog).getByLabelText('Link name')).toHaveValue('cebu-hub')
     await user.click(within(dialog).getByRole('button', { name: 'Set up club' }))
@@ -132,16 +190,35 @@ describe('SuperadminPage', () => {
     const user = userEvent.setup()
     renderSection('clubs')
     const davao = await openClub(user, 'Rally Point Davao')
-    const fee = within(davao).getByLabelText('Booking fee (₱)')
+    const fee = within(davao).getByLabelText('Fee per online booking (₱)')
     expect(fee).toHaveValue(25)
     expect(within(davao).queryByText(/%/)).not.toBeInTheDocument()
     await user.clear(fee)
     await user.type(fee, '40')
     await user.click(within(davao).getByRole('button', { name: 'Save fee' }))
-    expect(await screen.findByText('Rally Point Davao booking fee set to Php 40.00.')).toBeInTheDocument()
+    expect(await screen.findByText('Rally Point Davao fee per online booking set to Php 40.00.')).toBeInTheDocument()
     await waitFor(() => expect(clubRow('Rally Point Davao')).toHaveTextContent('Php 40.00'))
     expect(demoStore.platformClubs().find((club) => club.name === 'Rally Point Davao')?.booking_fee).toBe(40)
     expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.booking_fee', details: { from: 25, to: 40 } })
+  })
+
+  it("uploads and removes a club's logo, and the change is audited", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderSection('clubs')
+    const davao = await openClub(user, 'Rally Point Davao')
+    expect(davao.querySelector('img')).toBeNull()
+
+    await user.upload(within(davao).getByLabelText('Upload logo'), new File(['x'], 'logo.png', { type: 'image/png' }))
+    expect(await screen.findByText('Rally Point Davao logo saved.')).toBeInTheDocument()
+    expect(demoStore.clubLogoLinks()).toEqual({ 'rally-point-davao': 'data:image/webp;base64,TEST' })
+    await waitFor(() => expect(screen.getByRole('article', { name: 'Rally Point Davao' }).querySelector('img')).not.toBeNull())
+    expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.logo_set', details: { cleared: false } })
+
+    await user.click(within(screen.getByRole('article', { name: 'Rally Point Davao' })).getByRole('button', { name: 'Remove logo' }))
+    expect(await screen.findByText('Rally Point Davao logo removed.')).toBeInTheDocument()
+    expect(demoStore.clubLogoLinks()).toEqual({})
+    expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.logo_set', details: { cleared: true } })
   })
 
   it('never offers to suspend the default sign-up club', async () => {
@@ -219,9 +296,11 @@ describe('SuperadminPage', () => {
     expect(within(dialog).getByLabelText('Club name')).toHaveFocus()
 
     await user.tab({ shift: true })
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
+    await user.tab({ shift: true })
     expect(within(dialog).getByRole('button', { name: 'Set up club' })).toHaveFocus()
     await user.tab()
-    expect(within(dialog).getByLabelText('Club name')).toHaveFocus()
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
 
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -379,14 +458,14 @@ describe('SuperadminPage', () => {
     expect(listedClubs()).toEqual(['Test Club 01', 'Test Club 02'])
   })
 
-  it('sorts clubs by commission revenue, highest first', async () => {
+  it('sorts clubs by platform fees recorded, highest first', async () => {
     setUpClubs(2)
     const user = userEvent.setup()
     renderSection('clubs')
     expect(await screen.findByText('4 of 4 clubs')).toBeInTheDocument()
     expect(listedClubs()).toEqual(['Rally Point Davao', 'Rally Point Gensan', 'Test Club 01', 'Test Club 02'])
 
-    await user.selectOptions(screen.getByLabelText('Sort by'), 'Commission revenue')
+    await user.selectOptions(screen.getByLabelText('Sort by'), 'Platform fees recorded')
     const expected = demoStore
       .platformClubs()
       .sort((a, b) => b.commission_amount - a.commission_amount || a.name.localeCompare(b.name))
@@ -445,7 +524,7 @@ describe('SuperadminPage', () => {
 
     const overview = renderSection('overview')
     const totals = await screen.findByRole('region', { name: 'Platform totals' })
-    expect(within(totals).getAllByText(peso(initialTotal + 15)).length).toBeGreaterThanOrEqual(1)
+    expect(within(totals).getAllByText(peso(initialTotal + 15), { collapseWhitespace: false }).length).toBeGreaterThanOrEqual(1)
     overview.unmount()
 
     renderSection('ledger')

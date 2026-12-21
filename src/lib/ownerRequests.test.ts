@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OwnerCallRequestInput } from '../types'
 import {
   addDaysYmd,
@@ -9,6 +9,8 @@ import {
   monthLabel,
   monthOfYmd,
   monthWeeks,
+  nextOwnerCallSlot,
+  openOwnerCallTimes,
   ownerCallDateRange,
   ownerCallProblem,
   ownerCallSummary,
@@ -120,5 +122,39 @@ describe('owner call request rules', () => {
     expect(phoneDigits('(0917) 555-0101')).toBe(phoneDigits('0917 555 0101'))
     expect(addDaysYmd('2026-12-31', 1)).toBe('2027-01-01')
     expect(callDayLabel('2026-11-17')).toBe('Tuesday, November 17')
+  })
+})
+
+describe('call times still ahead, in Philippine time', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  const open = (day: string, at: string) => openOwnerCallTimes(day, new Date(at)).map((option) => option.value)
+
+  it('drops each part of today once it has ended, and keeps later days whole', () => {
+    expect(open('2026-11-16', '2026-11-16T07:30:00+08:00')).toEqual(['morning', 'afternoon', 'evening'])
+    expect(open('2026-11-16', '2026-11-16T11:59:00+08:00')).toEqual(['morning', 'afternoon', 'evening'])
+    expect(open('2026-11-16', '2026-11-16T12:00:00+08:00')).toEqual(['afternoon', 'evening'])
+    expect(open('2026-11-16', '2026-11-16T17:00:00+08:00')).toEqual(['evening'])
+    expect(open('2026-11-16', '2026-11-16T20:00:00+08:00')).toEqual([])
+    expect(open('2026-11-17', '2026-11-16T21:00:00+08:00')).toEqual(['morning', 'afternoon', 'evening'])
+    expect(open('2026-11-15', '2026-11-16T07:30:00+08:00')).toEqual([])
+  })
+
+  it('starts from the next time that can still be asked for', () => {
+    const next = (at: string) => nextOwnerCallSlot(new Date(at))
+    expect(next('2026-11-16T09:00:00+08:00')).toEqual({ preferred_date: '2026-11-16', preferred_time: 'morning' })
+    expect(next('2026-11-16T13:00:00+08:00')).toEqual({ preferred_date: '2026-11-16', preferred_time: 'afternoon' })
+    expect(next('2026-11-16T19:59:00+08:00')).toEqual({ preferred_date: '2026-11-16', preferred_time: 'evening' })
+    expect(next('2026-11-16T20:00:00+08:00')).toEqual({ preferred_date: '2026-11-17', preferred_time: 'morning' })
+    expect(next('2026-12-31T22:00:00+08:00')).toEqual({ preferred_date: '2027-01-01', preferred_time: 'morning' })
+  })
+
+  it.each(['America/Los_Angeles', 'Pacific/Auckland'])('gives the same answer on a device set to %s', (zone) => {
+    vi.stubEnv('TZ', zone)
+    // 1:00 PM on 16 Nov in the Philippines is another hour of the day on this device.
+    const at = new Date('2026-11-16T13:00:00+08:00')
+    expect(at.getHours()).not.toBe(13)
+    expect(openOwnerCallTimes('2026-11-16', at).map((option) => option.value)).toEqual(['afternoon', 'evening'])
+    expect(nextOwnerCallSlot(at)).toEqual({ preferred_date: '2026-11-16', preferred_time: 'afternoon' })
   })
 })

@@ -14,6 +14,21 @@ export function UpdatedStamp({ at, stale = false }: { at: Date | null; stale?: b
   )
 }
 
+/** Says that a period's figures did not load, or that the ones on screen could not be refreshed. */
+export function PeriodNotice({ load, days }: { load: { data?: unknown; error?: string; retry: () => void }; days: number }) {
+  if (!load.error) return null
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-800">
+      <p className="min-w-0 flex-1 basis-60">
+        {load.data ? 'These figures may be out of date. The refresh failed:' : `Could not load the last ${days} days.`} {load.error}
+      </p>
+      <button type="button" className="btn-secondary" onClick={load.retry}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
 export interface AttentionItem {
   key: string
   tone: 'warn' | 'danger' | 'brand'
@@ -54,7 +69,7 @@ function AttentionRow({ item, first }: { item: AttentionItem; first: boolean }) 
   const Icon = ATTENTION_ICON[item.tone]
   const content: ReactNode = (
     <>
-      <span aria-hidden="true" className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${TONES[item.tone].chip}`}>
+      <span aria-hidden="true" className={`flex size-[32px] shrink-0 items-center justify-center rounded-lg ${TONES[item.tone].chip}`}>
         <Icon className="size-[18px]" />
       </span>
       <span className="min-w-0 flex-1">

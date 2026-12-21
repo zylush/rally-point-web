@@ -1,5 +1,6 @@
 import { isSafeLink } from './clubProfile'
-import type { PublicClubProfile } from '../types'
+import { DEFAULT_CLUB_SLUG } from './tenant'
+import type { PublicClubListing, PublicClubProfile } from '../types'
 import { peso } from '../types'
 
 /** One, two or three columns of club cards, depending on the screen. */
@@ -16,6 +17,25 @@ export function shortClubGrid(clubCount: number) {
     return { list: 'grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-2', tile: 'sm:col-span-2 lg:col-span-1' }
   }
   return null
+}
+
+/** The default club first, then the rest by name. */
+export function byDefaultThenName(a: PublicClubListing, b: PublicClubListing) {
+  if (a.slug === DEFAULT_CLUB_SLUG && b.slug !== DEFAULT_CLUB_SLUG) return -1
+  if (b.slug === DEFAULT_CLUB_SLUG && a.slug !== DEFAULT_CLUB_SLUG) return 1
+  return a.name.localeCompare(b.name)
+}
+
+/** Featured clubs in the superadmin's order, then the default club, then the rest by name. */
+export function byFeaturedThenName(a: PublicClubListing, b: PublicClubListing) {
+  return (a.featured_place ?? Infinity) === (b.featured_place ?? Infinity)
+    ? byDefaultThenName(a, b)
+    : (a.featured_place ?? Infinity) - (b.featured_place ?? Infinity)
+}
+
+/** Only the featured clubs, in the superadmin's order. */
+export function featuredClubsOf(clubs: PublicClubListing[]) {
+  return clubs.filter((club) => club.featured_place != null).sort(byFeaturedThenName)
 }
 
 export function plural(count: number, one: string, many = `${one}s`) {
@@ -35,11 +55,6 @@ export function callName(fullName: string) {
   return words[index] ?? fullName.trim()
 }
 
-/** A peso amount that never breaks between "Php" and the number. */
-export function pesoKeep(amount: number) {
-  return peso(amount).replace(/^Php /, 'Php ')
-}
-
 /** "4 indoor · 2 outdoor", or one of the two; null when the club has no courts with a type. */
 export function courtTypeCounts(indoor: number | null | undefined, outdoor: number | null | undefined) {
   const parts = [
@@ -53,8 +68,8 @@ export function courtTypeCounts(indoor: number | null | undefined, outdoor: numb
 export function rateLines(regular: number | null, member: number | null) {
   if (regular == null) return { regular: 'No courts open for booking yet', member: null }
   return {
-    regular: `From ${pesoKeep(regular)} per hour`,
-    member: member != null && member < regular ? `Members from ${pesoKeep(member)}` : null,
+    regular: `From ${peso(regular)} per hour`,
+    member: member != null && member < regular ? `Members from ${peso(member)}` : null,
   }
 }
 

@@ -159,7 +159,7 @@ export function JoinClubPage() {
       ) : null}
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary max-sm:w-full"
         onClick={() => void confirmJoin()}
         disabled={busy}
         aria-busy={busy}
@@ -173,28 +173,27 @@ export function JoinClubPage() {
   )
 }
 
-/** The page heading comes from the frame; the club's picture (or a labelled sample) sits above the card. */
+/** The page heading comes from the frame; the club's picture (or a labelled sample) sits below the card. */
 function JoinCard({ title, club, children }: { title: string; club?: PublicClub; children: ReactNode }) {
   return (
     <PublicFrame title={title} accountLinks="login" width="narrow">
       <div className="enter-rise max-w-md space-y-4">
+        <div className="card space-y-3 p-4 text-subtitle text-muted">{children}</div>
         {club ? (
           <ClubImage
             photos={[]}
             seed={club.slug}
             alt={`Photo of ${club.name}`}
-            priority
             sizes="(min-width: 768px) 448px, 100vw"
             className="aspect-[16/7] w-full rounded-[12px]"
           />
         ) : null}
-        <div className="card space-y-4 p-5 text-subtitle text-muted">{children}</div>
       </div>
     </PublicFrame>
   )
 }
 
-/** The join page's shape (heading, picture, a line of text, two buttons) while the club link is checked. */
+/** The join page's shape (heading, a line of text, two buttons, picture) while the club link is checked. */
 function JoinCardLoading() {
   return (
     <PublicFrame title="Join a club" accountLinks="login" heading="none" width="narrow">
@@ -202,15 +201,15 @@ function JoinCardLoading() {
         <LoadingShapes label="Loading club…">
           <div className="space-y-4" aria-hidden>
             <SkeletonLine size="heading" className="w-3/4" />
-            <SkeletonBlock className="aspect-[16/7] w-full rounded-[12px]!" />
-            <div className="card space-y-4 p-5">
+            <div className="card space-y-3 p-4">
               <div>
                 <SkeletonLine size="subtitle" />
                 <SkeletonLine size="subtitle" className="w-2/3" />
               </div>
-              <SkeletonBlock className="h-[54px] w-full rounded-[10px]!" />
-              <SkeletonBlock className="h-[54px] w-full rounded-[10px]!" />
+              <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:w-48 rounded-[10px]!" />
+              <SkeletonBlock className="h-[48px] w-[112px] rounded-[10px]!" />
             </div>
+            <SkeletonBlock className="aspect-[16/7] w-full rounded-[12px]!" />
           </div>
         </LoadingShapes>
       </div>

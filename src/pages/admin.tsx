@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Clock3, Pencil, Plus, Search, UserPlus } from 'lucide-react'
+import { Pencil, Plus, Search } from 'lucide-react'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { BackButton } from '../components/BackButton'
 import { LoadingShapes, SkeletonBlock, SkeletonLine } from '../components/Skeleton'
@@ -8,8 +8,6 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { isDemoMode } from '../lib/supabase'
 import type {
-  Court,
-  CourtSession,
   Member,
   MembershipType,
   MemberStatus,
@@ -17,24 +15,26 @@ import type {
   Transaction,
   Venue,
 } from '../types'
-import { fmtDate, fmtTime, peso } from '../types'
+import { fmtDate, peso } from '../types'
+import { CourtDesk, MemberRowCells, WalkInForm, type DeskTabProps } from './staff'
 
 /*
  * Loading shapes for the admin screens, drawn to the size of what replaces them
- * (`text-sm` and `text-xs` lines, 54px buttons, `.list-row` rows) so nothing jumps.
+ * (name and detail lines, buttons, `.list-row` rows) so nothing jumps.
  */
 
 /** A `.list-row` with a name, a detail line and a short value or status pill on the right. */
-function RowShapes({ count, pill = false }: { count: number; pill?: boolean }) {
+function RowShapes({ count, pill, avatar }: { count: number; pill: boolean; avatar: boolean }) {
   return (
     <>
       {Array.from({ length: count }, (_, key) => (
-        <div key={key} className="list-row">
-          <div className="min-w-0 flex-1">
-            <SkeletonLine size="small" className="w-3/5" />
-            <SkeletonLine size="caption" className="w-2/5" />
+        <div key={key} className="list-row min-h-16">
+          {avatar ? <SkeletonBlock className="size-9 shrink-0 rounded-xl!" /> : null}
+          <div className={`min-w-0 flex-1 ${avatar ? 'sm:grid sm:grid-cols-2 sm:gap-4' : ''}`}>
+            <SkeletonLine size="subtitle" className="w-3/5" />
+            <SkeletonLine className="w-2/5" />
           </div>
-          {pill ? <SkeletonBlock className="h-[23px] w-16 rounded-full!" /> : <SkeletonLine size="small" className="w-16" />}
+          {pill ? <SkeletonBlock className="h-6 w-16 rounded-full!" /> : <SkeletonLine size="subtitle" className="w-20" />}
         </div>
       ))}
     </>
@@ -42,12 +42,11 @@ function RowShapes({ count, pill = false }: { count: number; pill?: boolean }) {
 }
 
 /** A card of list rows: transactions, members or users. */
-function AdminListLoading({ label, count, pill = false, compact = false }: { label: string; count: number; pill?: boolean; compact?: boolean }) {
+function AdminListLoading({ label, count, pill = false, avatar = false }: { label: string; count: number; pill?: boolean; avatar?: boolean }) {
   return (
     <LoadingShapes label={label}>
-      {/* The member list is a `p-2` card whose rows add their own `px-2`. */}
-      <div className={`card ${compact ? 'p-2 *:px-2' : 'p-4'}`} aria-hidden>
-        <RowShapes count={count} pill={pill} />
+      <div className="card max-w-[860px] px-4 py-1" aria-hidden>
+        <RowShapes count={count} pill={pill} avatar={avatar} />
       </div>
     </LoadingShapes>
   )
@@ -57,22 +56,22 @@ function AdminListLoading({ label, count, pill = false, compact = false }: { lab
 function MemberFormLoading() {
   return (
     <LoadingShapes label="Loading member…">
-      <div className="card p-4 space-y-3" aria-hidden>
+      <div className="form-panel form-grid card p-4" aria-hidden>
         {['w-24', 'w-14', 'w-14', 'w-36', 'w-14', 'w-24'].map((width, key) => (
-          <div key={key}>
+          <div key={key} className={key === 0 || key === 5 ? 'col-span-full' : undefined}>
             <div className="mb-[0.4rem] flex h-[22px] items-center">
               <div className={`skeleton h-3.5 ${width}`} />
             </div>
-            <SkeletonBlock className="h-[54px] w-full rounded-[14px]!" />
+            <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:max-w-[440px] rounded-[14px]!" />
           </div>
         ))}
-        <div>
+        <div className="col-span-full">
           <div className="mb-[0.4rem] flex h-[22px] items-center">
             <div className="skeleton h-3.5 w-12" />
           </div>
-          <SkeletonBlock className="h-24 w-full rounded-[14px]!" />
+          <SkeletonBlock className="h-[104px] sm:h-[96px] w-full rounded-[14px]!" />
         </div>
-        <SkeletonBlock className="h-[54px] w-full rounded-[16px]!" />
+        <SkeletonBlock className="h-[52px] w-full sm:h-[48px] sm:w-44 rounded-[16px]!" />
       </div>
     </LoadingShapes>
   )
@@ -113,7 +112,7 @@ export function AdminMembers() {
         right={
           <button
             type="button"
-            className="w-10 h-10 rounded-full bg-brand-700 text-white flex items-center justify-center shadow-xs"
+            className="flex size-12 items-center justify-center rounded-full bg-brand-700 text-white"
             onClick={() => nav('/admin/members/new')}
             aria-label="New member"
           >
@@ -122,39 +121,30 @@ export function AdminMembers() {
         }
       />
       <main className="safe-bottom px-4 pt-4 space-y-3">
-        <div className="relative">
-                  <Search
-                    size={16}
-                    className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-slate-400"
-                    aria-hidden
-                  />
-                  <input
-                    className="input input-with-icon"
-                    type="search"
-                    placeholder="Search members…"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    aria-label="Search members"
-                  />
-                </div>
+        <div className="relative sm:max-w-[420px]">
+          <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-muted" aria-hidden />
+          <input
+            className="input input-with-icon"
+            type="search"
+            placeholder="Search members…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label="Search members"
+          />
+        </div>
         {loading ? (
-          <AdminListLoading label="Loading members…" count={6} pill compact />
+          <AdminListLoading label="Loading members…" count={6} pill avatar />
         ) : (
-          <section className="enter-rise card p-2">
+          <section className="enter-rise card max-w-[860px] px-4 py-1">
+            {filtered.length === 0 ? <p className="py-3 text-body text-muted">No members found.</p> : null}
             {filtered.map((m) => (
               <button
                 key={m.id}
                 type="button"
-                className="list-row px-2 w-full text-left"
+                className="list-row min-h-16 w-full text-left"
                 onClick={() => nav(`/admin/members/${m.id}`)}
               >
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm truncate">{m.full_name}</p>
-                  <p className="text-xs text-slate-400">
-                    {m.member_code} · <span className="capitalize">{m.membership_type ?? 'Player, no membership'}</span>
-                  </p>
-                </div>
-                <span className={`pill ${m.status === 'active' ? 'pill-ok' : 'pill-warn'}`}>{m.status}</span>
+                <MemberRowCells member={m} />
               </button>
             ))}
           </section>
@@ -235,56 +225,56 @@ export function AdminMemberForm() {
         {loading ? (
           <MemberFormLoading />
         ) : (
-          <form className="enter-rise card p-4 space-y-3" onSubmit={submit}>
-            <div>
-              <label className="label">Full name</label>
-              <input className="input" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
+          <form className="enter-rise form-panel form-grid card p-4" onSubmit={submit}>
+            <div className="col-span-full">
+              <label className="label" htmlFor="member-name">Full name</label>
+              <input id="member-name" className="input" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </div>
             <div>
-              <label className="label">Email</label>
-              <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <label className="label" htmlFor="member-email">Email</label>
+              <input id="member-email" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div>
-              <label className="label">Phone</label>
-              <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              <label className="label" htmlFor="member-phone">Phone</label>
+              <input id="member-phone" className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
             </div>
             <div>
-              <label className="label">Membership type</label>
+              <label className="label" htmlFor="member-plan">Membership type</label>
               {isPlayer ? (
                 <p className="text-sm text-amber-800 mb-2" role="note">
                   This player has no membership yet. Saving gives them the plan you choose here.
                 </p>
               ) : null}
-              <select className="input" value={type} onChange={(e) => setType(e.target.value as MembershipType)}>
+              <select id="member-plan" className="input" value={type} onChange={(e) => setType(e.target.value as MembershipType)}>
                 <option value="basic">Basic</option>
                 <option value="standard">Standard</option>
                 <option value="premium">Premium</option>
               </select>
             </div>
             <div>
-              <label className="label">Status</label>
-              <select className="input" value={status} onChange={(e) => setStatus(e.target.value as MemberStatus)}>
+              <label className="label" htmlFor="member-status">Status</label>
+              <select id="member-status" className="input" value={status} onChange={(e) => setStatus(e.target.value as MemberStatus)}>
                 <option value="active">Active</option>
                 <option value="pending">Pending</option>
                 <option value="expired">Expired</option>
                 <option value="suspended">Suspended</option>
               </select>
             </div>
-            <div>
-              <label className="label">Expiry date</label>
-              <input className="input" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+            <div className="col-span-full">
+              <label className="label" htmlFor="member-expiry">Expiry date</label>
+              <input id="member-expiry" className="input" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
             </div>
-            <div>
-              <label className="label">Notes</label>
-              <textarea className="input min-h-24" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <div className="col-span-full">
+              <label className="label" htmlFor="member-notes">Notes</label>
+              <textarea id="member-notes" className="input min-h-24" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
-            {error ? <p className="text-sm font-semibold text-red-600">{error}</p> : null}
-            <button className="btn-primary" disabled={busy} aria-busy={busy}>
+            {error ? <p role="alert" className="col-span-full text-sm font-semibold text-red-600">{error}</p> : null}
+            <button className="btn-primary max-sm:w-full" disabled={busy} aria-busy={busy}>
               {busy ? 'Saving…' : isNew ? 'Create member' : 'Save changes'}
             </button>
             {!isNew ? (
-              <p className="text-xs text-slate-400 flex items-center gap-1 justify-center">
-                <Pencil size={12} /> Editing existing record
+              <p className="flex items-center gap-1 text-body text-muted">
+                <Pencil size={14} aria-hidden /> Editing existing record
               </p>
             ) : null}
           </form>
@@ -298,268 +288,96 @@ export function AdminOps() {
   const { user } = useAuth()
   const [venues, setVenues] = useState<Venue[]>([])
   const [venueId, setVenueId] = useState('')
-  const [courts, setCourts] = useState<Court[]>([])
-  const [sessions, setSessions] = useState<CourtSession[]>([])
-  const [members, setMembers] = useState<Member[]>([])
-  const [courtId, setCourtId] = useState('')
-  const [memberId, setMemberId] = useState('')
-  const [guest, setGuest] = useState('')
-  const [hours, setHours] = useState(1)
-  const [msg, setMsg] = useState<string | null>(null)
-  const [tab, setTab] = useState<'rent' | 'playing' | 'extend' | 'walkin' | 'checkin'>('playing')
-  const [checkMemberId, setCheckMemberId] = useState('')
-  const [checkNote, setCheckNote] = useState('')
-  const [wiName, setWiName] = useState('')
-  const [wiPhone, setWiPhone] = useState('')
-  const [wiPurpose, setWiPurpose] = useState('Day pass')
-  const [wiAmount, setWiAmount] = useState(350)
-
-  async function reload() {
-    let selectedVenueId = venueId
-    if (typeof api.listVenues === 'function') {
-      const accessibleVenues = await api.listVenues(user?.id, 'admin')
-      setVenues(accessibleVenues)
-      selectedVenueId = venueId && accessibleVenues.some((venue) => venue.id === venueId) ? venueId : accessibleVenues[0]?.id ?? ''
-      if (selectedVenueId !== venueId) setVenueId(selectedVenueId)
-    }
-    const [c, s, m] = await Promise.all([
-      selectedVenueId ? api.listCourts(selectedVenueId) : api.listCourts(),
-      selectedVenueId ? api.playingSessions(selectedVenueId) : api.playingSessions(),
-      api.listMembers(),
-    ])
-    setCourts(c)
-    setSessions(s)
-    setMembers(m)
-    if (!courtId && c[0]) setCourtId(c.find((x) => x.status === 'available')?.id ?? c[0].id)
-    if (!memberId && m[0]) setMemberId(m[0].id)
-    if (!checkMemberId && m[0]) setCheckMemberId(m.find((x) => x.status === 'active')?.id ?? m[0].id)
-  }
+  const [venueError, setVenueError] = useState<string | null>(null)
 
   useEffect(() => {
-    void reload()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [venueId])
+    let active = true
+    void api.listVenues(user?.id, 'admin').then((next) => {
+      if (!active) return
+      setVenues(next)
+      setVenueId(next[0]?.id ?? '')
+    }).catch((cause: unknown) => {
+      if (active) setVenueError(cause instanceof Error ? cause.message : 'Could not load venues')
+    })
+    return () => { active = false }
+  }, [user?.id])
 
-  async function rent(e: FormEvent) {
-    e.preventDefault()
-    try {
-      await api.createRental({
-        court_id: courtId,
-        ...(venueId ? { venue_id: venueId } : {}),
-        member_id: memberId || undefined,
-        guest_name: guest || undefined,
-        hours,
-        created_by: user?.id,
-      })
-      setMsg('Court rental started')
-      setTab('playing')
-      await reload()
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
-  }
+  return (
+    <CourtDesk role="admin" venueId={venueId} OtherTabs={AdminDeskTabs}>
+      {venues.length > 1 ? (
+        <section className="card p-3">
+          <label className="label" htmlFor="admin-ops-venue">Venue</label>
+          <select id="admin-ops-venue" className="input sm:max-w-[400px]" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
+            {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+          </select>
+        </section>
+      ) : null}
+      {venueError ? <section className="card p-4 text-sm text-red-600" role="alert">{venueError}</section> : null}
+    </CourtDesk>
+  )
+}
 
-  async function extend(sessionId: string) {
-    await api.extendSession(sessionId, 1, user?.id)
-    setMsg('Extended +1 hour')
-    await reload()
-    setTimeout(() => setMsg(null), 2000)
-  }
-
-  async function end(sessionId: string) {
-    await api.endSession(sessionId)
-    setMsg('Session ended')
-    await reload()
-    setTimeout(() => setMsg(null), 2000)
-  }
-
-  async function walkIn(e: FormEvent) {
-    e.preventDefault()
-    try {
-      await api.createWalkIn({
-        full_name: wiName,
-        phone: wiPhone,
-        purpose: wiPurpose,
-        amount: wiAmount,
-        ...(venueId ? { venue_id: venueId } : {}),
-        created_by: user?.id,
-      })
-      setMsg('Walk-in registered')
-      setWiName('')
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed')
-    } finally {
-      setTimeout(() => setMsg(null), 2500)
-    }
-  }
+function AdminDeskTabs({ tab, venueId, members, setMsg }: DeskTabProps) {
+  const { user } = useAuth()
+  const [checkMemberId, setCheckMemberId] = useState('')
+  const activeMembers = members.filter((m) => m.status === 'active')
+  // A pick that is no longer on the list (another venue, a member put on hold) does not count.
+  const checkMember = activeMembers.find((m) => m.id === checkMemberId)
+  const [checkError, setCheckError] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const checkingRef = useRef(false)
+  const [checkNote, setCheckNote] = useState('')
 
   async function checkIn(e: FormEvent) {
     e.preventDefault()
-    if (venueId) await api.checkIn(checkMemberId, user?.id, checkNote || undefined, venueId)
-    else await api.checkIn(checkMemberId, user?.id, checkNote || undefined)
-    setMsg('Checked in')
-    setCheckNote('')
-    setTimeout(() => setMsg(null), 2000)
+    if (!checkMember || checkingRef.current) return
+    checkingRef.current = true
+    setChecking(true)
+    setCheckError(null)
+    try {
+      if (venueId) await api.checkIn(checkMember.id, user?.id, checkNote || undefined, venueId)
+      else await api.checkIn(checkMember.id, user?.id, checkNote || undefined)
+      setMsg({ text: 'Checked in' })
+      setCheckMemberId('')
+      setCheckNote('')
+    } catch (err) {
+      setCheckError(err instanceof Error && err.message ? err.message : 'Could not check in. Check your connection and try again.')
+    } finally {
+      checkingRef.current = false
+      setChecking(false)
+    }
   }
 
   return (
-    <AppShell role="admin">
-      <AppHeader title="Floor ops" subtitle="Check-in · courts · walk-in" right={<SignOutButton />} />
-      <main className="safe-bottom px-4 pt-3 space-y-3">
-        {venues.length > 1 ? (
-          <section className="card p-3">
-            <label className="label" htmlFor="admin-ops-venue">Venue</label>
-            <select id="admin-ops-venue" className="input" value={venueId} onChange={(event) => setVenueId(event.target.value)}>
-              {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+    <>
+      {tab === 'walkin' ? (
+        <WalkInForm venueId={venueId} setMsg={setMsg} />
+      ) : null}
+
+      {tab === 'checkin' ? (
+        <form className="form-panel max-w-[480px] card p-4 space-y-3" onSubmit={checkIn}>
+          <div>
+            <label className="label" htmlFor="admin-checkin-member">Member</label>
+            <select id="admin-checkin-member" className="input" required disabled={checking} value={checkMember?.id ?? ''} onChange={(e) => setCheckMemberId(e.target.value)}>
+              <option value="">Choose a member</option>
+              {activeMembers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name} ({m.member_code})
+                </option>
+              ))}
             </select>
-          </section>
-        ) : null}
-        <div className="text-tabs text-tabs-fill" role="group" aria-label="Floor ops">
-          {(
-            [
-              ['playing', 'Playing'],
-              ['rent', 'Rent'],
-              ['extend', 'Extend'],
-              ['walkin', 'Walk-in'],
-              ['checkin', 'Check-in'],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={tab === k}
-              onClick={() => setTab(k)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {tab === 'playing' ? (
-          <section className="card p-4">
-            <h2 className="font-extrabold mb-2 flex items-center gap-2">
-              <Clock3 size={18} /> Currently playing
-            </h2>
-            {sessions.length === 0 ? <p className="text-sm text-slate-500">No live sessions.</p> : null}
-            {sessions.map((s) => {
-              const fallbackPlayers = [
-                s.member ? { full_name: s.member.full_name } : null,
-                s.guest_name ? { full_name: s.guest_name } : null,
-              ].filter((player): player is { full_name: string } => Boolean(player))
-              const names = (s.players?.length ? s.players : fallbackPlayers).map((p) => p.full_name)
-              const playerLabel = names.length ? names.join(', ') : 'Guest'
-
-              return (
-                <div key={s.id} className="list-row flex-wrap items-start">
-                  <div className="flex-1 min-w-0 basis-full">
-                    <p className="font-bold text-sm">{s.court?.name}</p>
-                    <p className="text-xs text-slate-500">
-                      {playerLabel} · until {fmtTime(s.end_at)}
-                    </p>
-                    <p className="text-xs font-semibold text-brand-800 mt-1">{peso(s.amount)}</p>
-                  </div>
-                  <div className="flex w-full flex-wrap gap-2">
-                    <button type="button" className="btn-compact" onClick={() => void extend(s.id)}>
-                      +1h
-                    </button>
-                    <button type="button" className="btn-compact btn-compact-danger" onClick={() => void end(s.id)}>
-                      End
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </section>
-        ) : null}
-
-        {tab === 'rent' ? (
-          <form className="card p-4 space-y-3" onSubmit={rent}>
-            <div>
-              <label className="label">Court</label>
-              <select className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
-                {courts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} · {c.status} · {peso(c.hourly_rate)}/h
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label">Member</label>
-              <select className="input" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-                <option value="">Guest only</option>
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label">Guest name</label>
-              <input className="input" value={guest} onChange={(e) => setGuest(e.target.value)} />
-            </div>
-            <div>
-              <label className="label">Hours</label>
-              <input className="input" type="number" min={1} max={6} value={hours} onChange={(e) => setHours(Number(e.target.value))} />
-            </div>
-            <button className="btn-primary" type="submit">
-              Start rental
-            </button>
-          </form>
-        ) : null}
-
-        {tab === 'extend' ? (
-          <section className="card p-4">
-            {sessions.map((s) => (
-              <button key={s.id} type="button" className="list-row w-full text-left" onClick={() => void extend(s.id)}>
-                <div className="flex-1">
-                  <p className="font-semibold text-sm">{s.court?.name}</p>
-                  <p className="text-xs text-slate-400">Ends {fmtTime(s.end_at)}</p>
-                </div>
-                <span className="pill pill-brand">+1 hour</span>
-              </button>
-            ))}
-          </section>
-        ) : null}
-
-        {tab === 'walkin' ? (
-          <form className="card p-4 space-y-3" onSubmit={walkIn}>
-            <div className="flex items-center gap-2 font-bold text-brand-800">
-              <UserPlus size={18} /> Walk-in
-            </div>
-            <input className="input" required placeholder="Full name" value={wiName} onChange={(e) => setWiName(e.target.value)} />
-            <input className="input" placeholder="Phone" value={wiPhone} onChange={(e) => setWiPhone(e.target.value)} />
-            <input className="input" value={wiPurpose} onChange={(e) => setWiPurpose(e.target.value)} />
-            <input className="input" type="number" min={0} value={wiAmount} onChange={(e) => setWiAmount(Number(e.target.value))} />
-            <button className="btn-primary" type="submit">
-              Register
-            </button>
-          </form>
-        ) : null}
-
-        {tab === 'checkin' ? (
-          <form className="card p-4 space-y-3" onSubmit={checkIn}>
-            <select className="input" value={checkMemberId} onChange={(e) => setCheckMemberId(e.target.value)}>
-              {members
-                .filter((m) => m.status === 'active')
-                .map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name} ({m.member_code})
-                  </option>
-                ))}
-            </select>
-            <input className="input" placeholder="Note" value={checkNote} onChange={(e) => setCheckNote(e.target.value)} />
-            <button className="btn-primary" type="submit">
-              Confirm check-in
-            </button>
-          </form>
-        ) : null}
-      </main>
-      {msg ? <div className="toast">{msg}</div> : null}
-      </AppShell>
+          </div>
+          <div>
+            <label className="label" htmlFor="admin-checkin-note">Note (optional)</label>
+            <input id="admin-checkin-note" className="input" disabled={checking} value={checkNote} onChange={(e) => setCheckNote(e.target.value)} />
+          </div>
+          {checkError ? <p role="alert" className="text-sm font-semibold text-red-700">{checkError}</p> : null}
+          <button className="btn-primary max-sm:w-full" type="submit" disabled={!checkMember || checking} aria-busy={checking}>
+            {checking ? 'Checking in…' : 'Confirm check-in'}
+          </button>
+        </form>
+      ) : null}
+    </>
   )
 }
 
@@ -581,16 +399,16 @@ export function AdminTransactions() {
         {loading ? (
           <AdminListLoading label="Loading transactions…" count={6} />
         ) : (
-          <section className="enter-rise card p-4">
+          <section className="enter-rise card max-w-[860px] px-4 py-1">
             {rows.map((t) => (
-              <div key={t.id} className="list-row">
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm truncate">{t.description}</p>
-                  <p className="text-xs text-slate-400">
-                    {t.member?.full_name ?? 'Walk-in / club'} · {fmtDate(t.created_at)}
-                  </p>
-                </div>
-                <p className="font-bold text-sm">{peso(t.amount)}{!isDemoMode || t.verification_status === 'unverified' ? ' recorded' : ''}</p>
+              // The detail line runs under the amount, so a phone row stays two lines.
+              <div key={t.id} className="list-row min-h-16 flex-wrap content-center items-baseline! gap-y-0!">
+                <p className="min-w-0 flex-1 text-subtitle font-semibold text-ink wrap-anywhere">{t.description}</p>
+                <p className="shrink-0 text-subtitle font-bold tabular-nums whitespace-nowrap">{peso(t.amount)}</p>
+                <p className="basis-full text-body text-muted wrap-anywhere">
+                  {t.member?.full_name ?? 'Walk-in / club'} · {fmtDate(t.created_at)}
+                  {t.verification_status === 'verified' ? ' · Verified' : !isDemoMode || t.verification_status === 'unverified' ? ' · Recorded' : ''}
+                </p>
               </div>
             ))}
           </section>
@@ -622,14 +440,14 @@ export function AdminUsers() {
         {loading ? (
           <AdminListLoading label="Loading users…" count={5} pill />
         ) : (
-          <section className="enter-rise card p-4">
+          <section className="enter-rise card max-w-[860px] px-4 py-1">
             {users.map((u) => (
-              <div key={u.id} className="list-row">
+              <div key={u.id} className="list-row min-h-16">
                 <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm">{u.full_name}</p>
-                  <p className="text-xs text-slate-400 truncate">{u.email}</p>
+                  <p className="text-subtitle font-semibold text-ink wrap-anywhere">{u.full_name}</p>
+                  <p className="text-body text-muted wrap-anywhere">{u.email}</p>
                 </div>
-                <span className="pill pill-brand capitalize">{u.role}</span>
+                <span className="pill pill-brand">{u.role.charAt(0).toUpperCase() + u.role.slice(1)}</span>
               </div>
             ))}
           </section>

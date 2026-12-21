@@ -55,7 +55,8 @@ with expected(version) as (
          'members_club_user_key present and members_user_id_key absent'
   union all
   select 3, 'reservation_writes_still_paused', true,
-         not exists (select 1 from paused p, api_roles r where has_function_privilege(r.role, p.signature, 'EXECUTE')),
+         not exists (select 1 from paused p, api_roles r where has_function_privilege(r.role, p.signature, 'EXECUTE')
+                     and not (r.role = 'authenticated' and p.signature in ('public.create_desk_rental(uuid, uuid, uuid, uuid, text, integer)', 'public.add_member_to_session(uuid, uuid)', 'public.extend_desk_session(uuid, integer)', 'public.end_desk_session(uuid)'))),
          (select count(*)::text from paused) || ' booking functions checked for anon and authenticated'
   union all
   select 4, 'platform_tables_have_row_security', true,

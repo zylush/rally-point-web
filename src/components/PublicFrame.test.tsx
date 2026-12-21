@@ -38,7 +38,7 @@ describe('PublicFrame for visitors', () => {
     expect(screen.getByRole('link', { name: 'bRineLy home' })).toHaveAttribute('href', '/')
     const main = within(screen.getByRole('navigation', { name: 'Main' }))
     expect(main.getByRole('link', { name: 'Find a court' })).toHaveAttribute('aria-current', 'page')
-    expect(main.getByRole('link', { name: 'Rent a coach' })).toHaveAttribute('href', '/coaches')
+    expect(main.getByRole('link', { name: 'Book a coach' })).toHaveAttribute('href', '/coaches')
     expect(main.getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/tournaments')
     expect(main.getByRole('link', { name: 'For court owners' })).toHaveAttribute('href', '/owners')
   })

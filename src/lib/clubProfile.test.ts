@@ -91,8 +91,8 @@ describe('club profile rules (mirror the club_business_profile checks)', () => {
   })
 
   it('labels add-on prices in plain words', () => {
-    expect(addonPriceLabel(100, 'per_hour')).toBe('Php 100.00 per hour')
-    expect(addonPriceLabel(50, 'per_item')).toBe('Php 50.00 each')
+    expect(addonPriceLabel(100, 'per_hour')).toBe('Php\u00a0100.00 per hour')
+    expect(addonPriceLabel(50, 'per_item')).toBe('Php\u00a050.00 each')
     expect(addonPriceLabel(0, 'per_booking')).toBe('Free')
   })
 })

@@ -186,6 +186,12 @@ describe('backup and approval gates', () => {
     expect(knownBucketsOnly([memberPhotos], withPhotos)).toBe(false)
     expect(knownBucketsOnly([buckets[0], buckets[0]], ['20261023090000'])).toBe(false)
     expect(knownBucketsOnly([buckets[0], { ...memberPhotos, public: false }], withPhotos)).toBe(false)
+    // Club logos: required once their migration is in the history, and only with the 1 MB limit.
+    const clubLogos = { ...buckets[0], id: 'club-logos', file_size_limit: 1048576 }
+    const withLogos = [...withPhotos, '20261211110000']
+    expect(knownBucketsOnly([clubLogos, buckets[0], memberPhotos], withLogos)).toBe(true)
+    expect(knownBucketsOnly([buckets[0], memberPhotos], withLogos)).toBe(false)
+    expect(knownBucketsOnly([{ ...clubLogos, file_size_limit: 5242880 }, buckets[0], memberPhotos], withLogos)).toBe(false)
     expect(publicObjectUrl('member-photos', 'u/p.webp'))
       .toBe('https://iclrvvsiwypxlwrwgqia.supabase.co/storage/v1/object/public/member-photos/u/p.webp')
     expect(publicObjectUrl('court-photos', 'a/b c.webp'))
@@ -831,6 +837,172 @@ describe('staging releases', () => {
     expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...bookingFeeBreakdownChecks])
     expect(postflight).toContain("version = '20261129130000'")
     expect(postflight).toContain('= 54')
+  })
+
+  it('builds the desk, bills and logos release on the 54-migration state and re-runs every earlier check', async () => {
+    const { bookingFeeBreakdownRelease, deskBillsLogosRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const checks = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = deskBillsLogosRelease
+    expect(release.baseVersions).toEqual([...bookingFeeBreakdownRelease.baseVersions, '20261129130000'])
+    expect(release.baseVersions).toHaveLength(54)
+    expect(release.migrations).toEqual(['20261208090000_desk_rental_resume.sql',
+      '20261208090100_desk_add_member_resume.sql', '20261208090200_desk_extend_resume.sql',
+      '20261208090300_desk_end_resume.sql', '20261211090000_platform_fee_weekly_bills.sql',
+      '20261211100000_club_confirm_72h_admin_bookings.sql', '20261211110000_club_logos.sql'])
+    expect(release.stateCheck).toEqual({ file: 'booking_fee_breakdown_postflight.sql', kind: 'bookingFeeBreakdown' })
+    expect(release.postChecks.map((check: { kind: string, ignore: string[] }) => [check.kind, [...check.ignore]]).slice(0, 7)).toEqual([
+      ['deskBillsLogos', []], ['deskResume', []], ['platformFeeWeeklyBills', []], ['clubConfirm72h', []], ['clubLogos', []],
+      ['bookingFeeBreakdown', ['ledger_has_booking_fee_breakdown']],
+      ['securityFixes', ['ledger_has_security_fixes']],
+    ])
+    expect(release.postChecks.slice(6)).toEqual(bookingFeeBreakdownRelease.postChecks.slice(1))
+    expect(release.isolation).toEqual({ file: 'two_club_isolation_service_fee.sql', plan: 55 })
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { manifest, sha256, contents } = releaseManifest(release)
+    expect(manifest.files.map((file: { path: string }) => file.path)).toEqual([...release.files])
+    // Without the owner's approval of this exact manifest the gate stays shut.
+    const approvals: Record<string, string | null> = releaseApprovals
+    expect(Object.hasOwn(approvals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+
+    // Only the four desk functions reopen. No migration grants a write on a table, or touches the
+    // five functions that stay paused.
+    const sql = release.migrations.map((name: string) => contents.get(`supabase/migrations/${name}`)?.toString('utf8') ?? '').join('\n')
+    const grants = [...sql.matchAll(/^grant [^;]*;/gim)].map(match => match[0])
+    expect(grants.filter(grant => !/^grant execute on function/i.test(grant))).toEqual([
+      'grant select on table public.platform_fee_bills, public.platform_fee_payments, public.platform_fee_reminders to authenticated;',
+    ])
+    expect(grants.filter(grant => /\banon\b/.test(grant))).toEqual([
+      'grant execute on function public.list_club_logos() to anon, authenticated;'])
+    for (const name of ['create_unpaid_desk_booking', 'create_open_play_session', 'join_open_play_session',
+      'leave_open_play_session', 'cancel_booking_reservation']) expect(sql).not.toContain(`public.${name}(`)
+
+    // Each postflight lists exactly the checks registered for its kind, in order.
+    const names = (file: string) => [...(contents.get(`supabase/verification/${file}`)?.toString('utf8') ?? '')
+      .matchAll(/select \d+, '([a-z0-9_]+)'/g)].map(match => match[1])
+    expect(names('desk_bills_logos_postflight.sql')).toEqual([...checks.deskBillsLogosChecks])
+    expect(names('desk_resume_postflight.sql')).toEqual([...checks.deskResumeChecks])
+    expect(names('platform_fee_weekly_bills_postflight.sql')).toEqual([...checks.platformFeeWeeklyBillsChecks])
+    expect(names('club_confirm_72h_admin_bookings_postflight.sql')).toEqual([...checks.clubConfirm72hChecks])
+    expect(names('club_logos_postflight.sql')).toEqual([...checks.clubLogosChecks])
+    expect(contents.get('supabase/verification/desk_bills_logos_postflight.sql')?.toString('utf8')).toContain('= 61')
+  })
+
+  it('builds the lapsed holds release on the 61-migration state: two functions, one new call each', async () => {
+    const { deskBillsLogosRelease, lapsedHoldsRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const { lapsedHoldsChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = lapsedHoldsRelease
+    expect(release.baseVersions).toEqual([...deskBillsLogosRelease.baseVersions,
+      ...deskBillsLogosRelease.migrations.map((name: string) => name.slice(0, 14))])
+    expect(release.baseVersions).toHaveLength(61)
+    expect(release.migrations).toEqual(['20261212090000_club_manage_release_lapsed_holds.sql'])
+    expect(release.stateCheck).toEqual({ file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos' })
+    expect(release.postChecks.slice(0, 2)).toEqual([
+      { file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds', ignore: [] },
+      { file: 'desk_bills_logos_postflight.sql', kind: 'deskBillsLogos', ignore: ['ledger_has_desk_bills_logos'] },
+    ])
+    expect(release.postChecks.slice(2)).toEqual(deskBillsLogosRelease.postChecks.slice(1))
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+
+    // Each function is the 20261211100000 one with a single added call (and its comment).
+    const fix = contents.get('supabase/migrations/20261212090000_club_manage_release_lapsed_holds.sql')?.toString('utf8') ?? ''
+    const original = releaseManifest(deskBillsLogosRelease).contents
+      .get('supabase/migrations/20261211100000_club_confirm_72h_admin_bookings.sql')?.toString('utf8') ?? ''
+    const body = (sql: string, name: string) => {
+      const start = sql.indexOf(`create or replace function public.${name}(`)
+      return start < 0 ? '' : sql.slice(start, sql.indexOf('$$;', start) + 3)
+    }
+    for (const [name, club] of [['club_manage_create_booking', 'p_club_id'], ['club_manage_move_booking', 'v_booking.club_id']]) {
+      const added = `  -- New: cancel the club's lapsed unpaid holds first, so their hours are free again.\n`
+        + `  perform private.release_lapsed_holds(${club});\n`
+      expect(body(fix, name).split(added)).toHaveLength(2)
+      const before = body(original, name)
+      expect(before.length).toBeGreaterThan(0)
+      expect(body(fix, name).replace(added, '').replace(/\n+/g, '\n')).toBe(before.replace(/\n+/g, '\n'))
+    }
+    expect([...fix.matchAll(/^create or replace function ([a-z_.]+)/gm)].map(match => match[1]))
+      .toEqual(['public.club_manage_create_booking', 'public.club_manage_move_booking'])
+    expect(fix).not.toMatch(/^\s*(grant|revoke|alter|drop|create table|create policy)\b/im)
+    const postflight = contents.get('supabase/verification/club_manage_lapsed_holds_postflight.sql')?.toString('utf8') ?? ''
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...lapsedHoldsChecks])
+    expect(postflight).toContain('= 62')
+  })
+
+  it('builds the featured clubs release on the 62-migration state and re-runs every earlier check', async () => {
+    const { featuredClubsRelease, lapsedHoldsRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const { featuredClubsChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = featuredClubsRelease
+    expect(release.baseVersions).toEqual([...lapsedHoldsRelease.baseVersions, '20261212090000'])
+    expect(release.baseVersions).toHaveLength(62)
+    expect(release.migrations).toEqual(['20261212100000_featured_clubs.sql'])
+    expect(release.stateCheck).toEqual({ file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds' })
+    expect(release.postChecks.slice(0, 2)).toEqual([
+      { file: 'featured_clubs_postflight.sql', kind: 'featuredClubs', ignore: [] },
+      { file: 'club_manage_lapsed_holds_postflight.sql', kind: 'lapsedHolds', ignore: ['ledger_has_lapsed_holds_fix'] },
+    ])
+    expect(release.postChecks.slice(2)).toEqual(lapsedHoldsRelease.postChecks.slice(1))
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    // Only the new table is created and written; visitors get one read.
+    const sql = contents.get('supabase/migrations/20261212100000_featured_clubs.sql')?.toString('utf8') ?? ''
+    expect([...sql.matchAll(/\b(?:insert into|update|delete from|create table|alter table)\s+((?:public|private)\.[a-z_]+)/gi)]
+      .map(match => match[1]).filter(name => name !== 'public.featured_clubs')).toEqual([])
+    expect([...sql.matchAll(/^grant [^;]*\banon\b[^;]*;/gim)].map(match => match[0])).toEqual([
+      'grant execute on function public.list_featured_clubs() to anon, authenticated;'])
+    const postflight = contents.get('supabase/verification/featured_clubs_postflight.sql')?.toString('utf8') ?? ''
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...featuredClubsChecks])
+    expect(postflight).toContain('= 63')
+  })
+
+  it('builds the tournament events release on the 63-migration state and re-runs every earlier check', async () => {
+    const { featuredClubsRelease, releaseManifest, releases, tournamentEventsRelease, verifyApplyGate } = await load()
+    const { tournamentEventsChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = tournamentEventsRelease
+    expect(release.baseVersions).toEqual([...featuredClubsRelease.baseVersions, '20261212100000'])
+    expect(release.baseVersions).toHaveLength(63)
+    expect(release.migrations).toEqual(['20261217090000_tournament_events_and_formats.sql',
+      '20261217100000_tournament_registration_payments.sql', '20261217110000_tournament_live_scoreboard.sql',
+      '20261218090000_superadmin_open_play_tournaments.sql'])
+    expect(release.stateCheck).toEqual({ file: 'featured_clubs_postflight.sql', kind: 'featuredClubs' })
+    expect(release.postChecks.slice(0, 2)).toEqual([
+      { file: 'tournament_events_postflight.sql', kind: 'tournamentEvents', ignore: [] },
+      { file: 'featured_clubs_postflight.sql', kind: 'featuredClubs', ignore: ['ledger_has_featured_clubs'] },
+    ])
+    expect(release.postChecks.slice(2)).toEqual(featuredClubsRelease.postChecks.slice(1))
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    // Visitors get exactly the five public reads, and every revoke also closes service_role.
+    const sql = release.migrations.map((name: string) => contents.get(`supabase/migrations/${name}`)?.toString('utf8') ?? '').join('\n')
+    expect([...new Set([...sql.matchAll(/^grant execute on function ([a-z_.]+)\([^;]*\banon\b[^;]*;/gim)].map(match => match[1]))].sort()).toEqual([
+      'public.get_public_club_live_scoreboard', 'public.get_public_tournament', 'public.get_public_tournament_event',
+      'public.list_public_club_tournament_events', 'public.list_public_tournament_events'])
+    expect([...sql.matchAll(/^revoke all on [^;]*;/gim)].map(match => match[0]).filter(line => !line.includes('service_role'))).toEqual([])
+    const postflight = contents.get('supabase/verification/tournament_events_postflight.sql')?.toString('utf8') ?? ''
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...tournamentEventsChecks])
+    expect(postflight).toContain('= 67')
   })
 
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {

@@ -85,10 +85,15 @@ export interface MyClub {
   slug: string
   name: string
   role: ClubRole
+  /** Public link to the club's logo; empty shows the initials badge. */
+  logo_url?: string | null
 }
 
 /** The only club fields shown before sign-in (join links, public TV board). */
-export type PublicClub = Pick<Club, 'id' | 'slug' | 'name'>
+export type PublicClub = Pick<Club, 'id' | 'slug' | 'name'> & {
+  /** Public link to the club's logo; empty shows the initials badge. */
+  logo_url?: string | null
+}
 
 export type ClubStatus = 'provisioning' | 'active' | 'suspended'
 
@@ -121,6 +126,8 @@ export interface PlatformClub {
   club_id: string
   slug: string
   name: string
+  /** The club's logo link; merged in from the logo list, which has active clubs only, so a club in setup shows none. */
+  logo_url?: string | null
   status: ClubStatus
   /** Retired percentage fee, kept at 0 since the flat booking fee. */
   commission_rate: number
@@ -403,6 +410,10 @@ export interface PublicClubListing {
   min_member_rate: number | null
   /** Photo for the club card (a location cover or a court photo); null shows a sample picture. */
   cover_photo?: string | null
+  /** Public link to the club's logo, when it has uploaded one. */
+  logo_url?: string | null
+  /** Place among the clubs the platform superadmin features (1 is first); empty when not featured. */
+  featured_place?: number | null
   /** In-service indoor and outdoor courts at active locations; courts with no type are in neither. */
   indoor_courts: number
   outdoor_courts: number
@@ -412,6 +423,8 @@ export interface PublicClubListing {
 export interface PublicClubDetail {
   slug: string
   name: string
+  /** Public link to the club's logo, when it has uploaded one. */
+  logo_url?: string | null
   city: string | null
   address: string | null
   venues: {
@@ -610,7 +623,7 @@ export interface CoachRequestMessage {
   created_at: string
 }
 
-/** One open future coach lesson slot shown on the public Rent a coach page. */
+/** One open future coach lesson slot shown on the public Book a coach page. */
 export interface PublicCoachSlot {
   slot_id: string
   starts_at: string
@@ -622,7 +635,7 @@ export interface PublicCoachSlot {
   remaining_students: number
 }
 
-/** One active coach across any active club, with open lesson times (public Rent a coach page). */
+/** One active coach across any active club, with open lesson times (public Book a coach page). */
 export interface PublicCoachListing {
   id: string
   full_name: string
@@ -808,8 +821,35 @@ export function bookingFeeBreakdown(booking: Pick<Booking, 'amount' | 'service_f
 /** Minutes a player has to pay before the hours they picked are released. */
 export const BOOKING_HOLD_MINUTES = 15
 
-/** Minutes the club has to check a GCash payment before the request shows as overdue. */
-export const CONFIRM_PAYMENT_MINUTES = 15
+/**
+ * Hours the club has to check a GCash payment (20261211100000_club_confirm_72h_admin_bookings.sql),
+ * never later than the booking's start. After it the request shows as overdue; it is never
+ * cancelled automatically.
+ */
+export const CONFIRM_PAYMENT_HOURS = 72
+
+/** CONFIRM_PAYMENT_HOURS in minutes. */
+export const CONFIRM_PAYMENT_MINUTES = CONFIRM_PAYMENT_HOURS * 60
+
+/** When the club should have checked a payment sent at `sentAt`: 72 hours later, or the booking's start if sooner. */
+export function clubConfirmDeadline(sentAt: number, startAt?: string | null) {
+  const deadline = sentAt + CONFIRM_PAYMENT_MINUTES * 60000
+  const start = startAt ? new Date(startAt).getTime() : Number.NaN
+  // Mirrors submit_booking_payment: a start already passed does not shorten the club's time.
+  return Number.isFinite(start) && start > sentAt ? Math.min(deadline, start) : deadline
+}
+
+/** How long is left, in words: days and hours, hours and minutes, or minutes. */
+export function timeLeftLabel(ms: number) {
+  if (ms < 60000) return 'less than 1 minute'
+  const minutes = Math.ceil(ms / 60000)
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  if (minutes < 60) return plural(minutes, 'minute')
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return minutes % 60 ? `${plural(hours, 'hour')} ${plural(minutes % 60, 'minute')}` : plural(hours, 'hour')
+  const days = Math.floor(hours / 24)
+  return hours % 24 ? `${plural(days, 'day')} ${plural(hours % 24, 'hour')}` : plural(days, 'day')
+}
 
 /** How many days after today (Philippine time) a player may book online (hold_court_booking). */
 export const BOOKING_WINDOW_DAYS = 30
@@ -1022,6 +1062,10 @@ export type MatchSide = 'a' | 'b'
 /** Safe display identity for a player on the club leaderboard or match card (no contact or billing fields). */
 export interface LeaderboardPlayerSummary {
   member_id: string
+  entry_id?: string
+  guest_name?: string | null
+  is_guest?: boolean
+  is_active?: boolean
   full_name: string
   nickname?: string | null
   photo_path?: string | null
@@ -1097,11 +1141,101 @@ export interface LeaderboardScorerStaff {
   can_score: boolean
 }
 
-// ---- Phase 2: Club tournaments (Single-Elimination Bracket & Random Queue Mixer) ----
+// ---- Phase 2+: Club tournaments & multi-division events ----
 
-export type TournamentFormat = 'single_elimination' | 'random_queue'
+export type TournamentFormat =
+  | 'single_elimination'
+  | 'double_elimination'
+  | 'round_robin'
+  | 'pools_knockout'
+  | 'swiss'
+  | 'random_queue'
+  | 'king_of_the_court'
+export type TournamentTeamMode = 'fixed' | 'random_pairs'
+export type TournamentMatchFormat = 'single_game' | 'best_of_3'
+export type TournamentMatchStage =
+  | 'main'
+  | 'pool'
+  | 'winners'
+  | 'losers'
+  | 'grand_finals'
+  | 'grand_finals_reset'
+  | 'third_place'
+  | 'round_robin'
+  | 'swiss'
+  | 'queue'
+  | 'kotc'
 export type TournamentStatus = 'setup' | 'live' | 'completed' | 'cancelled'
 export type TournamentMatchStatus = 'pending' | 'ready' | 'playing' | 'completed' | 'bye' | 'voided'
+export type TournamentFeeMode = 'free' | 'per_player' | 'per_team'
+export type TournamentRegistrationStatus =
+  | 'pending_partner'
+  | 'pending_payment'
+  | 'awaiting_confirmation'
+  | 'confirmed'
+  | 'waitlisted'
+  | 'rejected'
+  | 'cancelled'
+export type TournamentRegistrationMode = 'solo' | 'create_invite' | 'partner_code' | 'free_agent'
+export type TournamentRegistrationDecision = 'confirm' | 'promote' | 'reject'
+export type LiveScoringMode = 'rally' | 'side_out'
+export type LiveTargetPoints = 11 | 15 | 21
+export type LivePointAction = 'rally_a' | 'rally_b' | 'point_a' | 'point_b' | 'switch_serve' | 'end_set'
+
+export interface TournamentRegistration {
+  id: string
+  club_id: string
+  tournament_id: string
+  member_id: string
+  member_name: string
+  member_code: string
+  partner_member_id?: string | null
+  partner_name?: string | null
+  partner_code?: string | null
+  team_name?: string | null
+  is_free_agent: boolean
+  invite_code?: string | null
+  status: TournamentRegistrationStatus
+  fee_amount: number
+  payment_method_id?: string | null
+  payment_reference?: string | null
+  payment_submitted_at?: string | null
+  confirmed_at?: string | null
+  decision_reason?: string | null
+  transaction_id?: string | null
+  waitlist_position?: number | null
+  created_at: string
+  updated_at?: string
+}
+
+export interface MyTournamentRegistration extends TournamentRegistration {
+  club_slug: string
+  club_name: string
+  tournament_title: string
+  division_label?: string | null
+  event_id?: string | null
+  event_title?: string | null
+  tournament_status: TournamentStatus
+  scheduled_at?: string | null
+}
+
+export interface TournamentSetScore {
+  a: number
+  b: number
+}
+
+export interface TournamentEntry {
+  entry_id: string
+  member_id: string | null
+  guest_name?: string | null
+  is_guest: boolean
+  is_active: boolean
+  seed_order?: number
+  full_name: string
+  nickname?: string | null
+  photo_path?: string | null
+  photo_url?: string | null
+}
 
 /** Staff assignment row returned for club admins managing per-tournament scorers. */
 export interface TournamentScorerStaff {
@@ -1116,6 +1250,9 @@ export interface TournamentTeam {
   id: string
   seed: number
   name: string
+  pool_label?: string | null
+  is_withdrawn?: boolean
+  entry_ids?: string[]
   players: LeaderboardPlayerSummary[]
 }
 
@@ -1125,6 +1262,8 @@ export interface TournamentMatch {
   round_number: number
   match_order: number
   round_label: string
+  stage?: TournamentMatchStage
+  pool_label?: string | null
   court_id?: string | null
   court_name?: string | null
   team_a_id?: string | null
@@ -1139,21 +1278,87 @@ export interface TournamentMatch {
   winner_side?: MatchSide | null
   score_a?: number | null
   score_b?: number | null
+  set_scores?: TournamentSetScore[] | null
+  is_walkover?: boolean
+  match_meta?: Record<string, unknown>
   next_match_id?: string | null
   next_match_side?: MatchSide | null
+  loser_next_match_id?: string | null
+  loser_next_match_side?: MatchSide | null
   club_match_id?: string | null
   completed_at?: string | null
   created_at: string
+  live_scoring_mode?: LiveScoringMode
+  live_target_points?: LiveTargetPoints
+  live_win_by_two?: boolean
+  live_score_a?: number
+  live_score_b?: number
+  live_set_number?: number
+  live_sets_a?: number
+  live_sets_b?: number
+  live_completed_sets?: TournamentSetScore[]
+  live_serving_side?: MatchSide
+  live_server_number?: 1 | 2
+  live_history_count?: number
+  live_started_at?: string | null
+  live_updated_at?: string | null
+  is_featured_on_tv?: boolean
+}
+
+export interface TournamentTeamStanding {
+  rank: number
+  team_id: string
+  seed: number
+  name: string
+  pool_label?: string | null
+  is_withdrawn: boolean
+  wins: number
+  losses: number
+  byes: number
+  games_played: number
+  win_pct: number
+  points_for: number
+  points_against: number
+  score_diff: number
+  points: number
+  players: TournamentEntry[]
+}
+
+export interface TournamentPoolStandings {
+  pool_label: string
+  standings: TournamentTeamStanding[]
 }
 
 export interface TournamentSummary {
   id: string
   club_id: string
+  event_id?: string | null
+  division_label?: string | null
+  division_order?: number
   venue_id?: string | null
   venue_name?: string | null
   title: string
   format: TournamentFormat
   team_size: 1 | 2
+  team_mode?: TournamentTeamMode
+  match_format?: TournamentMatchFormat
+  pool_count?: number | null
+  qualifiers_per_pool?: number | null
+  has_third_place?: boolean
+  swiss_rounds?: number | null
+  kotc_win_streak_cap?: number | null
+  registration_open?: boolean
+  registration_opens_at?: string | null
+  registration_closes_at?: string | null
+  max_entries?: number | null
+  entry_fee_php?: number
+  fee_mode?: TournamentFeeMode
+  waitlist_enabled?: boolean
+  allow_free_agents?: boolean
+  confirmed_slots?: number
+  waitlist_count?: number
+  pending_payment_count?: number
+  free_agent_count?: number
   status: TournamentStatus
   counts_for_leaderboard: boolean
   scheduled_at?: string | null
@@ -1169,6 +1374,22 @@ export interface TournamentSummary {
   champion_label?: string | null
 }
 
+export interface TournamentEventSummary {
+  id: string
+  club_id: string
+  venue_id?: string | null
+  venue_name?: string | null
+  title: string
+  scheduled_at?: string | null
+  notes?: string | null
+  status: TournamentStatus
+  created_at: string
+  updated_at?: string
+  division_count: number
+  total_players: number
+  divisions?: TournamentSummary[]
+}
+
 /** The club a tournament is played at, as the cross-club Tournaments page shows it. */
 export interface PublicTournamentClub {
   slug: string
@@ -1181,18 +1402,36 @@ export interface PublicTournamentSummary extends TournamentSummary {
   club: PublicTournamentClub
 }
 
+export interface PublicTournamentEventSummary extends TournamentEventSummary {
+  club: PublicTournamentClub
+}
+
+export interface TournamentEventDetail {
+  club: PublicClub | null
+  event: TournamentEventSummary
+  divisions: TournamentSummary[]
+  can_manage?: boolean
+}
+
 /** Which tournaments the public Tournaments page asks for; null means all of them. */
 export type PublicTournamentFilter = 'live' | 'setup' | 'completed' | null
 
 export interface TournamentDetail {
   club: PublicClub | null
+  event?: TournamentEventSummary | null
   tournament: TournamentSummary
   players: LeaderboardPlayerSummary[]
+  entries?: TournamentEntry[]
   teams: TournamentTeam[]
   matches: TournamentMatch[]
   standings: LeaderboardEntry[]
+  team_standings?: TournamentTeamStanding[]
+  pool_standings?: TournamentPoolStandings[]
   scorers?: TournamentScorerStaff[]
   my_member_id?: string | null
+  my_registration?: TournamentRegistration | null
+  payment_methods?: CheckoutPaymentMethod[]
+  registrations?: TournamentRegistration[]
   can_score?: boolean
   can_manage?: boolean
 }
@@ -1206,6 +1445,101 @@ export interface CreateTournamentInput {
   scheduled_at?: string | null
   notes?: string | null
   player_ids?: string[]
+  team_mode?: TournamentTeamMode
+  match_format?: TournamentMatchFormat
+  pool_count?: number | null
+  qualifiers_per_pool?: number | null
+  has_third_place?: boolean
+  swiss_rounds?: number | null
+  kotc_win_streak_cap?: number | null
+}
+
+export interface CreateTournamentEventDivisionInput {
+  division_label: string
+  format: TournamentFormat
+  team_size: 1 | 2
+  team_mode?: TournamentTeamMode
+  match_format?: TournamentMatchFormat
+  counts_for_leaderboard?: boolean
+  pool_count?: number | null
+  qualifiers_per_pool?: number | null
+  has_third_place?: boolean
+  swiss_rounds?: number | null
+  kotc_win_streak_cap?: number | null
+  notes?: string | null
+  registration_open?: boolean
+  registration_opens_at?: string | null
+  registration_closes_at?: string | null
+  max_entries?: number | null
+  entry_fee_php?: number
+  fee_mode?: TournamentFeeMode
+  waitlist_enabled?: boolean
+  allow_free_agents?: boolean
+}
+
+export interface UpdateTournamentRegistrationSettingsInput {
+  tournament_id: string
+  registration_open: boolean
+  registration_opens_at?: string | null
+  registration_closes_at?: string | null
+  max_entries?: number | null
+  entry_fee_php?: number
+  fee_mode?: TournamentFeeMode
+  waitlist_enabled?: boolean
+  allow_free_agents?: boolean
+}
+
+export interface RegisterForTournamentInput {
+  tournament_id: string
+  mode?: TournamentRegistrationMode
+  partner_member_code?: string | null
+  team_name?: string | null
+}
+
+export interface TournamentRegistrationResult {
+  registration: TournamentRegistration
+  tournament: TournamentSummary
+}
+
+export interface TournamentRegistrationDecisionResult {
+  registration: TournamentRegistration
+  detail: TournamentDetail
+}
+
+export interface CreateTournamentEventInput {
+  title: string
+  venue_id?: string | null
+  scheduled_at?: string | null
+  notes?: string | null
+  divisions: CreateTournamentEventDivisionInput[]
+}
+
+export interface UpdateTournamentEventInput {
+  event_id: string
+  title: string
+  venue_id?: string | null
+  scheduled_at?: string | null
+  notes?: string | null
+}
+
+export interface AddEventDivisionInput extends CreateTournamentEventDivisionInput {
+  event_id: string
+}
+
+export interface UpsertTournamentTeamInput {
+  tournament_id: string
+  entry_1_id: string
+  entry_2_id?: string | null
+  team_name?: string | null
+  team_id?: string | null
+}
+
+export interface SubstituteTournamentPlayerInput {
+  tournament_id: string
+  team_id: string
+  old_entry_id: string
+  new_member_id?: string | null
+  new_guest_name?: string | null
 }
 
 export interface ScoreTournamentMatchInput {
@@ -1214,7 +1548,74 @@ export interface ScoreTournamentMatchInput {
   winner_side: MatchSide
   score_a?: number | null
   score_b?: number | null
+  set_scores?: TournamentSetScore[] | null
   court_id?: string | null
+  is_walkover?: boolean
+}
+
+export interface StartLiveMatchInput {
+  tournament_id: string
+  match_id: string
+  scoring_mode?: LiveScoringMode
+  target_points?: LiveTargetPoints
+  win_by_two?: boolean
+  serving_side?: MatchSide
+  court_id?: string | null
+}
+
+export interface PublicLiveScoreboardMatch {
+  id: string
+  tournament_id: string
+  tournament_title: string
+  division_label?: string | null
+  event_id?: string | null
+  event_title?: string | null
+  format: TournamentFormat
+  team_size: 1 | 2
+  match_format?: TournamentMatchFormat
+  round_label: string
+  stage?: TournamentMatchStage
+  pool_label?: string | null
+  court_id?: string | null
+  court_name?: string | null
+  venue_id?: string | null
+  team_a_name?: string | null
+  team_b_name?: string | null
+  team_a_seed?: number | null
+  team_b_seed?: number | null
+  team_a_players: LeaderboardPlayerSummary[]
+  team_b_players: LeaderboardPlayerSummary[]
+  status: TournamentMatchStatus
+  winner_side?: MatchSide | null
+  score_a?: number | null
+  score_b?: number | null
+  set_scores?: TournamentSetScore[] | null
+  is_walkover?: boolean
+  completed_at?: string | null
+  live_scoring_mode: LiveScoringMode
+  live_target_points: LiveTargetPoints
+  live_win_by_two: boolean
+  live_score_a: number
+  live_score_b: number
+  live_set_number: number
+  live_sets_a: number
+  live_sets_b: number
+  live_completed_sets: TournamentSetScore[]
+  live_serving_side: MatchSide
+  live_server_number: 1 | 2
+  live_history_count: number
+  live_started_at?: string | null
+  live_updated_at?: string | null
+  is_featured_on_tv: boolean
+}
+
+export interface PublicClubLiveScoreboard {
+  club: PublicClub
+  updated_at: string
+  featured_match: PublicLiveScoreboardMatch | null
+  live_matches: PublicLiveScoreboardMatch[]
+  up_next: PublicLiveScoreboardMatch[]
+  recent_results: PublicLiveScoreboardMatch[]
 }
 
 export function qrPayload(memberCode: string, token: string) {
@@ -1268,7 +1669,7 @@ export const CLUB_OPEN_HOUR = 0
 export const CLUB_CLOSE_HOUR = 24
 
 export function peso(n: number) {
-  return `Php ${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return `Php\u00a0${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
 /**
@@ -1291,6 +1692,12 @@ export function fmtTime(iso: string) {
 
 export function fmtDateTime(iso: string) {
   return `${fmtDate(iso)} · ${fmtTime(iso)}`
+}
+
+/** Only repeat the date when a lesson runs into the next Philippine day. */
+export function fmtDateTimeRange(start: string, end: string) {
+  const endLabel = fmtDate(start) === fmtDate(end) ? fmtTime(end) : fmtDateTime(end)
+  return `${fmtDateTime(start)} – ${endLabel}`
 }
 
 /** "6:00 AM" for hour 6; hour 0 and hour 24 are both midnight ("12:00 AM"). */
@@ -1347,4 +1754,178 @@ export function localRangeISO(dateYmd: string, startHour: number, hours: number)
   const start = new Date(Date.UTC(y, m - 1, d, startHour - APP_UTC_OFFSET_HOURS, 0, 0, 0))
   const end = new Date(start.getTime() + hours * 3600000)
   return { start_at: start.toISOString(), end_at: end.toISOString() }
+}
+
+// ---- Platform fee weekly bills (migration 20261211090000) ----
+
+/** Unpaid, a payment reference waiting for Brinely, Paid (week closed), or closed with nothing owed. */
+export type PlatformFeeBillStatus = 'unpaid' | 'payment_sent' | 'paid' | 'waived'
+export type PlatformFeePaymentStatus = 'pending' | 'approved' | 'rejected' | 'voided'
+
+/** One club's weekly platform fee bill (Monday to Sunday, Philippine time, due the Saturday after). */
+export interface PlatformFeeBill {
+  id: string
+  week_start: string
+  week_end: string
+  due_on: string
+  amount: number
+  booking_count: number
+  status: PlatformFeeBillStatus
+  is_closed: boolean
+  closed_at: string | null
+  close_reason: string | null
+  is_overdue: boolean
+  payment_id: string | null
+  payment_status: PlatformFeePaymentStatus | null
+  payment_reference: string | null
+  payment_submitted_at: string | null
+  payment_decision_reason: string | null
+}
+
+/** A bill as the superadmin sees it, with its club. */
+export interface PlatformFeeBillRow extends PlatformFeeBill {
+  club_id: string
+  club_name: string
+  payment_note: string | null
+}
+
+/** This week so far: not billed until the week ends. */
+export interface PlatformFeeWeek {
+  week_start: string
+  week_end: string
+  due_on: string
+  amount: number
+  booking_count: number
+}
+
+/** Where clubs pay Brinely. Empty until the client gives the account and QR. */
+export interface PlatformFeePayTo {
+  pay_to_method: string | null
+  pay_to_name: string | null
+  pay_to_account: string | null
+  qr_image_url: string | null
+  instructions: string | null
+  updated_at: string | null
+}
+
+export type PlatformFeePayToInput = Omit<PlatformFeePayTo, 'updated_at'>
+
+/** The club admins' own reminder: Monday (1) to Saturday (6), an hour in Philippine time, and a note. */
+export interface PlatformFeeReminder {
+  weekday: number
+  hour: number
+  note: string | null
+}
+
+export const PLATFORM_FEE_STATUS_LABEL: Record<PlatformFeeBillStatus, string> = {
+  unpaid: 'Unpaid',
+  payment_sent: 'Payment sent',
+  paid: 'Paid',
+  waived: 'Closed, nothing owed',
+}
+
+export const WEEKDAY_LABEL = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+/** "Nov 30 to Dec 6, 2026" for a bill's week (dates are Philippine calendar days). */
+export function feeWeekLabel(weekStart: string, weekEnd: string) {
+  const fmt = (ymd: string, withYear: boolean) => {
+    const [y, m, d] = ymd.split('-').map(Number)
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-PH', {
+      month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC',
+    })
+  }
+  return `${fmt(weekStart, false)} to ${fmt(weekEnd, true)}`
+}
+
+/** "Sat, Dec 12" for a due date. */
+export function feeDueLabel(dueOn: string) {
+  const [y, m, d] = dueOn.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+
+/*
+ * Club admins (their club) and the Brinely superadmin (any club) manage bookings:
+ * 20261211100000_club_confirm_72h_admin_bookings.sql (club_manage_* functions).
+ */
+
+/** A court the club can book, with its location's hours. */
+export interface ManageCourtOption {
+  venue_id: string
+  venue_name: string
+  timezone: string
+  open_hour: number
+  close_hour: number
+  court_id: string
+  court_name: string
+  court_status: CourtStatus
+  hourly_rate: number
+  member_rate: number | null
+}
+
+/** A member found by name or code, without contact details. */
+export interface ManageMemberOption {
+  member_id: string
+  full_name: string
+  member_code: string
+  status: MemberStatus
+}
+
+/** One of the club's bookings, as the manage screen lists it. */
+export interface ManagedBooking {
+  id: string
+  venue_id: string
+  venue_name: string
+  court_id: string
+  court_name: string
+  member_id: string
+  member_name: string | null
+  start_at: string
+  end_at: string
+  hours: number
+  amount: number
+  service_fee: number
+  status: BookingStatus
+  payment_reference: string | null
+  payment_submitted_at: string | null
+  confirm_by: string | null
+  hold_expires_at: string | null
+  checked_in: boolean
+  created_at: string
+}
+
+/** A booking for a customer who called in. */
+export interface ManualBookingInput {
+  club_id: string
+  court_id: string
+  member_id: string
+  /** YYYY-MM-DD, the location's day. */
+  date: string
+  start_hour: number
+  hours: number
+  mark_paid: boolean
+  note?: string | null
+}
+
+/** What a managed booking is waiting for, in the club's words. */
+export function managedBookingState(b: Pick<ManagedBooking, 'status' | 'payment_submitted_at' | 'confirm_by' | 'hold_expires_at'>, now = Date.now()) {
+  if (b.status === 'pending_payment') {
+    if (b.payment_submitted_at) {
+      return b.confirm_by && new Date(b.confirm_by).getTime() <= now ? 'overdue' : 'payment_sent'
+    }
+    if (b.hold_expires_at) return new Date(b.hold_expires_at).getTime() <= now ? 'lapsed' : 'player_paying'
+    return 'unpaid'
+  }
+  return b.status
+}
+
+export const MANAGED_STATE_LABEL: Record<string, string> = {
+  overdue: 'Payment sent · overdue for the club',
+  payment_sent: 'Payment sent · waiting for the club',
+  player_paying: 'Held while the player pays',
+  lapsed: 'Time to pay ran out',
+  unpaid: 'Not paid yet',
+  confirmed: 'Booked',
+  cancelled: 'Cancelled',
+  completed: 'Completed',
+  no_show: 'No show',
 }

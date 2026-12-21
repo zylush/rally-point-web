@@ -1,22 +1,27 @@
-import { NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import {
+  Award,
   BarChart3,
   Building2,
   CalendarDays,
   Coins,
   Home,
   HelpCircle,
+  Landmark,
   LayoutDashboard,
   LogOut,
   PhoneCall,
   QrCode,
+  ReceiptText,
+  Trophy,
   Tv,
   Users,
 } from 'lucide-react'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ClubRole, Role } from '../types'
 import { useAuth } from '../context/AuthContext'
+import { api } from '../lib/api'
 import { homeFor } from '../lib/roleHome'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useModalDialog } from '../lib/useModalDialog'
@@ -27,8 +32,10 @@ import { SiteHeader } from './SiteHeader'
 
 // Players and members have no app menu: they use the public site and its account menu.
 
-const staffTabs = [
+const staffTabs: NavTab[] = [
   { to: '/staff', end: true, label: 'Home', icon: LayoutDashboard },
+  { to: '/staff/bookings', label: 'Bookings and payments', icon: CalendarDays, sideOnly: true },
+  { to: '/staff/members', label: 'Members', icon: Users, sideOnly: true },
   { to: '/staff/checkin', label: 'Check in', icon: QrCode },
   { to: '/staff/board', label: 'Schedule', icon: Tv },
   { to: '/staff/open', label: 'Open play', icon: Users },
@@ -38,13 +45,15 @@ const staffTabs = [
 
 type NavTab = { to: string; end?: boolean; label: string; icon: typeof Home; sideOnly?: boolean }
 
-// Phones keep six tabs; Analytics is in the desktop menu and opens from Home on a phone.
+// Phones keep six tabs; Analytics, Platform fee, and Tournaments are in the desktop menu and open from Home on a phone.
 const adminTabs: NavTab[] = [
   { to: '/admin', end: true, label: 'Home', icon: LayoutDashboard },
   { to: '/admin/analytics', label: 'Analytics', icon: BarChart3, sideOnly: true },
+  { to: '/admin/platform-fee', label: 'Platform fee', icon: Landmark, sideOnly: true },
   { to: '/admin/ops', label: 'Floor', icon: Home },
   { to: '/admin/board', label: 'Schedule', icon: Tv },
   { to: '/admin/open', label: 'Open play', icon: Users },
+  { to: '/admin/tournaments', label: 'Tournaments', icon: Trophy, sideOnly: true },
   { to: '/admin/bookings', label: 'Bookings', icon: CalendarDays },
   { to: '/admin/help', label: 'Help', icon: HelpCircle },
 ]
@@ -55,17 +64,30 @@ const adminTabs: NavTab[] = [
  */
 function ClubMark({ size }: { size: 'small' | 'large' }) {
   const { activeClub } = useAuth()
-  const box = size === 'large' ? 'w-11 h-11' : 'w-8 h-8'
+  const box = size === 'large' ? 'w-11 h-11' : 'size-[24px]'
   if (!activeClub) return <BrinelyLogo variant="mark" className={`${box} object-contain`} />
-  return <ClubBadge name={activeClub.name} size={size} />
+  return <ClubBadge name={activeClub.name} size={size === 'large' ? 'large' : 'header'} logoUrl={activeClub.logo_url} />
 }
 
 /**
- * A club's initials badge, for any club by name (the sign-in dialog shows the club being
- * booked, which need not be the active one). Decorative: the club's name is always shown beside it.
+ * A club's badge, for any club by name (the sign-in dialog shows the club being booked, which need
+ * not be the active one): its uploaded logo, or initials when it has none or the logo cannot load.
+ * Decorative: the club's name is always shown beside it.
  */
-export function ClubBadge({ name, size = 'small' }: { name: string; size?: 'small' | 'large' }) {
-  const box = size === 'large' ? 'w-11 h-11' : 'w-8 h-8'
+export function ClubBadge({ name, size = 'small', logoUrl }: { name: string; size?: 'small' | 'large' | 'header'; logoUrl?: string | null }) {
+  const box = size === 'large' ? 'w-11 h-11' : size === 'header' ? 'size-[24px]' : 'w-8 h-8'
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (logoUrl && failedUrl !== logoUrl) {
+    return (
+      <img
+        src={logoUrl}
+        alt=""
+        aria-hidden
+        onError={() => setFailedUrl(logoUrl)}
+        className={`${box} shrink-0 rounded-xl border border-line bg-white object-cover`}
+      />
+    )
+  }
   const words = name.split(/\s+/).filter(Boolean)
   const initials = `${words[0]?.[0] ?? ''}${words.length > 1 ? words[words.length - 1][0] : ''}`.toUpperCase()
   return (
@@ -84,6 +106,11 @@ const superadminTabs: NavTab[] = [
   { to: '/superadmin/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/superadmin/clubs', label: 'Clubs', icon: Building2 },
   { to: '/superadmin/ledger', label: 'Ledger', icon: Coins },
+  { to: '/superadmin/fees', label: 'Fee bills', icon: ReceiptText, sideOnly: true },
+  { to: '/superadmin/bookings', label: 'Bookings', icon: CalendarDays, sideOnly: true },
+  { to: '/superadmin/open', label: 'Open Play', icon: Users, sideOnly: true },
+  { to: '/superadmin/tournaments', label: 'Tournaments', icon: Trophy, sideOnly: true },
+  { to: '/superadmin/leaderboard', label: 'Leaderboard', icon: Award, sideOnly: true },
   { to: '/superadmin/requests', label: 'Requests', icon: PhoneCall },
   { to: '/superadmin/help', label: 'Help', icon: HelpCircle },
 ]
@@ -137,6 +164,24 @@ function tabsFor(role: Role): NavTab[] {
   if (role === 'admin') return adminTabs
   if (role === 'staff') return staffTabs
   return []
+}
+
+export function CoachToolsLink() {
+  const userId = useAuth().user?.id
+  const [linkedUserId, setLinkedUserId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!userId) return
+    let active = true
+    void api.coachMyProfiles().then((profiles) => {
+      if (active) setLinkedUserId(profiles.length ? userId : null)
+    }).catch(() => {
+      if (active) setLinkedUserId(null)
+    })
+    return () => { active = false }
+  }, [userId])
+
+  return linkedUserId === userId ? <Link to="/coach" className="btn-secondary">Coach tools</Link> : null
 }
 
 export function SideNav({ role }: { role: Role }) {
@@ -275,47 +320,45 @@ export function AppHeader({
   right?: ReactNode
 }) {
   const { activeClub, user } = useAuth()
-  const clubName = activeClub?.name ?? 'bRineLy'
+  const clubName = activeClub?.name ?? (user?.role === 'superadmin' ? 'bRineLy platform' : 'bRineLy')
   useDocumentTitle(title)
   // On the public site (players and members) the page heading sits in the content, as on public pages.
   if (user?.role === 'member') {
     return (
-      <div className="app-content-rail pt-6 pb-2 flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          {left ? <div className="shrink-0 mt-1">{left}</div> : null}
-          <div className="min-w-0">
-            <h1 className="text-heading-1 font-semibold text-ink">{title}</h1>
-            {subtitle ? <p className="mt-1 text-subtitle text-muted">{subtitle}</p> : null}
-          </div>
+      <div className="app-content-rail flex flex-wrap items-center gap-x-3 pt-[16px] pb-[8px]">
+        {left}
+        <div className="min-w-0 flex-auto wrap-anywhere">
+          <h1 className="text-[26px]/[33px] font-semibold text-ink md:text-[30px]/[38px]">{title}</h1>
+          {subtitle ? <p className="text-body text-muted">{subtitle}</p> : null}
         </div>
-        {right ? <div className="shrink-0">{right}</div> : null}
+        {right}
       </div>
     )
   }
   return (
-    <header className="sticky top-0 z-30 bg-white border-b border-line pt-4 pb-3.5">
-      <div className="app-content-rail flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          {left ? <div className="shrink-0 mt-0.5">{left}</div> : null}
+    <header className="sticky top-0 z-30 bg-white border-b border-line py-[12px] md:py-[16px]">
+      <div className="app-content-rail flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2 wrap-anywhere">
+          {left}
           <div className="min-w-0">
-            <div className="flex items-center gap-2 md:hidden mb-1">
+            <div className="flex items-center gap-2 md:hidden">
               <ClubMark size="small" />
-              <p className="text-caption font-bold text-brand-800">{clubName}</p>
+              <p className="text-body font-semibold text-brand-800">{clubName}</p>
             </div>
             {title ? (
-              <h1 className="text-heading-2 font-semibold text-slate-900 tracking-normal">
+              <h1 className="text-[22px]/[30px] font-semibold text-slate-900 md:text-heading-2">
                 {title}
               </h1>
             ) : null}
-            {subtitle ? (
-              <p className="text-subtitle font-medium text-slate-600 mt-1">
+            {subtitle && subtitle !== clubName ? (
+              <p className="text-body text-slate-600">
                 {subtitle}
               </p>
             ) : null}
             <ClubSwitcher className="mt-2 md:hidden" />
           </div>
         </div>
-        <div className="shrink-0">{right}</div>
+        {right ? <div className="shrink-0 empty:hidden">{right}</div> : null}
       </div>
     </header>
   )
@@ -327,7 +370,7 @@ export function SignOutButton() {
 
   return (
     <SignOutAction
-      className="btn-compact min-w-12 px-3 md:hidden"
+      className="btn-compact min-w-12 md:hidden"
       iconOnly
     >
       <LogOut size={18} aria-hidden />

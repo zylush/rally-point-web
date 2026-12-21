@@ -1,8 +1,9 @@
 import type { Booking, BookingStatus, CourtDayAvailability, CourtSession, PaymentMethod } from '../../types'
 import {
-  BOOKING_HOLD_MINUTES, BOOKING_WINDOW_DAYS, CONFIRM_PAYMENT_MINUTES, DEFAULT_BOOKING_FEE, MAX_PAYMENTS_WAITING,
+  BOOKING_HOLD_MINUTES, BOOKING_WINDOW_DAYS, clubConfirmDeadline, DEFAULT_BOOKING_FEE, MAX_PAYMENTS_WAITING,
   courtRateFor, fmtDateTime, localRangeISO, timeSlot, venueHours, ymdLocal,
 } from '../../types'
+import { byPaymentDeadline } from '../paymentDeadline'
 import { makePaymentRef } from '../payments'
 import { activeClubId, clubRoleFor } from './access'
 import { hydrateBooking, isSlotFree, todayISO, uid } from './common'
@@ -265,7 +266,7 @@ export const bookingOperations = {
   /**
    * Mirrors submit_booking_payment: the player says they paid the club's GCash QR and gives
    * the reference number. From then the hold no longer runs out; the club has
-   * CONFIRM_PAYMENT_MINUTES to check it.
+   * CONFIRM_PAYMENT_HOURS (never past the booking's start) to check it. Nothing cancels it.
    */
   submitBookingPayment(opts: { booking_id: string; reference: string }): Booking {
     const db = load()
@@ -300,7 +301,8 @@ export const bookingOperations = {
     const now = Date.now()
     b.payment_reference = reference
     b.payment_submitted_at = new Date(now).toISOString()
-    b.confirm_by = new Date(now + CONFIRM_PAYMENT_MINUTES * 60000).toISOString()
+    // Mirrors 20261211100000: 72 hours for the club, but never later than the booking's start.
+    b.confirm_by = new Date(clubConfirmDeadline(now, b.start_at)).toISOString()
     b.payment_method = 'gcash'
     save(db)
     return hydrateBooking(db, b)
@@ -325,14 +327,14 @@ export const bookingOperations = {
     if (!b) return null
     return ownBooking(db, bookingId) || canWorkDesk(db, b) ? hydrateBooking(db, b) : null
   },
-  /** Payments players have sent that the club has not checked yet, oldest first. */
+  /** Payments players have sent that the club has not checked yet, the one to answer first at the top. */
   paymentsToConfirm(venueId?: string): Booking[] {
     const db = load()
     const clubId = activeClubId(db)
     return db.bookings
       .filter((b) => b.club_id === clubId && b.status === 'pending_payment' && !!b.payment_submitted_at
         && (!venueId || b.venue_id === venueId))
-      .sort((a, b) => (a.payment_submitted_at ?? '').localeCompare(b.payment_submitted_at ?? ''))
+      .sort(byPaymentDeadline)
       .map((b) => hydrateBooking(db, b))
   },
   /** Mirrors staff_confirm_booking_payment: the club found the player's GCash payment, so the hours are booked. */

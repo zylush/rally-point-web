@@ -25,7 +25,10 @@ const migrations = new Map(migrationNames.map(([name, expected]) => {
   return [name, sql]
 }))
 const auditSql = read('supabase/verification/reservation_write_pause_readonly.sql')
-assert.equal(hash(auditSql), '4c90aa24f59028f3944ed6297e644f69081417d77774a2b0733f8494252b4e5b',
+// 2026-12-08: the audit now lets 'authenticated' hold EXECUTE on the four desk functions that were
+// resumed (PR #69); nothing else changed. It still passes on the fully paused state this rehearsal
+// builds. The hash before that edit was 4c90aa24f59028f3944ed6297e644f69081417d77774a2b0733f8494252b4e5b.
+assert.equal(hash(auditSql), '89ebae8901c069b5b1847a86f40ad6d2eb1dbb81d8148ed70f967448e59e71ab',
   'Read-only privilege audit differs from reviewed local source')
 
 assert.ok(['--prepare', '--run'].includes(process.argv[2]) && process.argv.length === 3,

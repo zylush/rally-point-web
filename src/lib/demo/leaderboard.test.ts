@@ -1,12 +1,17 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { demoStore } from '../demoStore'
-import { setActiveClubId } from '../clubContext'
+import { setActiveClubId, setPlatformScopeClubId } from '../clubContext'
 import { DEMO_CLUB_ID, DEMO_DAVAO_CLUB_ID } from '../tenant'
 
 describe('leaderboard demo operations', () => {
   beforeEach(() => {
     demoStore.reset()
     setActiveClubId(null)
+    setPlatformScopeClubId(null)
+  })
+
+  afterEach(() => {
+    setPlatformScopeClubId(null)
   })
 
   it('derives public rankings with points (+3/+1), tie-breakers, streaks, and zero private fields', () => {
@@ -251,5 +256,55 @@ describe('leaderboard demo operations', () => {
     })
     expect(withCourt.court_name).toBe('Court A')
     expect(withCourt.winner_side).toBe('b')
+  })
+
+  it('lets platform superadmin manage a scoped club leaderboard with audit logging', () => {
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+
+    // Missing explicit club scope is denied across reads and writes
+    expect(() => demoStore.clubLeaderboard('month', 'all', 100)).toThrow(/Select a club first/i)
+    expect(() =>
+      demoStore.recordClubMatch({
+        format: 'singles',
+        team_a: ['mem_001'],
+        team_b: ['mem_002'],
+        winner_side: 'a',
+      }),
+    ).toThrow(/Select a club first/i)
+    expect(() => demoStore.listLeaderboardScorers()).toThrow(/Select a club first/i)
+
+    // Scoping to Gensan allows full leaderboard management + writes audit entries
+    setPlatformScopeClubId(DEMO_CLUB_ID)
+    const board = demoStore.clubLeaderboard('month', 'all', 100)
+    expect(board.club?.id).toBe(DEMO_CLUB_ID)
+    expect(board.can_score).toBe(true)
+
+    const recorded = demoStore.recordClubMatch({
+      format: 'singles',
+      team_a: ['mem_001'],
+      team_b: ['mem_003'],
+      winner_side: 'a',
+      score_a: 11,
+      score_b: 4,
+    })
+    expect(recorded.status).toBe('completed')
+
+    demoStore.voidClubMatch(recorded.id, 'Duplicate entry')
+    const afterVoid = demoStore.clubLeaderboard('month', 'all', 100)
+    expect(afterVoid.recent_matches.find((m) => m.id === recorded.id)?.status).toBe('voided')
+
+    const scorers = demoStore.listLeaderboardScorers()
+    expect(scorers.some((s) => s.user_id === 'user_staff')).toBe(true)
+    demoStore.setLeaderboardScorer('user_staff', false)
+    expect(demoStore.listLeaderboardScorers().find((s) => s.user_id === 'user_staff')?.can_score).toBe(false)
+
+    const actions = demoStore.platformRecentActions(20).map((a) => a.action)
+    expect(actions).toContain('leaderboard.match_record')
+    expect(actions).toContain('leaderboard.match_void')
+    expect(actions).toContain('leaderboard.scorer_set')
+
+    // Switching scope to Davao isolates data
+    setPlatformScopeClubId(DEMO_DAVAO_CLUB_ID)
+    expect(demoStore.clubLeaderboard('all', 'all', 100).club?.id).toBe(DEMO_DAVAO_CLUB_ID)
   })
 })

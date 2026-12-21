@@ -96,6 +96,15 @@ function accessError(error: unknown) {
 
 const invalidClubLinkError = 'This club link is not valid. Ask the club for a new link.'
 
+const recoveryKey = 'brinely_password_recovery'
+
+function savedRecovery() {
+  try {
+    if (!isDemoMode && window.location.hash === '#/reset-password') return sessionStorage.getItem(recoveryKey)
+  } catch { /* Storage may be blocked. */ }
+  return null
+}
+
 async function clearUnauthorizedSession() {
   clearCachedPasses()
   if (!supabase) return
@@ -112,6 +121,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [clubs, setClubs] = useState<MyClub[]>([])
   const [activeClub, setActiveClub] = useState<MyClub | null>(null)
   const [loading, setLoading] = useState(true)
+  const [recoveryId, setRecoveryId] = useState(savedRecovery)
+
+  const endRecovery = useCallback(() => setRecoveryId(null), [])
+
+  // A reload can resume this form only in the same tab for the same account.
+  useEffect(() => {
+    try {
+      if (recoveryId) sessionStorage.setItem(recoveryKey, recoveryId)
+      else sessionStorage.removeItem(recoveryKey)
+    } catch { /* Recovery still works in memory. */ }
+  }, [recoveryId])
 
   const applyAccess = useCallback((access: Access | null) => {
     if (!access) setActiveClubId(null)
@@ -139,6 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const { data } = await supabase.auth.getSession()
     const uid = data.session?.user?.id
+    if (window.history.state?.recovery === 'link' && uid) setRecoveryId(uid)
     if (!uid) {
       applyAccess(null)
       setLoading(false)
@@ -165,9 +186,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh()
     if (!isDemoMode && supabase) {
-      const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
         // Signed out in another tab, or the session ended: drop this phone's saved QR codes.
         if (event === 'SIGNED_OUT') clearCachedPasses()
+        setRecoveryId((id) => event !== 'SIGNED_OUT' && id === session?.user.id ? id : null)
         void refresh()
       })
       return () => sub.subscription.unsubscribe()
@@ -371,9 +393,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     if (!supabase) throw new Error('Supabase not configured')
     const normalizedEmail = email.trim().toLowerCase()
-    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail)
+    // Failed links may carry only an error, with no type to distinguish them from OAuth.
+    const redirectTo = new URL(`${import.meta.env.BASE_URL}?recovery=1`, window.location.origin).href
+    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, { redirectTo })
     if (error) throw error
   }, [])
+
+  const updatePassword = useCallback(async (password: string) => {
+    if (!supabase || !recoveryId || user?.id !== recoveryId) throw new Error('Invalid reset link')
+    const { data } = await supabase.auth.getSession()
+    if (data.session?.user.id !== recoveryId) {
+      endRecovery()
+      throw new Error('Invalid reset link')
+    }
+    const { error } = await supabase.auth.updateUser({ password })
+    if (error) {
+      if (error.status === 401 || error.code === 'session_expired' || error.code === 'session_not_found') endRecovery()
+      throw error
+    }
+    endRecovery()
+  }, [user, recoveryId, endRecovery])
 
   const signInWithGoogle = useCallback(async () => {
     if (isDemoMode) {
@@ -414,10 +453,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifySignupCode,
       resendSignupCode,
       resetPassword,
+      canResetPassword: !!recoveryId && recoveryId === user?.id,
+      updatePassword,
+      endRecovery,
       signOut,
       refresh,
     }),
-    [user, loading, clubs, activeClub, switchClub, joinClub, signIn, signInWithGoogle, signUpMember, verifySignupCode, resendSignupCode, resetPassword, signOut, refresh],
+    [user, loading, clubs, activeClub, switchClub, joinClub, signIn, signInWithGoogle, signUpMember, verifySignupCode, resendSignupCode, resetPassword, recoveryId, updatePassword, endRecovery, signOut, refresh],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

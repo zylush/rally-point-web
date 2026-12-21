@@ -79,7 +79,7 @@ export function PublicClubLeaderboardPage() {
     return (
       <PublicFrame title="Leaderboard not available" back={<Link to="/clubs" className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle"><ChevronLeft size={18} aria-hidden /> All clubs</Link>}>
         <p className="text-subtitle text-muted">Check the link, or pick another club from the list.</p>
-        <Link to="/clubs" className="btn-secondary sm:w-auto! sm:px-6">See all clubs</Link>
+        <Link to="/clubs" className="btn-secondary">See all clubs</Link>
       </PublicFrame>
     )
   }
@@ -91,7 +91,7 @@ export function PublicClubLeaderboardPage() {
       back={back}
     >
       <div className="mb-4">
-        <Link to={`/clubs/${slug}/tournaments`} className="btn-secondary sm:w-auto! sm:px-6">
+        <Link to={`/clubs/${slug}/tournaments`} className="btn-compact">
           <Shuffle size={18} aria-hidden />
           Tournaments & live brackets
         </Link>
@@ -113,7 +113,19 @@ export function PublicClubLeaderboardPage() {
   )
 }
 
-function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' }) {
+export function ClubLeaderboardScreen({
+  role,
+  platformClubId,
+  platformClubSlug,
+  platformClubName,
+  embedded = false,
+}: {
+  role: 'member' | 'staff' | 'admin'
+  platformClubId?: string
+  platformClubSlug?: string
+  platformClubName?: string
+  embedded?: boolean
+}) {
   const { activeClub } = useAuth()
   const [period, setPeriod] = useState<LeaderboardPeriod>('month')
   const [format, setFormat] = useState<LeaderboardFormatFilter>('all')
@@ -164,11 +176,14 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
     void load(false)
   }, [load])
 
-  useClubLiveRefresh([activeClub?.club_id, activeClub?.slug], () => {
+  useClubLiveRefresh([platformClubId, platformClubSlug, activeClub?.club_id, activeClub?.slug], () => {
     void load(true)
   }, 12000)
 
-  const clubSlug = activeClub?.slug ?? snapshot?.club?.slug ?? DEFAULT_CLUB_SLUG
+  const clubSlug = platformClubSlug ?? activeClub?.slug ?? snapshot?.club?.slug ?? DEFAULT_CLUB_SLUG
+  const tournamentsTo = platformClubId
+    ? `/superadmin/tournaments?club=${encodeURIComponent(platformClubId)}`
+    : `/${role}/tournaments`
   const canScore = Boolean(snapshot?.can_score) && (role === 'staff' || role === 'admin')
 
   async function handleRecordMatch(input: RecordMatchInput): Promise<ClubMatch> {
@@ -216,110 +231,128 @@ function ClubLeaderboardScreen({ role }: { role: 'member' | 'staff' | 'admin' })
     )
   }
 
+  const content = (
+    <>
+      <div className="action-row">
+        {canScore ? (
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => setRecordOpen(true)}
+          >
+            <Plus size={18} aria-hidden />
+            Record match
+          </button>
+        ) : null}
+        <Link to={tournamentsTo} className="btn-compact">
+          <Shuffle size={18} aria-hidden />
+          Tournaments
+        </Link>
+      </div>
+      {role === 'staff' && snapshot && !snapshot.can_score ? (
+        <section className="notice text-body text-slate-700" role="note">
+          View only. Ask a club admin to add you as a scorer to record match results.
+        </section>
+      ) : null}
+
+      <LeaderboardView
+        snapshot={snapshot}
+        loading={loading}
+        error={error}
+        period={period}
+        onPeriodChange={setPeriod}
+        format={format}
+        onFormatChange={setFormat}
+        showMyStanding={role === 'member'}
+        canScore={canScore}
+        onVoidMatch={canScore ? handleVoidMatch : undefined}
+        onLoadPlayerMatches={loadPlayerMatches}
+        onRetry={() => void load(false)}
+      />
+
+      {role === 'admin' ? (
+        <section className="card p-4 space-y-3" aria-labelledby="designated-scorers-heading">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck size={20} className="shrink-0 text-brand-700 mt-0.5" aria-hidden />
+            <div>
+              <h2 id="designated-scorers-heading" className="text-subtitle font-semibold text-ink">
+                Designated scorers
+              </h2>
+              <p className="text-body text-muted">
+                Club admins can always record matches. Choose which staff members can also score matches courtside.
+              </p>
+            </div>
+          </div>
+          {scorerError ? (
+            <p role="alert" className="text-body font-semibold text-red-700">{scorerError}</p>
+          ) : null}
+          {scorers.length === 0 ? (
+            <p className="text-body text-muted">No active staff accounts in this club yet.</p>
+          ) : (
+            <div className="divide-y divide-line">
+              {scorers.map((staff) => {
+                const busy = scorerBusyId === staff.user_id
+                return (
+                  <div key={staff.user_id} className="list-row">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-subtitle font-semibold text-ink">{staff.full_name}</p>
+                      <p className="text-body text-muted break-words">{staff.email}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(scorerBusyId)}
+                      aria-busy={busy}
+                      onClick={() => void toggleScorer(staff)}
+                      className="btn-compact shrink-0 max-w-[50%]!"
+                    >
+                      {busy
+                        ? 'Saving…'
+                        : staff.can_score
+                          ? 'Can score — remove'
+                          : 'Allow scoring'}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <>
+        <div className="space-y-4">{content}</div>
+        <RecordMatchModal
+          open={recordOpen}
+          onClose={() => setRecordOpen(false)}
+          onRecord={handleRecordMatch}
+          platformClubId={platformClubId}
+        />
+        <Toast message={toast} />
+      </>
+    )
+  }
+
   return (
     <AppShell role={role}>
       <AppHeader
         title="Leaderboard"
-        subtitle={activeClub?.name ?? snapshot?.club?.name ?? 'Club standings'}
+        subtitle={platformClubName ?? activeClub?.name ?? snapshot?.club?.name ?? 'Club standings'}
         left={<BackButton />}
         right={<SignOutButton />}
       />
       <main className="safe-bottom px-4 pt-4 space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {canScore ? (
-            <button
-              type="button"
-              className="btn-primary min-h-14 flex-1"
-              onClick={() => setRecordOpen(true)}
-            >
-              <Plus size={18} aria-hidden />
-              Record match
-            </button>
-          ) : null}
-          <Link to={`/${role}/tournaments`} className="btn-secondary min-h-12 flex-1">
-            <Shuffle size={18} aria-hidden />
-            Tournaments
-          </Link>
-        </div>
-        {role === 'staff' && snapshot && !snapshot.can_score ? (
-          <section className="notice text-body text-slate-700" role="note">
-            View only. Ask a club admin to add you as a scorer to record match results.
-          </section>
-        ) : null}
-
-        <LeaderboardView
-          snapshot={snapshot}
-          loading={loading}
-          error={error}
-          period={period}
-          onPeriodChange={setPeriod}
-          format={format}
-          onFormatChange={setFormat}
-          showMyStanding={role === 'member'}
-          canScore={canScore}
-          onVoidMatch={canScore ? handleVoidMatch : undefined}
-          onLoadPlayerMatches={loadPlayerMatches}
-          onRetry={() => void load(false)}
-        />
-
-        {role === 'admin' ? (
-          <section className="card p-4 space-y-3" aria-labelledby="designated-scorers-heading">
-            <div className="flex items-start gap-2.5">
-              <ShieldCheck size={20} className="shrink-0 text-brand-700 mt-0.5" aria-hidden />
-              <div>
-                <h2 id="designated-scorers-heading" className="text-subtitle font-semibold text-ink">
-                  Designated scorers
-                </h2>
-                <p className="text-body text-slate-600">
-                  Club admins can always record matches. Choose which staff members can also score matches courtside.
-                </p>
-              </div>
-            </div>
-            {scorerError ? (
-              <p role="alert" className="text-body font-semibold text-red-700">{scorerError}</p>
-            ) : null}
-            {scorers.length === 0 ? (
-              <p className="text-body text-slate-600">No active staff accounts in this club yet.</p>
-            ) : (
-              <div className="divide-y divide-line">
-                {scorers.map((staff) => {
-                  const busy = scorerBusyId === staff.user_id
-                  return (
-                    <div key={staff.user_id} className="list-row">
-                      <div className="flex-1 min-w-0">
-                        <p className="text-subtitle font-semibold truncate text-ink">{staff.full_name}</p>
-                        <p className="text-caption text-slate-500 truncate">{staff.email}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={Boolean(scorerBusyId)}
-                        aria-busy={busy}
-                        onClick={() => void toggleScorer(staff)}
-                        className={`control-feedback min-h-12 shrink-0 rounded-xl border px-3 text-body font-semibold ${
-                          staff.can_score
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                            : 'border-slate-300 bg-white text-ink'
-                        }`}
-                      >
-                        {busy
-                          ? 'Saving…'
-                          : staff.can_score
-                            ? 'Can score — remove'
-                            : 'Allow scoring'}
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </section>
-        ) : null}
+        {content}
       </main>
 
       <RecordMatchModal
         open={recordOpen}
         onClose={() => setRecordOpen(false)}
         onRecord={handleRecordMatch}
+        platformClubId={platformClubId}
       />
       <Toast message={toast} />
     </AppShell>

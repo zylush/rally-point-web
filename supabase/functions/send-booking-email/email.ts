@@ -281,3 +281,68 @@ export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEm
 
   return { subject, html, text }
 }
+
+/** What a platform fee notice says; built in the database (private.notify_club_fee_admins). */
+export interface PlatformFeeEmailPayload {
+  clubName: string
+  recipientName?: string | null
+  subject: string
+  body: string
+}
+
+/**
+ * Platform fee notice card for club admins: a bill is ready, a payment was approved or not,
+ * a bill is overdue, or their own reminder. Sent by the send-platform-fee-emails function.
+ */
+export function buildPlatformFeeEmail(payload: PlatformFeeEmailPayload): BookingEmail {
+  const subject = `${payload.subject} · ${payload.clubName}`
+  const greeting = payload.recipientName?.trim() ? `Hi ${payload.recipientName.trim()},` : 'Hi,'
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background:${canvas};font-family:${font};color:${navy};-webkit-text-size-adjust:100%;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(payload.body)}</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:${canvas};">
+      <tr>
+        <td align="center" style="padding:24px 12px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background:#FFFFFF;border:1px solid ${hairline};border-radius:12px;border-collapse:separate;overflow:hidden;">
+            <tr>
+              <td style="padding:20px 24px 22px;background:${navy};color:#FFFFFF;border-radius:11px 11px 0 0;">
+                <p style="margin:0 0 14px;font-size:15px;line-height:20px;font-weight:700;letter-spacing:0.01em;color:#FFFFFF;">bRineLy<span style="color:${sky};">.</span></p>
+                <p style="margin:0;font-size:14px;line-height:20px;color:#C9D4E5;">Platform fee · ${escapeHtml(payload.clubName)}</p>
+                <h1 style="margin:4px 0 0;font-size:24px;line-height:30px;font-weight:600;color:#FFFFFF;">${escapeHtml(payload.subject)}</h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:20px 24px 24px;">
+                <p style="margin:0 0 12px;font-size:16px;line-height:24px;color:${navy};">${escapeHtml(greeting)}</p>
+                <p style="margin:0 0 16px;font-size:16px;line-height:24px;color:${navy};">${escapeHtml(payload.body)}</p>
+                <p style="margin:0;font-size:13px;line-height:20px;color:${muted};">Open <b>Platform fee</b> in your bRineLy admin menu to see the bill and Brinely's payment details.</p>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:16px 0 0;font-size:12px;line-height:18px;color:${muted};">Sent by <span style="color:${accent};font-weight:600;">bRineLy</span> · no-reply@brinely.info</p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`.trim()
+  const text = [
+    `${payload.subject} · bRineLy`,
+    '',
+    greeting,
+    '',
+    payload.body,
+    '',
+    "Open Platform fee in your bRineLy admin menu to see the bill and Brinely's payment details.",
+    '',
+    'Sent by bRineLy · no-reply@brinely.info',
+  ].join('\n')
+  return { subject, html, text }
+}

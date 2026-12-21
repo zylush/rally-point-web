@@ -6,6 +6,7 @@ import {
   DEFAULT_BOOKING_FEE,
   fmtDate,
   fmtDateTime,
+  fmtDateTimeRange,
   fmtTime,
   friendlyStatus,
   hourLabel,
@@ -39,7 +40,7 @@ describe('shared formatting and QR helpers', () => {
 
   it('formats PHP, dates, times, and local ranges consistently', () => {
     const date = new Date('2026-09-20T14:05:00.000Z')
-    expect(peso(2500)).toBe('Php 2,500.00')
+    expect(peso(2500)).toBe('Php\u00a02,500.00')
     expect(fmtDate(date.toISOString())).toContain('2026')
     expect(fmtTime(date.toISOString())).toMatch(/\d{1,2}:05/)
     expect(fmtDateTime(date.toISOString())).toContain('·')
@@ -48,6 +49,11 @@ describe('shared formatting and QR helpers', () => {
     const range = localRangeISO('2026-09-20', CLUB_OPEN_HOUR, 2)
     expect(new Date(range.end_at).getTime() - new Date(range.start_at).getTime()).toBe(2 * 3600000)
     expect(CLUB_CLOSE_HOUR).toBeGreaterThan(CLUB_OPEN_HOUR)
+  })
+
+  it('dates both ends when a range crosses midnight in Manila', () => {
+    expect(fmtDateTimeRange('2026-09-20T15:00:00Z', '2026-09-20T16:00:00Z'))
+      .toBe('Sep 20, 2026 · 11:00 PM – Sep 21, 2026 · 12:00 AM')
   })
 
   it('quotes and extracts booking fee breakdowns cleanly', () => {

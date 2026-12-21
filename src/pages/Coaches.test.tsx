@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoachBookingRequest, MyClub, Profile, PublicCoachListing } from '../types'
+import { MemberCoaches } from './MemberCoaches'
 import { PublicCoachesPage } from './Coaches'
 import { api } from '../lib/api'
 
@@ -31,6 +32,8 @@ vi.mock('../context/AuthContext', () => ({
 vi.mock('../lib/api', () => ({
   api: {
     listPublicCoaches: vi.fn(),
+    memberListCoachSlots: vi.fn(),
+    memberListMyCoachRequests: vi.fn(),
     memberRequestCoachSlot: vi.fn(),
   },
 }))
@@ -173,11 +176,27 @@ beforeEach(() => {
   vi.mocked(api.memberRequestCoachSlot).mockResolvedValue(sampleRequest)
 })
 
-describe('PublicCoachesPage (Rent a coach)', () => {
+it('shows a single Philippine date and the remaining places for each member lesson', async () => {
+  auth.user = { id: 'member', email: 'mia@example.invalid', full_name: 'Mia Member', role: 'member', created_at: '2026-11-01' }
+  const coach = sampleCoaches[2]
+  const slot = { ...coach.slots[0], coach_id: coach.id, coach_name: coach.full_name, club_id: coach.club.id }
+  vi.mocked(api.memberListCoachSlots).mockResolvedValue([
+    { ...slot, remaining_students: 1 },
+    { ...slot, slot_id: 'second', remaining_students: 4, starts_at: '2099-06-03T07:00:00Z', ends_at: '2099-06-03T09:00:00Z' },
+  ])
+  vi.mocked(api.memberListMyCoachRequests).mockResolvedValue([sampleRequest])
+  render(<MemoryRouter><MemberCoaches /></MemoryRouter>)
+
+  expect(await screen.findByText('Group lesson · 1 place left')).toBeInTheDocument()
+  expect(screen.getByText('Group lesson · 4 places left')).toBeInTheDocument()
+  expect(screen.getAllByText('Jun 2, 2099 · 3:00 PM – 5:00 PM')).toHaveLength(2)
+})
+
+describe('PublicCoachesPage (Book a coach)', () => {
   it('lists coaches and open lesson times across active clubs with club links and contacts', async () => {
     renderCoaches()
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Rent a coach' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Book a coach' })).toBeInTheDocument()
     expect(screen.getByText('3 coaches')).toBeInTheDocument()
     expect(screen.getByText('Coach Marco Santos')).toBeInTheDocument()
     expect(screen.getByText('Coach Rica Villanueva')).toBeInTheDocument()
@@ -190,6 +209,7 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     expect(screen.getByRole('link', { name: 'Rally Point Davao' })).toHaveAttribute('href', '/clubs/rally-point-davao')
     expect(screen.getByRole('link', { name: 'Call Marco' })).toHaveAttribute('href', 'tel:09175550141')
     expect(screen.getAllByRole('link', { name: /Contact Marco/ })[0]).toHaveAttribute('href', 'https://m.me/coachmarco')
+    expect(screen.getByText('Jun 2, 2099 · 3:00 PM – 5:00 PM')).toBeInTheDocument()
     expect(screen.getByText('Private lesson')).toBeInTheDocument()
     expect(screen.getByText('Group lesson · 3 places left')).toBeInTheDocument()
     expect(screen.getByText('Contact the coach or club directly to arrange a lesson.')).toBeInTheDocument()
@@ -200,7 +220,7 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     renderCoaches()
     await screen.findByText('Coach Marco Santos')
 
-    await user.click(screen.getByRole('button', { name: 'Group' }))
+    await user.click(screen.getByRole('button', { name: 'Group lessons' }))
     expect(screen.getByText('1 coach')).toBeInTheDocument()
     expect(screen.getByText('Coach Noel Ramos')).toBeInTheDocument()
     expect(screen.queryByText('Coach Marco Santos')).not.toBeInTheDocument()
@@ -230,11 +250,46 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     expect(screen.queryByText('Coach Marco Santos')).not.toBeInTheDocument()
   })
 
+  it('keeps city, club and lessons behind a Filters button on phones, counting the filters in use', async () => {
+    const user = userEvent.setup()
+    renderCoaches('/coaches?club=rally-point-davao&type=group')
+    await screen.findByText('Coach Noel Ramos')
+
+    // Filters from a club page's link show as a count on the closed button.
+    const filters = screen.getByRole('button', { name: 'Filters (2 in use)' })
+    expect(filters).toHaveAttribute('aria-expanded', 'false')
+    const panel = document.getElementById(filters.getAttribute('aria-controls') ?? '')
+    expect(panel).toContainElement(screen.getByLabelText('City'))
+    expect(panel).toContainElement(screen.getByLabelText('Club'))
+    expect(panel).toContainElement(screen.getByRole('group', { name: 'Lessons' }))
+    // Closed hides the filters on phones only, by CSS, so wider screens still show them.
+    expect(panel).toHaveClass('max-sm:hidden')
+    expect(panel).not.toHaveAttribute('hidden')
+
+    await user.click(filters)
+    expect(filters).toHaveAttribute('aria-expanded', 'true')
+    expect(panel).not.toHaveClass('max-sm:hidden')
+
+    await user.selectOptions(screen.getByLabelText('City'), 'Davao City')
+    expect(filters).toHaveAccessibleName('Filters (3 in use)')
+    await user.click(screen.getByRole('button', { name: 'All coaches' }))
+    await user.selectOptions(screen.getByLabelText('City'), '')
+    await user.selectOptions(screen.getByLabelText('Club'), '')
+    expect(filters).toHaveAccessibleName('Filters')
+    // The search is always in sight, so it is not counted.
+    await user.type(screen.getByLabelText('Search'), 'noel')
+    expect(filters).toHaveAccessibleName('Filters')
+
+    await user.click(filters)
+    expect(filters).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).toHaveClass('max-sm:hidden')
+  })
+
   it('sends signed-out visitors to login with the current page preserved', async () => {
     const user = userEvent.setup()
     renderCoaches('/coaches?type=group')
 
-    const signInLinks = await screen.findAllByRole('link', { name: 'Sign in to request' })
+    const signInLinks = await screen.findAllByRole('link', { name: 'Sign in to book' })
     await user.click(signInLinks[0])
     expect(await screen.findByTestId('where')).toHaveTextContent('/login {"from":"/coaches?type=group"}')
   })
@@ -257,11 +312,13 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     await screen.findByText('Coach Noel Ramos')
 
     const noelCard = screen.getByText('Coach Noel Ramos').closest('li')!
-    await user.click(within(noelCard).getByText('Request this time'))
+    await user.click(within(noelCard).getByRole('button', { name: /^Book / }))
+    expect(within(noelCard).getByRole('heading', { name: 'Available lesson times' })).toHaveFocus()
+    await user.click(within(noelCard).getByText('Book this time'))
     await user.selectOptions(within(noelCard).getByLabelText('Number of players'), '2')
     expect(within(noelCard).getByText(/Php 1,600\.00/)).toBeInTheDocument()
     await user.type(within(noelCard).getByLabelText('Note to the coach (optional)'), 'Working on returns')
-    await user.click(within(noelCard).getByRole('button', { name: 'Request coach time' }))
+    await user.click(within(noelCard).getByRole('button', { name: 'Send booking request' }))
 
     await waitFor(() => {
       expect(auth.joinClub).toHaveBeenCalledWith('rally-point-davao', { asPlayer: true })
@@ -300,8 +357,8 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     await screen.findByText('Coach Noel Ramos')
 
     const noelCard = screen.getByText('Coach Noel Ramos').closest('li')!
-    await user.click(within(noelCard).getByText('Request this time'))
-    await user.click(within(noelCard).getByRole('button', { name: 'Request coach time' }))
+    await user.click(within(noelCard).getByText('Book this time'))
+    await user.click(within(noelCard).getByRole('button', { name: 'Send booking request' }))
 
     await waitFor(() => {
       expect(auth.joinClub).not.toHaveBeenCalled()
@@ -322,8 +379,8 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     expect(
       await screen.findByText('Staff and admin accounts cannot request lessons here. Sign in with a player account to book a coach.'),
     ).toBeInTheDocument()
-    expect(screen.queryByText('Request this time')).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Sign in to request' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Book this time')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Sign in to book' })).not.toBeInTheDocument()
     staffView.unmount()
 
     auth.user = {
@@ -335,7 +392,7 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     }
     renderCoaches()
     expect(await screen.findByText('Platform accounts can look but cannot book.')).toBeInTheDocument()
-    expect(screen.queryByText('Request this time')).not.toBeInTheDocument()
+    expect(screen.queryByText('Book this time')).not.toBeInTheDocument()
   })
 
   it('blocks lesson requests for a club where the member holds a staff or admin role', async () => {
@@ -355,8 +412,8 @@ describe('PublicCoachesPage (Rent a coach)', () => {
     renderCoaches()
     await screen.findByText('Coach Marco Santos')
     const marcoCard = screen.getByText('Coach Marco Santos').closest('li')!
-    expect(within(marcoCard).getByText('Only player accounts at this club can request lessons.')).toBeInTheDocument()
-    expect(within(marcoCard).queryByText('Request this time')).not.toBeInTheDocument()
+    expect(within(marcoCard).getByText('Only player accounts at this club can book lessons.')).toBeInTheDocument()
+    expect(within(marcoCard).queryByText('Book this time')).not.toBeInTheDocument()
   })
 
   it('recovers from load failure on Try again and surfaces request errors', async () => {
@@ -384,8 +441,8 @@ describe('PublicCoachesPage (Rent a coach)', () => {
 
     renderCoaches()
     const marcoCard = (await screen.findByText('Coach Marco Santos')).closest('li')!
-    await user.click(within(marcoCard).getByText('Request this time'))
-    await user.click(within(marcoCard).getByRole('button', { name: 'Request coach time' }))
+    await user.click(within(marcoCard).getByText('Book this time'))
+    await user.click(within(marcoCard).getByRole('button', { name: 'Send booking request' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Slot was just taken')
   })
 })

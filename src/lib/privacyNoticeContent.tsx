@@ -290,7 +290,7 @@ export function corePrivacyNoticeSections(club: NoticeClub): PrivacyNoticeSectio
       content: (
         <p>
           Club admins choose what to publish on public club pages and across bRineLy&apos;s public Find a
-          court, Rent a coach, and Tournaments directories. This can include club contact details,
+          court, Book a coach, and Tournaments directories. This can include club contact details,
           venue locations, court rates, amenities, coaches&apos; names, headlines, biographies, hourly
           and lesson rates, open lesson times, booking policies, contact details and photos, club,
           venue, or court photos, and public club leaderboards and tournament brackets showing

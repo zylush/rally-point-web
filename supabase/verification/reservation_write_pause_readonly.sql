@@ -1,6 +1,11 @@
 -- SELECT-only audit. Every row must show violation = false after the pause.
 -- Run before and after enforcement; a later grant must not silently reopen
 -- reservation writes. This does not replace attempted denied-write tests.
+-- The four desk functions (create_desk_rental, add_member_to_session, extend_desk_session,
+-- end_desk_session) were resumed on 2026-12-08 for signed-in callers only: for them the
+-- 'authenticated' row is allowed to be open (and is allowed to be closed, so the audit also
+-- passes before the desk release is applied). public, anon and service_role must stay closed for
+-- every one of the nine functions. The row count stays 66.
 with table_targets(name) as (
   values ('bookings'), ('court_sessions'), ('open_plays'),
          ('open_play_signups'), ('court_allocations'), ('courts')
@@ -28,7 +33,10 @@ with table_targets(name) as (
   union all
   select 'RPC execute', r.name, f.signature,
     to_regprocedure('public.' || f.signature) is null
-      or coalesce(has_function_privilege(r.name, to_regprocedure('public.' || f.signature), 'EXECUTE'), true)
+      or (coalesce(has_function_privilege(r.name, to_regprocedure('public.' || f.signature), 'EXECUTE'), true)
+          and not (r.name = 'authenticated' and f.signature in (
+            'create_desk_rental(uuid, uuid, uuid, uuid, text, integer)', 'add_member_to_session(uuid, uuid)',
+            'extend_desk_session(uuid, integer)', 'end_desk_session(uuid)')))
   from function_targets f cross join roles r
   union all
   select 'authenticated read', 'authenticated', t.name,

@@ -76,4 +76,25 @@ export const releaseApprovals = Object.freeze({
   // matches 124ab7191d928ae90f8fa663f9c43465) and this manifest was shown, also confirming the PHP 15
   // default fee for every club at 0: "yes apply, approve and right".
   'booking-fee-breakdown-20261204': '37bfaf882d1e4359ccd7fb6c78af6521de3b75b7d31672f00c70c8787f796e4d',
+  // PRs #69, #72, #73 and #74 (desk, weekly bills, booking management, club logos). Owner, 2026-12-12,
+  // after the capture (staging-backup-20261212-desk-r1), the restore check and the dry run on a restored
+  // copy of staging passed (all checks, isolation 55/55, local build matches
+  // bc6f584b25e7ea2791d8628bb06a720f) and this manifest was shown: "yes".
+  'desk-bills-logos-20261212': 'f8787f6cb2ed02a5a725f1a885cf9f2386f0c0ab7952accb1eca605f3d6d6b7b',
+  // Admin bookings release lapsed holds (one migration). Owner, 2026-12-12, after the capture
+  // (staging-backup-20261212-lapsed-holds-r1), the restore check and the dry run on a restored copy of
+  // staging passed (all checks, isolation 55/55, local build matches c5f7d40b695d791f5970949aafd06eb7)
+  // and this manifest was shown: "yes".
+  'lapsed-holds-20261212': '063289db7791dd33cf30c292cb846a5e7b9e1ef873c3258f28651e901cae00ad',
+  // Featured clubs (one migration). Owner, 2026-12-12, after the capture
+  // (staging-backup-20261212-featured-r1), the restore check and the dry run on a restored copy of
+  // staging passed (all checks, isolation 55/55, local build matches 25ca389b11e2645a7283643f98d81ea0)
+  // and this manifest was shown: "yes".
+  'featured-clubs-20261212': '1ad27312197bcdfd0307f571e9fe5244f8f041046f83c02436c9883eddccf8f1',
+  // PRs #94 to #97 (tournament events, registration, live scoring, superadmin management) with the
+  // review fixes. Owner, 2026-12-18, after the capture (staging-backup-20261218-tournaments-r2), the
+  // restore check and dry run r2 on a restored copy of staging passed (all checks, isolation 55/55,
+  // local build matches 66ac107a5cd65ee51f4058d8d1cb6f35) and this manifest was shown, keeping the
+  // superadmin tournament reads and the open-play writer: "yes".
+  'tournament-events-20261218': '4405e268be39ccb65e7906cc48601b769b51de228b4177985ac555cbb6d61fb9',
 })

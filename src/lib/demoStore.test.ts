@@ -475,6 +475,25 @@ describe('demoStore QR, open play, schedules, and reminders', () => {
 describe('demoStore staff and member operations', () => {
   beforeEach(() => resetStore())
 
+  it('records the member rate through the Philippine expiry date, then the regular rate', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-12T15:59:00Z'))
+      updateDb((db) => { db.members.find((m) => m.id === 'mem_001')!.expiry_date = '2026-12-12' })
+      const input = { court_id: 'court_4', member_id: 'mem_001', hours: 2 }
+      const rental = demoStore.createRental(input)
+      expect(rental.amount).toBe(1100)
+      expect(demoStore.get().transactions.at(-1)).toMatchObject({
+        type: 'court_rental', member_id: input.member_id, amount: 1100,
+      })
+      vi.setSystemTime(new Date('2026-12-12T16:00:00Z'))
+      expect(demoStore.createRental(input).amount).toBe(1300)
+      expect(demoStore.createRental({ court_id: 'court_4', hours: 2 }).amount).toBe(1300)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('creates rentals, adds players, extends and ends sessions', () => {
     expect(() => demoStore.createRental({ court_id: 'missing', hours: 1 })).toThrow('Court not found')
     updateDb((db) => { db.courts.find((court) => court.id === 'court_4')!.status = 'maintenance' })

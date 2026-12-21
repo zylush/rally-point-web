@@ -65,7 +65,7 @@ import { stockPhotoFor } from '../lib/stockPhotos'
 
 const clubs: PublicClubListing[] = [
   { slug: 'rally-point-davao', name: 'Rally Point Davao', city: 'Davao City', address: 'Lanang', cities: ['Davao City'], venue_count: 1, court_count: 2, min_rate: 450, min_member_rate: 400, indoor_courts: 0, outdoor_courts: 0 },
-  { slug: 'rally-point-gensan', name: 'Rally Point Gensan', city: 'General Santos City', address: null, cities: ['General Santos City', 'Koronadal City'], venue_count: 2, court_count: 4, min_rate: 500, min_member_rate: 500, indoor_courts: 0, outdoor_courts: 0 },
+  { slug: 'rally-point-gensan', name: 'Rally Point Gensan', city: 'General Santos City', address: null, cities: ['General Santos City', 'Koronadal City'], venue_count: 2, court_count: 4, min_rate: 500, min_member_rate: 500, indoor_courts: 0, outdoor_courts: 0, featured_place: 1 },
 ]
 
 const davao: PublicClubDetail = {
@@ -116,11 +116,14 @@ describe('Find a court', () => {
 
   it('lists clubs with location, size and rates, and filters by city and search', async () => {
     const user = userEvent.setup()
+    vi.mocked(api.listPublicClubs).mockResolvedValue(clubs.map((club) => ({ ...club, featured_place: null })))
     renderAt('/clubs')
 
     const davaoLink = await screen.findByRole('link', { name: /Rally Point Davao/ })
     expect(davaoLink).toHaveAttribute('href', '/clubs/rally-point-davao')
     expect(davaoLink).toHaveTextContent('Davao City')
+    // The club's street address, when it has one, sits above the city.
+    expect(within(davaoLink).getByText('Lanang')).toBeInTheDocument()
     expect(davaoLink).toHaveTextContent('1 location')
     expect(davaoLink).toHaveTextContent('2 courts')
     // The members' price gets its own line, and "Php" never parts from the amount.
@@ -132,6 +135,7 @@ describe('Find a court', () => {
     const gensanLink = screen.getByRole('link', { name: /Rally Point Gensan/ })
     expect(gensanLink).toHaveTextContent('From Php 500.00 per hour')
     expect(gensanLink).not.toHaveTextContent('Members from')
+    expect(gensanLink).not.toHaveTextContent('null')
     expect(screen.getByText('2 clubs')).toBeInTheDocument()
 
     // A club appears under each of its locations' cities.
@@ -145,6 +149,22 @@ describe('Find a court', () => {
     await user.clear(screen.getByLabelText('Search'))
     await user.type(screen.getByLabelText('Search'), 'cebu')
     expect(screen.getByText('No clubs match. Try another name or city.')).toBeInTheDocument()
+  })
+
+  it('shows a club logo on its card, the featured card and its club page, and nothing extra without one', async () => {
+    const logo = 'https://cdn.example/club-logos/gensan.webp'
+    vi.mocked(api.listPublicClubs).mockResolvedValue([clubs[0], { ...clubs[1], logo_url: logo }])
+    vi.mocked(api.publicClubDetail).mockResolvedValue({ ...davao, slug: 'rally-point-gensan', name: 'Rally Point Gensan', logo_url: logo })
+    const { container, unmount } = renderAt('/clubs')
+    await screen.findByRole('link', { name: /Rally Point Davao/ })
+    // Gensan has a logo on its featured card; Davao has none, so no image and no extra badge.
+    await waitFor(() => expect(container.querySelectorAll(`img[src="${logo}"]`)).toHaveLength(1))
+    expect(within(screen.getByRole('link', { name: /Rally Point Davao/ })).queryByText('RD')).not.toBeInTheDocument()
+    unmount()
+
+    const page = renderAt('/clubs/rally-point-gensan')
+    await screen.findByRole('heading', { name: 'Rally Point Gensan' })
+    expect(page.container.querySelector(`img[src="${logo}"]`)).not.toBeNull()
   })
 
   it("shows a club's venues and courts with member rates and out-of-service courts", async () => {
@@ -176,46 +196,109 @@ describe('Find a court', () => {
   it('lists Rally Point Gensan first and recovers when loading fails', async () => {
     const user = userEvent.setup()
     vi.mocked(api.listPublicClubs).mockRejectedValueOnce(new Error('Could not load clubs'))
-    vi.mocked(api.publicClubDetail).mockResolvedValue({
-      ...davao,
-      slug: 'rally-point-gensan',
-      name: 'Rally Point Gensan',
-      city: 'General Santos City',
-      venues: [
-        {
-          ...davao.venues[0],
-          id: 'venue-gensan',
-          name: 'Gensan Main',
-          courts: [
-            {
-              ...davao.venues[0].courts[0],
-              id: 'cg1',
-              name: 'Gensan Court 1',
-            },
-          ],
-        },
-      ],
-    })
     renderAt('/clubs')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load clubs')
-    expect(await screen.findByRole('link', { name: /Book Gensan Court 1/i })).toHaveAttribute(
-      'href',
-      '/clubs/rally-point-gensan/book?venue=venue-gensan&court=cg1',
-    )
+    expect(screen.queryByRole('region', { name: /Featured club/ })).not.toBeInTheDocument()
     vi.mocked(api.listPublicClubs).mockResolvedValueOnce(clubs)
 
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('2 clubs')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    const clubLinks = screen.getAllByRole('link', { name: /Rally Point (Gensan|Davao)/ })
-    expect(clubLinks[0]).toHaveTextContent('Rally Point Gensan')
-    expect(clubLinks[1]).toHaveTextContent('Rally Point Davao')
-    expect(api.publicClubDetail).toHaveBeenCalledWith('rally-point-gensan')
-    expect(screen.getByRole('link', { name: /Book Gensan Court 1/i })).toHaveAttribute(
-      'href',
-      '/clubs/rally-point-gensan/book?venue=venue-gensan&court=cg1',
+    // Gensan is featured, so it leads the page and Davao follows under More clubs.
+    expect(screen.getAllByRole('heading', { name: /Rally Point Gensan|More clubs/ }).map((heading) => heading.textContent))
+      .toEqual(['Rally Point Gensan', 'More clubs'])
+    expect(screen.getByRole('link', { name: /Rally Point Davao/ })).toBeInTheDocument()
+    expect(api.publicClubDetail).not.toHaveBeenCalled()
+  })
+
+  it('shows one featured club in a compact card, and hides it while searching or filtering', async () => {
+    const user = userEvent.setup()
+    renderAt('/clubs')
+
+    const region = await screen.findByRole('region', { name: 'Featured club: Rally Point Gensan' })
+    const featured = within(region)
+    expect(featured.getByText('Featured club')).toBeInTheDocument()
+    expect(featured.getByRole('heading', { name: 'Rally Point Gensan' })).toBeInTheDocument()
+    expect(featured.getByText('General Santos City · Koronadal City')).toBeInTheDocument()
+    expect(featured.getByText('2 locations · 4 courts')).toBeInTheDocument()
+    expect(featured.getByRole('link', { name: 'Book a court' })).toHaveAttribute('href', '/clubs/rally-point-gensan/book')
+    expect(featured.getByRole('link', { name: 'See club' })).toHaveAttribute('href', '/clubs/rally-point-gensan')
+    // No court-by-court grid any more: the courts stay on the club page.
+    expect(featured.queryByRole('link', { name: /^Book .*Court/ })).not.toBeInTheDocument()
+    // Shown once: the other clubs follow under their own heading, and the count covers them all.
+    const more = within(screen.getByRole('region', { name: 'More clubs' }))
+    expect(more.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/clubs/rally-point-davao'])
+    expect(screen.getByText('2 clubs')).toBeInTheDocument()
+
+    // A search that matches the featured club still finds it in the results.
+    await user.type(screen.getByLabelText('Search'), 'gensan')
+    expect(screen.getByRole('link', { name: /Rally Point Gensan/ })).toHaveAttribute('href', '/clubs/rally-point-gensan')
+    expect(screen.getByText('1 club')).toBeInTheDocument()
+    await user.clear(screen.getByLabelText('Search'))
+
+    await user.type(screen.getByLabelText('Search'), 'davao')
+    expect(screen.queryByRole('region', { name: /Featured club/ })).not.toBeInTheDocument()
+    await user.clear(screen.getByLabelText('Search'))
+    expect(screen.getByRole('region', { name: /Featured club/ })).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('City'), 'Davao City')
+    expect(screen.queryByRole('region', { name: /Featured club/ })).not.toBeInTheDocument()
+  })
+
+  it('shows several featured clubs side by side in the chosen order, each once, with every club counted', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listPublicClubs).mockResolvedValue([
+      { ...clubs[0], featured_place: 1 },
+      { ...clubs[1], featured_place: 2 },
+      { ...clubs[0], slug: 'cebu-courts', name: 'Cebu Courts', featured_place: null },
+      { ...clubs[0], slug: 'new-club', name: 'New Club', court_count: 0, featured_place: 3 },
+    ])
+    renderAt('/clubs')
+
+    const featured = within(await screen.findByRole('region', { name: 'Featured clubs' }))
+    expect(featured.getAllByRole('article').map((card) => card.getAttribute('aria-label'))).toEqual([
+      'Rally Point Davao', 'Rally Point Gensan', 'New Club'])
+    expect(featured.getByRole('link', { name: 'Book a court at Rally Point Davao' })).toHaveAttribute('href', '/clubs/rally-point-davao/book')
+    expect(featured.getByRole('link', { name: 'See club: Rally Point Gensan' })).toHaveAttribute('href', '/clubs/rally-point-gensan')
+    // No courts yet, so there is nothing to book.
+    expect(featured.queryByRole('link', { name: 'Book a court at New Club' })).not.toBeInTheDocument()
+    expect(screen.getByText('4 clubs')).toBeInTheDocument()
+    const more = within(screen.getByRole('region', { name: 'More clubs' }))
+    expect(more.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/clubs/cebu-courts'])
+
+    await user.type(screen.getByLabelText('Search'), 'cebu')
+    expect(screen.queryByRole('region', { name: 'Featured clubs' })).not.toBeInTheDocument()
+  })
+
+  it('shows all six featured clubs when every club is featured, with nothing left for More clubs', async () => {
+    vi.mocked(api.listPublicClubs).mockResolvedValue(
+      Array.from({ length: 6 }, (_, i) => ({ ...clubs[0], slug: `club-${i}`, name: `Club ${i}`, featured_place: i + 1 })),
     )
+    renderAt('/clubs')
+    const featured = within(await screen.findByRole('region', { name: 'Featured clubs' }))
+    expect(featured.getAllByRole('article')).toHaveLength(6)
+    expect(screen.getByText('6 clubs')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'More clubs' })).not.toBeInTheDocument()
+  })
+
+  it('names a city once when the address already holds it', async () => {
+    vi.mocked(api.listPublicClubs).mockResolvedValue([
+      { ...clubs[1], address: 'Sample address, General Santos City', featured_place: null },
+      { ...clubs[0], address: 'Davao City' },
+    ])
+    renderAt('/clubs')
+    const gensan = within(await screen.findByRole('link', { name: /Rally Point Gensan/ }))
+    expect(gensan.getByText('Sample address, General Santos City')).toBeInTheDocument()
+    // The second city is not in the address, so it still shows.
+    expect(gensan.getByText('Koronadal City')).toBeInTheDocument()
+    expect(within(screen.getByRole('link', { name: /Rally Point Davao/ })).getAllByText(/Davao City/)).toHaveLength(1)
+  })
+
+  it('shows no featured section when no club is featured', async () => {
+    vi.mocked(api.listPublicClubs).mockResolvedValue(clubs.map((club) => ({ ...club, featured_place: null })))
+    renderAt('/clubs')
+    expect(await screen.findByText('2 clubs')).toBeInTheDocument()
+    expect(screen.queryByText(/Featured club/)).not.toBeInTheDocument()
   })
 
   it('reads the search and city from the link and keeps them there', async () => {
@@ -231,7 +314,7 @@ describe('Find a court', () => {
 
     expect(await screen.findByRole('link', { name: /Rally Point Davao/ })).toBeInTheDocument()
     expect(screen.getByLabelText('Search')).toHaveValue('lanang')
-    expect(screen.getByLabelText('Search')).toHaveAttribute('placeholder', 'Club name or city')
+    expect(screen.getByLabelText('Search')).toHaveAttribute('placeholder', 'Club or city')
     expect(screen.queryByRole('link', { name: /Rally Point Gensan/ })).not.toBeInTheDocument()
     expect(screen.getByText('1 club')).toBeInTheDocument()
 
@@ -354,7 +437,8 @@ describe('Find a court', () => {
 
     renderAt('/clubs/rally-point-davao')
     const venue = within((await screen.findByRole('heading', { name: 'Davao Main' })).closest('section')!)
-    expect(venue.getByRole('img', { name: 'Cover photo of Davao Main' })).toBeInTheDocument()
+    // The only location's cover is already the club picture at the top, so it is not repeated here.
+    expect(venue.queryByRole('img', { name: 'Cover photo of Davao Main' })).not.toBeInTheDocument()
     const court1 = within(venue.getByText('Davao Court 1').closest('li')!)
     expect(court1.getByRole('region', { name: /Photos of Davao Court 1/ })).toHaveAttribute('tabindex', '0')
     expect(court1.getByRole('img', { name: 'Davao Court 1, photo 2 of 2' })).toHaveAttribute('src', 'https://example.test/c1-b.webp')
@@ -396,7 +480,7 @@ describe('Find a court', () => {
   it('fades a photo in once it loads, and shows a labelled sample photo if it fails', async () => {
     vi.mocked(api.listPublicClubs).mockResolvedValue([
       { ...clubs[0], cover_photo: 'https://example.test/cover.webp' },
-      { ...clubs[1], cover_photo: 'https://example.test/broken.webp' },
+      { ...clubs[1], featured_place: null, cover_photo: 'https://example.test/broken.webp' },
     ])
     renderAt('/clubs')
 
@@ -456,7 +540,7 @@ describe('Find a court', () => {
     expect(notice.getByRole('link', { name: 'Email the club' })).toHaveAttribute('href', 'mailto:hello@davao.example')
     expect(notice.getByRole('link', { name: 'Find another club' })).toHaveAttribute('href', '/clubs')
     expect(screen.queryByRole('button', { name: /Book a court here/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /^Book/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Book(?! a coach$)/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Book|No courts open/ })).not.toBeInTheDocument()
   })
 
@@ -468,7 +552,7 @@ describe('Find a court', () => {
     expect(summary.getByText('From Php 450.00 per hour')).toBeInTheDocument()
     expect(summary.getByRole('link', { name: 'Book a court' }))
       .toHaveAttribute('href', '/clubs/rally-point-davao/book?venue=venue-davao')
-    expect(summary.getByText('You pay the club by GCash. Staff confirm your booking.')).toBeInTheDocument()
+    expect(summary.getByText('You pay the club directly online. Staff confirm your booking.')).toBeInTheDocument()
   })
 
   it('tells signed-in club staff to book with a player account, with no booking links', async () => {
@@ -477,7 +561,8 @@ describe('Find a court', () => {
 
     expect(await screen.findByText('Staff accounts cannot book online. Log in with a player account to book.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Davao Main' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /^Book/ })).not.toBeInTheDocument()
+    // The staff menu's own "Bookings and payments" is not an offer to book.
+    expect(screen.queryByRole('link', { name: /^Book(?!ings and payments)/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Book/ })).not.toBeInTheDocument()
   })
 
@@ -495,7 +580,7 @@ describe('Find a court', () => {
 describe('Indoor and outdoor courts', () => {
   const typedClubs: PublicClubListing[] = [
     { ...clubs[0], indoor_courts: 2, outdoor_courts: 0 },
-    { ...clubs[1], indoor_courts: 4, outdoor_courts: 2 },
+    { ...clubs[1], indoor_courts: 4, outdoor_courts: 2, featured_place: null },
   ]
   const slots = Array.from({ length: 16 }, (_, index) => ({ startHour: index + 6, label: `${index + 6}:00`, available: true }))
 
@@ -532,7 +617,7 @@ describe('Indoor and outdoor courts', () => {
     expect(within(screen.getByRole('link', { name: /Rally Point Davao/ })).getByText('2 indoor')).toBeInTheDocument()
 
     const types = within(screen.getByRole('group', { name: 'Indoor or outdoor' }))
-    expect(types.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    expect(types.getByRole('button', { name: 'All courts' })).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(types.getByRole('button', { name: 'Outdoor' }))
     expect(types.getByRole('button', { name: 'Outdoor' })).toHaveAttribute('aria-pressed', 'true')
@@ -544,7 +629,7 @@ describe('Indoor and outdoor courts', () => {
     await user.click(types.getByRole('button', { name: 'Indoor' }))
     expect(screen.getByText('2 clubs')).toBeInTheDocument()
 
-    await user.click(types.getByRole('button', { name: 'All' }))
+    await user.click(types.getByRole('button', { name: 'All courts' }))
     expect(screen.getByText('2 clubs')).toBeInTheDocument()
     expect(screen.queryByText(/type=/)).not.toBeInTheDocument()
   })
@@ -556,12 +641,44 @@ describe('Indoor and outdoor courts', () => {
     expect(await screen.findByText('No clubs with outdoor courts match. Try another name, city or court type.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Clear search' }))
     expect(screen.getByText('2 clubs')).toBeInTheDocument()
-    expect(within(screen.getByRole('group', { name: 'Indoor or outdoor' })).getByRole('button', { name: 'All' }))
+    expect(within(screen.getByRole('group', { name: 'Indoor or outdoor' })).getByRole('button', { name: 'All courts' }))
       .toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('keeps the city and court type behind a Filters button on phones, counting the filters in use', async () => {
+    const user = userEvent.setup()
+    renderDirectory('/clubs?city=Davao+City&type=indoor')
+
+    await screen.findByRole('link', { name: /Rally Point Davao/ })
+    // Filters from a shared link show as a count on the closed button.
+    const filters = screen.getByRole('button', { name: 'Filters (2 in use)' })
+    expect(filters).toHaveAttribute('aria-expanded', 'false')
+    const panel = document.getElementById(filters.getAttribute('aria-controls') ?? '')
+    expect(panel).toContainElement(screen.getByLabelText('City'))
+    expect(panel).toContainElement(screen.getByRole('group', { name: 'Indoor or outdoor' }))
+    // Closed hides the filters on phones only, by CSS, so wider screens still show them.
+    expect(panel).toHaveClass('max-sm:hidden')
+    expect(panel).not.toHaveAttribute('hidden')
+
+    await user.click(filters)
+    expect(filters).toHaveAttribute('aria-expanded', 'true')
+    expect(panel).not.toHaveClass('max-sm:hidden')
+
+    await user.click(within(screen.getByRole('group', { name: 'Indoor or outdoor' })).getByRole('button', { name: 'All courts' }))
+    expect(filters).toHaveAccessibleName('Filters (1 in use)')
+    await user.selectOptions(screen.getByLabelText('City'), '')
+    expect(filters).toHaveAccessibleName('Filters')
+    // The search is always in sight, so it is not counted.
+    await user.type(screen.getByLabelText('Search'), 'lanang')
+    expect(filters).toHaveAccessibleName('Filters')
+
+    await user.click(filters)
+    expect(filters).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).toHaveClass('max-sm:hidden')
+  })
+
   it('hides the court type choice and counts while no club has set its courts', async () => {
-    vi.mocked(api.listPublicClubs).mockResolvedValue(clubs)
+    vi.mocked(api.listPublicClubs).mockResolvedValue(clubs.map((club) => ({ ...club, featured_place: null })))
     renderDirectory('/clubs')
 
     const gensan = await screen.findByRole('link', { name: /Rally Point Gensan/ })

@@ -1,9 +1,9 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MyClub, Role } from '../types'
-import { AppHeader, AppShell, BottomNav, ClubSwitcher, SideNav, SignOutButton } from './Shell'
+import { AppHeader, AppShell, BottomNav, ClubBadge, ClubSwitcher, SideNav, SignOutButton } from './Shell'
 
 const auth = vi.hoisted(() => ({
   clubs: [] as MyClub[],
@@ -86,6 +86,7 @@ describe('BottomNav', () => {
 
       expect(nav).toHaveClass('bottom-nav')
       expect(nav.firstElementChild).toHaveClass(`grid-cols-${expectedLinks.length}`)
+      expect(links.length).toBeLessThanOrEqual(6)
       expect(links).toHaveLength(expectedLinks.length)
       expectedLinks.forEach(([label, href], index) => {
         expect(links[index]).toHaveAccessibleName(label)
@@ -123,6 +124,33 @@ describe('BottomNav', () => {
         .getAllByRole('link')
         .filter((link) => link.hasAttribute('aria-current')),
     ).toHaveLength(1)
+  })
+})
+
+describe('SideNav', () => {
+  it('links staff to the bookings desk and member directory', () => {
+    render(<MemoryRouter><SideNav role="staff" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Bookings and payments' })).toHaveAttribute('href', '/staff/bookings')
+    expect(screen.getByRole('link', { name: 'Members' })).toHaveAttribute('href', '/staff/members')
+    expect(screen.queryByRole('link', { name: 'Bookings' })).not.toBeInTheDocument()
+  })
+
+  it.each(['admin', 'superadmin'] as const)('keeps the %s sidebar on its own booking routes', (role) => {
+    render(<MemoryRouter><SideNav role={role} /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Bookings' })).toHaveAttribute('href', `/${role}/bookings`)
+    expect(screen.queryByRole('link', { name: 'Bookings and payments' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument()
+  })
+
+  it('gives admin and superadmin separate Open play, Tournaments, and Leaderboard sidebar links', () => {
+    const { rerender } = render(<MemoryRouter><SideNav role="admin" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Open play' })).toHaveAttribute('href', '/admin/open')
+    expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/admin/tournaments')
+
+    rerender(<MemoryRouter><SideNav role="superadmin" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Open Play' })).toHaveAttribute('href', '/superadmin/open')
+    expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/superadmin/tournaments')
+    expect(screen.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('href', '/superadmin/leaderboard')
   })
 })
 
@@ -284,13 +312,13 @@ describe('AppShell', () => {
     expect(container.querySelector('img')).toBeNull()
   })
 
-  it('names the active club in the header', () => {
+  it('names the active club only once when the subtitle repeats it', () => {
     auth.role = 'staff'
     auth.clubs = [gensan]
     auth.activeClub = gensan
     render(
       <MemoryRouter>
-        <AppHeader title="Member home" />
+        <AppHeader title="Member home" subtitle={gensan.name} />
       </MemoryRouter>,
     )
     expect(screen.getByText('Rally Point Gensan')).toBeInTheDocument()
@@ -349,5 +377,40 @@ describe('Log out confirmation', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(logout).toHaveFocus()
     expect(auth.signOut).not.toHaveBeenCalled()
+  })
+})
+
+describe('ClubBadge', () => {
+  it('shows the initials when the club has no logo', () => {
+    const { container } = render(<ClubBadge name="Rally Point Gensan" />)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container).toHaveTextContent('RG')
+  })
+
+  it('shows the logo in the same box, and is decorative because the name always sits beside it', () => {
+    const { container } = render(<ClubBadge name="Rally Point Gensan" size="large" logoUrl="https://cdn.example/logo.webp" />)
+    const image = container.querySelector('img')!
+    expect(image).toHaveAttribute('src', 'https://cdn.example/logo.webp')
+    expect(image).toHaveAttribute('alt', '')
+    expect(image).toHaveClass('w-11', 'h-11')
+    expect(container).not.toHaveTextContent('RG')
+  })
+
+  it('goes back to the initials when the logo cannot load', () => {
+    const { container } = render(<ClubBadge name="Rally Point Gensan" logoUrl="https://cdn.example/gone.webp" />)
+    fireEvent.error(container.querySelector('img')!)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container).toHaveTextContent('RG')
+  })
+
+  it('is what the app header shows for the active club', () => {
+    auth.role = 'admin'
+    auth.activeClub = { ...gensan, role: 'admin', logo_url: 'https://cdn.example/gensan.webp' }
+    const { container } = render(
+      <MemoryRouter>
+        <AppShell role="admin"><AppHeader title="Home" /></AppShell>
+      </MemoryRouter>,
+    )
+    expect(container.querySelector('img[src="https://cdn.example/gensan.webp"]')).not.toBeNull()
   })
 })

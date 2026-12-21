@@ -239,6 +239,16 @@ body {
   border-radius: 12px;
 }
 
+/* Only resize ordinary padded cards. Flush lists and nested surfaces keep their own insets. */
+.card:where(.p-4, .p-5) {
+  padding: 16px;
+}
+@media (min-width: 640px) {
+  .card:where(.p-4, .p-5) {
+    padding: 18px;
+  }
+}
+
 .stat-card {
   background: var(--color-ink);
   color: white;
@@ -246,49 +256,66 @@ body {
   padding: 1.15rem 1.2rem;
 }
 
-/* Big, obvious primary actions */
-.btn-primary {
-  display: inline-flex;
+.btn-primary,
+.btn-secondary,
+.btn-compact {
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  width: 100%;
-  min-height: 54px;
+  gap: 8px;
   border-radius: 10px;
-  background: var(--color-brand-700);
-  color: white;
   font-weight: 600;
-  font-size: 1.05rem;
-  border: none;
   cursor: pointer;
 }
 
-.btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  width: 100%;
-  min-height: 54px;
-  border-radius: 10px;
+.btn-primary {
+  background: var(--color-brand-700);
+  color: white;
+  border: none;
+}
+
+.btn-secondary,
+.btn-compact {
   background: white;
   color: var(--color-ink);
-  font-weight: 600;
-  font-size: 1rem;
-  border: 1.5px solid var(--color-field);
-  cursor: pointer;
+  border: 1px solid var(--color-field);
+}
+
+/* The main button of a choice that takes something away: cancelling, rejecting. */
+.btn-primary-danger {
+  background: var(--color-danger);
+}
+
+.btn-compact-danger {
+  color: var(--color-danger);
+  border-color: #f87171;
 }
 
 .input {
   width: 100%;
-  min-height: 54px;
+  min-width: 0;
+  min-height: 52px;
   border-radius: 10px;
   border: 1.5px solid var(--color-field);
-  padding-block: 0.8rem;
-  padding-inline: 1rem;
+  padding: 9px 14px;
   background: #fff;
   color: var(--color-ink);
-  font-size: 1.05rem;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+input.input[type='search'] {
+  min-height: 48px;
+}
+textarea.input {
+  min-height: 104px;
+}
+@media (min-width: 640px) {
+  .input {
+    min-height: 48px;
+  }
+  textarea.input {
+    min-height: 96px;
+  }
 }
 .input:focus {
   outline: 3px solid rgb(3 105 161 / 0.3);
@@ -303,10 +330,10 @@ body {
 select.input {
   appearance: none;
   -webkit-appearance: none;
-  padding-right: 2.9rem;
+  padding-right: 40px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b2a5b' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 0.95rem center;
+  background-position: right 12px center;
   background-size: 1.2rem;
   text-overflow: ellipsis;
   cursor: pointer;
@@ -346,47 +373,110 @@ select.select-on-dark:focus-visible {
   padding-left: 2.85rem;
 }
 
-/*
- * Defaults the big buttons were missing. They sit in the components layer, so a page's own
- * utilities (`px-6`, `text-left`) still win. A narrow button (`w-auto`) or a label that wraps
- * no longer runs into the border.
- */
+/* Width sits below utilities so max-sm:w-full can opt a phone action into the whole row.
+   A definite fit-content width also prevents stretching in grids and column flexboxes. */
 @layer components {
   .btn-primary,
-  .btn-secondary {
-    padding-inline: 1.25rem;
-    padding-block: 0.55rem;
-    text-align: center;
-    text-wrap: balance;
-    line-height: 1.25;
-  }
-
-  /*
-   * The small outlined action that sits inside a card or a row: Call, Contact, Book, Refresh, +1h.
-   * Same border, radius and weight as the big secondary button, sized to its words, 48px tall.
-   */
+  .btn-secondary,
   .btn-compact {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
-    min-height: 48px;
-    padding-inline: 1rem;
-    border-radius: 10px;
-    border: 1.5px solid var(--color-field);
-    background: var(--color-surface);
-    color: var(--color-ink);
+    width: fit-content;
+    max-width: 100%;
+    min-width: 48px;
+    padding-block: 9px;
+    padding-inline: 14px;
     font-size: var(--text-subtitle);
     line-height: 1.25;
-    font-weight: 600;
     text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
     text-decoration: none;
-    cursor: pointer;
   }
-  /* For "End" and other actions that stop something: red words, a soft red border. */
-  .btn-compact-danger {
-    color: var(--color-danger);
-    border-color: #f87171;
+
+  .btn-primary,
+  .btn-secondary {
+    display: flex;
+  }
+
+  .btn-primary {
+    padding-inline: 18px;
+    font-size: 1rem;
+  }
+
+  .btn-compact {
+    padding-inline: 12px;
+  }
+
+  @media (min-width: 640px) {
+    .btn-primary {
+      min-width: min(144px, 100%);
+      padding-inline: 20px;
+    }
+    .btn-secondary {
+      min-width: min(112px, 100%);
+      padding-inline: 16px;
+    }
+    .btn-compact {
+      padding-inline: 14px;
+    }
+  }
+
+  .action-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* A group of links or buttons: an even two-column grid on phones, one fitted row when wider. */
+  .action-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .action-grid > * {
+    width: 100%;
+  }
+  @media (min-width: 640px) {
+    .action-grid {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .action-grid > * {
+      width: fit-content;
+    }
+  }
+
+  .form-panel {
+    width: 100%;
+    max-width: 680px;
+  }
+  .form-panel .input {
+    display: block;
+  }
+  .form-grid {
+    display: grid;
+    gap: 12px;
+    /* Two fields and their gap need 640px inside the panel, after padding and sidebar. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 314px), 1fr));
+  }
+  @media (min-width: 640px) {
+    .form-panel input.input {
+      max-width: 440px;
+    }
+    .form-panel select.input {
+      max-width: 400px;
+    }
+    .form-panel input[type='tel'] {
+      max-width: 360px;
+    }
+    .form-panel input:is([type='date'], [type='number']) {
+      max-width: 200px;
+    }
+    .form-panel textarea {
+      max-width: 640px;
+    }
   }
 }
 
@@ -400,8 +490,15 @@ select.select-on-dark:focus-visible {
   align-items: center;
   gap: 0.75rem;
   min-height: 48px;
+  padding-block: 6px;
   cursor: pointer;
   list-style: none;
+}
+details:has(> .disclosure-summary) {
+  padding-block: 0;
+}
+details[open]:has(> .disclosure-summary) {
+  padding-bottom: 12px;
 }
 .disclosure-summary::-webkit-details-marker {
   display: none;
@@ -434,10 +531,11 @@ details[open] > .disclosure-summary::after {
 
 .label {
   display: block;
-  font-size: 0.95rem;
+  font-size: var(--text-subtitle);
+  line-height: 1.5;
   font-weight: 600;
   color: var(--color-ink);
-  margin-bottom: 0.4rem;
+  margin-bottom: 6px;
 }
 
 .pill {
@@ -445,12 +543,16 @@ details[open] > .disclosure-summary::after {
   align-items: center;
   gap: 0.25rem;
   border-radius: 999px;
-  padding: 0.3rem 0.7rem;
-  font-size: var(--text-status);
+  padding: 3px 10px;
+  font-size: var(--text-body);
   line-height: var(--text-status--line-height);
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none; /* plain words, not shouty uppercase */
+}
+.pill:is(a, button) {
+  min-width: 48px;
+  min-height: 48px;
 }
 .pill-ok {
   background: #dcfce7;
@@ -473,9 +575,9 @@ details[open] > .disclosure-summary::after {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 1rem 0;
+  padding-block: 10px;
   border-bottom: 1px solid var(--color-line);
-  min-height: 56px;
+  min-height: 48px;
 }
 .list-row:last-child {
   border-bottom: none;
@@ -496,8 +598,8 @@ details[open] > .disclosure-summary::after {
   color: inherit;
 }
 .action-tile-icon {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   display: flex;
   align-items: center;
@@ -544,6 +646,18 @@ button,
     transform var(--interaction-duration) var(--interaction-easing);
 }
 
+/* Follow the shared interaction minimum so it cannot shrink the phone primary. */
+@media (width < 640px) {
+  .btn-primary {
+    min-height: 52px;
+  }
+  .list-row,
+  .list-row:is(a, button),
+  .disclosure-summary {
+    min-height: 52px;
+  }
+}
+
 button {
   cursor: pointer;
 }
@@ -564,6 +678,10 @@ button {
   .btn-compact:not(:disabled):not(.btn-compact-danger):hover {
     background-color: var(--color-brand-50);
     border-color: var(--color-brand-400);
+  }
+
+  .btn-primary-danger:not(:disabled):hover {
+    background-color: #991b1b;
   }
 
   .btn-compact-danger:not(:disabled):hover {
@@ -872,6 +990,36 @@ button[aria-busy='true'],
   text-decoration-color: var(--color-brand-400);
   text-underline-offset: 6px;
 }
+/*
+ * Below 1024px the page links get their own row, and on a phone that row is wider than the screen and scrolls
+ * sideways. The side with more links past it fades out, so the row reads as one that moves on; a link reached by
+ * keyboard stops clear of the fade. The focus ring sits inside the link, since the scrolling row would cut off a
+ * ring drawn outside it.
+ */
+.site-page-links {
+  scroll-padding-inline: 2.5rem;
+}
+.site-page-links[data-more-after] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.site-page-links[data-more-before] {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+}
+.site-page-links[data-more-before][data-more-after] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+}
+.site-page-links .site-nav-link:focus-visible {
+  outline-offset: -3px;
+}
+/* On phones Log in gives up a little side space, so the logo, Log in and Sign up share one row at 360px. */
+@media (max-width: 639.98px) {
+  .site-account-links .site-nav-link {
+    padding-inline: 0.5rem;
+  }
+}
 .site-footer {
   background: var(--color-surface);
   border-top: 1px solid var(--color-line);
@@ -902,6 +1050,15 @@ button[aria-busy='true'],
   line-height: var(--text-caption--line-height);
   font-weight: 600;
 }
+/* On a thumbnail: one line across the bottom, so the label never wraps over the picture. */
+.photo-label-line {
+  inset-inline: 0;
+  bottom: 0;
+  padding: 0.125rem 0;
+  border-radius: 0;
+  text-align: center;
+  white-space: nowrap;
+}
 /*
  * Choice controls. Three shapes, each for one job:
  * - .segmented: one joined bar for 2-4 short, either-or choices that change what the screen shows.
@@ -915,6 +1072,7 @@ button[aria-busy='true'],
  */
 .segmented {
   display: flex;
+  flex-wrap: wrap;
   gap: 1px;
   width: 100%;
   max-width: 34rem;
@@ -926,12 +1084,12 @@ button[aria-busy='true'],
 /* Parts grow from their words, so a longer label gets a little more room instead of wrapping. */
 .segmented > :is(button, label) {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  min-height: 52px;
+  min-height: 48px;
   margin: 0;
   padding: 0.45rem 0.6rem;
   border: 0;
@@ -952,13 +1110,9 @@ button[aria-busy='true'],
   width: auto;
 }
 .segmented-fit > :is(button, label) {
-  flex: 0 0 auto;
-  padding-inline: 1.1rem;
+  padding-inline: 14px;
 }
 /* Four longer choices: two by two on phones (the gaps still draw the hairlines), one row when wider. */
-.segmented-wrap {
-  flex-wrap: wrap;
-}
 .segmented-wrap > :is(button, label) {
   flex-basis: calc(50% - 1px);
 }
@@ -1019,6 +1173,144 @@ button[aria-busy='true'],
 }
 .segmented-dark > :is(button, label):focus-visible {
   outline-color: var(--color-brand-300);
+}
+
+/*
+ * Schedule board. The desk's day grid scrolls inside the screen, so it can open near the current
+ * hour with the court names in view. Held hours are pale with a dashed edge; booked ones are solid.
+ * On phones the three TV modes share one row, and the toolbar is two: the venue, then the rest.
+ */
+.schedule-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+.schedule-toolbar > .schedule-date {
+  flex: 1 1 0;
+  padding-inline: 10px;
+}
+@media (min-width: 640px) {
+  .schedule-toolbar > .schedule-venue {
+    flex: 0 1 auto;
+    width: auto;
+  }
+  .schedule-toolbar > .schedule-date {
+    flex: none;
+    width: 11rem;
+  }
+}
+.schedule-day {
+  max-height: max(24rem, calc(100dvh - 17rem));
+}
+.schedule-held {
+  background: #fffbeb;
+  border: 1.5px dashed var(--color-warn);
+  color: var(--color-ink);
+}
+.schedule-earlier > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding-inline: 0.25rem;
+  color: var(--color-ink);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.schedule-earlier > summary::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+.schedule-earlier[open] > summary::before {
+  transform: rotate(45deg);
+}
+@media (max-width: 639.98px) {
+  .schedule-tv-modes {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+  .schedule-tv-modes > button {
+    min-width: 0;
+    padding-inline: 6px;
+    font-size: 15px;
+  }
+}
+
+/*
+ * The search and filter bar above a list (Find a court, Book a coach): the same fields and choice
+ * bar as a form, one size smaller, so the list starts higher. Fields are 48px tall and keep 16px
+ * words, since phones zoom into a field with smaller words; the choice bar's words are a little
+ * smaller still. Every other form keeps the full-size fields.
+ */
+.filter-bar .input {
+  min-height: 48px;
+  padding-block: 0.4rem;
+  padding-inline: 14px;
+  font-size: 16px;
+  text-overflow: ellipsis;
+}
+.filter-bar .input-with-icon {
+  padding-left: 2.55rem;
+}
+/* Chrome and Safari keep room for the clear (x) button even in an empty field; give it to the hint. */
+.filter-bar input[type='search']:placeholder-shown::-webkit-search-cancel-button {
+  display: none;
+}
+.filter-bar select.input {
+  padding-right: 40px;
+  background-position: right 0.8rem center;
+  background-size: 1.1rem;
+}
+.filter-bar .segmented > :is(button, label) {
+  min-height: 48px;
+  padding: 0.35rem 0.6rem;
+  font-size: 15px;
+}
+/* From small tablets up the choice bar sits in the row beside the fields, as wide as its words. */
+@media (min-width: 640px) {
+  .filter-bar .segmented {
+    width: auto;
+    max-width: none;
+  }
+  .filter-bar .segmented > :is(button, label) {
+    padding-inline: 0.9rem;
+  }
+}
+/* The phone-only Filters button: light blue while its filters show, with a count of those in use. */
+.filter-toggle {
+  gap: 0.4rem;
+  padding-inline: 0.85rem;
+}
+.filter-toggle[aria-expanded='true'] {
+  background-color: var(--color-brand-50);
+  border-color: var(--color-brand-700);
+}
+.filter-toggle-chevron {
+  transition: transform var(--interaction-duration) var(--interaction-easing);
+}
+.filter-toggle[aria-expanded='true'] .filter-toggle-chevron {
+  transform: rotate(180deg);
+}
+.filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.45rem;
+  padding-inline: 0.35rem;
+  border-radius: 999px;
+  background: var(--color-brand-900);
+  color: #ffffff;
+  font-size: var(--text-status);
+  line-height: 1;
+  font-weight: 700;
 }
 
 .text-tabs {
@@ -1367,4 +1659,365 @@ input[type='checkbox'] {
     border-color: var(--color-brand-400);
     background: var(--color-brand-50);
   }
+}
+
+/*
+ * Card BR-07d: the admin and superadmin dashboards, business profile, venues and fee pages.
+ * Figures measure their own container, not the window, because the sidebar leaves a tablet with a
+ * narrow content column. Short counts sit in pairs; a money amount keeps a whole row until a
+ * column is wide enough for seven digits. An amount never shrinks, wraps apart or clips.
+ */
+.figures {
+  container-type: inline-size;
+}
+.figure-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.figure-grid > .figure-wide {
+  grid-column: 1 / -1;
+}
+@container (min-width: 520px) {
+  .figure-grid > .figure-wide {
+    grid-column: auto;
+  }
+  /* Fills the gap an odd card would leave; the four-column rows below keep their own width. */
+  .figure-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 900px) {
+  .figure-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .figure-grid > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}
+.figure {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 12px 14px;
+  color: inherit;
+  text-decoration: none;
+}
+.figure-value {
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 700;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Two short facts share a line where there is room, label and value together. */
+.figure-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 4px 0 0;
+  font-size: var(--text-body);
+  line-height: 20px;
+}
+.figure-details > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+
+/* One item an admin manages (a coach, a payment method, a court): its words, then its actions.
+   One line on a desktop; on a phone the actions take the line below. */
+.manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding-block: 10px;
+}
+.manage-row-text {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 250px;
+  align-items: center;
+  gap: 12px;
+}
+.manage-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 14px;
+}
+
+/* Tick-box choices without a box around each: two or more to a row, 48px each. */
+.tick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr));
+  column-gap: 12px;
+}
+.tick-grid > label {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-body);
+  line-height: 18px;
+}
+@media (min-width: 640px) {
+  .tick-grid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  }
+}
+
+/* Opening and closing time: side by side only when "Midnight (12:00 AM)" fits beside the arrow. */
+.hours-grid {
+  display: grid;
+  max-width: 480px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  gap: 12px;
+}
+
+/*
+ * Open play, leaderboard and tournaments (BR-07e). A session is one row: what it is on the left,
+ * the fee and the action on the right (under it on phones). The same rows serve finished games
+ * and bracket matches, so names get the room and scores line up in one column.
+ */
+.play-session {
+  display: grid;
+  gap: 10px 20px;
+}
+.play-session-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+@media (min-width: 640px) {
+  .play-session {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .play-session-side {
+    justify-content: flex-end;
+  }
+}
+/* Closes or dismisses: words only, in the 48px target every button has. */
+.play-quiet {
+  min-width: 48px;
+  padding-inline: 12px;
+  border-radius: 10px;
+  color: var(--color-brand-700);
+  font-size: var(--text-subtitle);
+  font-weight: 600;
+}
+/* Short fields sit two across where both fit; the date keeps its own row until there is room for three. */
+.play-fields {
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(max(132px, 40%), 1fr));
+}
+.play-fields .input {
+  max-width: none;
+}
+.play-field-date {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1024px) {
+  .play-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .play-field-date {
+    grid-column: auto;
+  }
+}
+.play-quiet:is(a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* A club-page preview with nothing to show yet: one line and a way in. */
+.play-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px 10px 16px;
+}
+/* Filter bars: one under the other on phones, side by side at the width of their words when wider. */
+.play-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+@media (min-width: 640px) {
+  .play-filters > .segmented {
+    width: auto;
+  }
+  .play-filters > .segmented > button {
+    padding-inline: 14px;
+  }
+}
+/* A standings row: the rank and photo stay narrow, so a long name wraps instead of being cut. */
+.play-standing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 8px 14px;
+}
+.play-rank {
+  flex-shrink: 0;
+  min-width: 34px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  font-size: var(--text-body);
+  line-height: var(--text-status--line-height);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.play-avatar > * {
+  width: 36px;
+  height: 36px;
+}
+@media (max-width: 639.98px) {
+  .play-avatar > * {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+}
+/* A game: two team rows with one score column, kept near each other on wide screens. */
+.play-teams {
+  width: 100%;
+  max-width: 34rem;
+}
+.play-team {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding-block: 5px;
+}
+.play-team + .play-team {
+  border-top-width: 1px;
+}
+.play-score {
+  flex-shrink: 0;
+  min-width: 2ch;
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.play-game {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+}
+.play-game > .play-teams {
+  flex: 1 1 18rem;
+}
+/* The court picker shares a row with Score match. */
+.play-court-pick {
+  flex: 1 1 150px;
+  max-width: 240px;
+}
+/*
+ * Record match and New tournament: the title with Close and the action row stay put while the
+ * fields between them scroll, so saving is always one tap away.
+ */
+.play-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: 90dvh;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.play-dialog-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid var(--color-line);
+}
+.play-dialog-body {
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+.play-dialog-body .label {
+  margin-bottom: 4px;
+}
+.play-dialog-foot {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-line);
+}
+
+/*
+ * Public pages and the player's account (BR-07f).
+ * - .landing-title: the headline of Home and For court owners.
+ * - .quiet-action: a small text link or button beside a main button, still a 48px target.
+ * - .court-thumb: the small sample court drawing; its label is one line along the bottom.
+ * - .lesson-row: a coach's lesson time with its action beside it; an opened form takes the whole row.
+ */
+.landing-title {
+  color: var(--color-ink);
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 600;
+}
+@media (min-width: 1024px) {
+  .landing-title {
+    font-size: 40px;
+    line-height: 48px;
+  }
+}
+.quiet-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 48px;
+  min-height: 48px;
+  padding-inline: 8px;
+  border-radius: 10px;
+  color: var(--color-brand-700);
+  font-size: var(--text-subtitle);
+  line-height: 1.25;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.quiet-action:focus-visible {
+  outline: 3px solid var(--color-brand-700);
+  outline-offset: 0;
+}
+.court-thumb > .photo-label {
+  inset-inline: 0;
+  bottom: 0;
+  padding: 0;
+  border-radius: 0;
+  text-align: center;
+}
+.lesson-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-block: 10px;
+}
+.lesson-row > details[open] {
+  flex-basis: 100%;
 }

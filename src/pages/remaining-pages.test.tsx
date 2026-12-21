@@ -56,6 +56,7 @@ const apiMock = vi.hoisted(() => ({
   listCourts: vi.fn(),
   playingSessions: vi.fn(),
   createRental: vi.fn(),
+  addMemberToSession: vi.fn(),
   extendSession: vi.fn(),
   endSession: vi.fn(),
   createWalkIn: vi.fn(),
@@ -71,6 +72,7 @@ const apiMock = vi.hoisted(() => ({
   submitBookingPayment: vi.fn(),
   myBooking: vi.fn(),
   paymentsToConfirm: vi.fn(),
+  coachMyProfiles: vi.fn(),
   membershipRequests: vi.fn(),
   confirmBookingPayment: vi.fn(),
   rejectBookingPayment: vi.fn(),
@@ -205,7 +207,7 @@ function renderClubBooking(path = `/clubs/${davaoClub.slug}/book?venue=${venue.i
     </MemoryRouter>,
   )
 }
-/** The booking once the player has sent their reference: the club now has 15 minutes to check it. */
+/** The booking once the player has sent their reference: the club now has its time (up to 72 hours) to check it. */
 function sentBooking(reference = REFERENCE): Booking {
   return {
     ...booking,
@@ -273,6 +275,7 @@ function resetMocks() {
   apiMock.submitBookingPayment.mockImplementation(async ({ reference }: { reference: string }) => sentBooking(reference))
   apiMock.myBooking.mockImplementation(async () => sentBooking())
   apiMock.paymentsToConfirm.mockResolvedValue([])
+  apiMock.coachMyProfiles.mockResolvedValue([])
   apiMock.membershipRequests.mockResolvedValue([])
   apiMock.confirmBookingPayment.mockResolvedValue(booking)
   apiMock.rejectBookingPayment.mockResolvedValue({ ...booking, status: 'cancelled' })
@@ -296,6 +299,12 @@ beforeEach(() => {
 })
 
 describe('admin pages', () => {
+  it('links an admin with a linked profile to Coach tools', async () => {
+    apiMock.coachMyProfiles.mockResolvedValue([{ coach_id: 'coach-1' }])
+    render(<MemoryRouter><AdminHome /></MemoryRouter>)
+    expect(await screen.findByRole('link', { name: 'Coach tools' })).toHaveAttribute('href', '/coach')
+  })
+
   it('renders the dashboard and transaction summary', async () => {
     render(<MemoryRouter><AdminHome /></MemoryRouter>)
     expect(await screen.findByText('Revenue today')).toBeInTheDocument()
@@ -303,6 +312,23 @@ describe('admin pages', () => {
     expect(screen.getByText('Court booking')).toBeInTheDocument()
     expect(apiMock.stats).toHaveBeenCalled()
     expect(apiMock.transactions).toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: 'Coach tools' })).not.toBeInTheDocument()
+  })
+
+  it('counts every payment to check, with the overdue ones, and never a 0 it did not load', async () => {
+    const waiting = Array.from({ length: 101 }, (_, i) => ({ ...sentBooking(), id: `sent-${i}`, confirm_by: i < 3 ? '2026-01-01T00:00:00.000Z' : '2099-01-01T00:00:00.000Z' }))
+    apiMock.paymentsToConfirm.mockResolvedValue(waiting)
+    const view = render(<MemoryRouter><AdminHome /></MemoryRouter>)
+    expect(await screen.findByText('101 online payments to check')).toBeInTheDocument()
+    expect(screen.getByText('3 waiting longer than they should')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Payments to check.*101/ })).toBeInTheDocument()
+    view.unmount()
+
+    apiMock.paymentsToConfirm.mockRejectedValue(new Error('Offline'))
+    render(<MemoryRouter><AdminHome /></MemoryRouter>)
+    expect(await screen.findByRole('link', { name: /Payments to check\s*—/ })).toBeInTheDocument()
+    expect(screen.queryByText('Nothing needs you right now.')).not.toBeInTheDocument()
+    expect(screen.getByText('Payments to check could not load')).toBeInTheDocument()
   })
 
   it('searches members and routes to the new-member form', async () => {
@@ -358,6 +384,112 @@ describe('admin pages', () => {
     expect(await screen.findByText('Members list')).toBeInTheDocument()
   })
 
+  it('keeps a failed guest rental and saves it once through refresh without a member', async () => {
+    const user = userEvent.setup()
+    const rental = deferred<CourtSession>()
+    const refresh = deferred<CourtSession[]>()
+    apiMock.createRental.mockRejectedValueOnce(new Error('Court is occupied')).mockReturnValueOnce(rental.promise)
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await screen.findByRole('button', { name: '+1h' })
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    expect(screen.getByLabelText('Court')).toHaveValue(court.id)
+    const customer = screen.getByLabelText(/Member/)
+    expect(customer).toHaveValue('')
+    await user.selectOptions(customer, member.id)
+    await user.type(screen.getByLabelText('Guest name'), 'Alex')
+    expect(customer).toHaveValue('')
+    const hours = screen.getByLabelText('Hours')
+    const start = screen.getByRole('button', { name: 'Start rental' })
+    await user.clear(hours)
+    await user.type(hours, '5')
+    await user.click(start)
+    expect(apiMock.createRental).not.toHaveBeenCalled()
+    await user.clear(hours)
+    await user.type(hours, '4')
+    expect(screen.getByText(/Alex · Court B/)).toHaveTextContent('4 hours')
+    expect(screen.getByText(/Regular rate/)).toHaveTextContent('Php 500.00')
+    expect(screen.getByText(/Total/)).toHaveTextContent('Php 2,000.00')
+    await user.click(start)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Court is occupied')
+    expect(screen.getByLabelText('Guest name')).toHaveValue('Alex')
+    expect(hours).toHaveValue(4)
+    apiMock.playingSessions.mockReturnValueOnce(refresh.promise)
+    act(() => { start.click(); start.click() })
+    expect(apiMock.createRental).toHaveBeenCalledTimes(2)
+    expect(apiMock.createRental).toHaveBeenLastCalledWith(expect.objectContaining({
+      court_id: court.id, venue_id: venue.id, member_id: undefined, guest_name: 'Alex', hours: 4,
+    }))
+    expect(start).toHaveAttribute('aria-busy', 'true')
+    await act(async () => { rental.resolve(session) })
+    expect(start).toBeDisabled()
+    await act(async () => { refresh.resolve([session]) })
+    expect(screen.getByRole('status')).toHaveTextContent('Court rental started')
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    expect(screen.getByLabelText('Guest name')).toHaveValue('')
+    expect(screen.getByLabelText(/Member/)).toHaveValue('')
+  })
+
+  it('switches from guest to member, previews the member charge and resets after saving', async () => {
+    const user = userEvent.setup()
+    apiMock.listMembers.mockResolvedValue([{ ...member, expiry_date: '2099-01-01' }])
+    apiMock.listCourts.mockResolvedValue([{ ...court, member_rate: 400 }])
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    await user.type(screen.getByLabelText('Guest name'), 'Alex')
+    await user.selectOptions(screen.getByLabelText(/Member/), member.id)
+    expect(screen.getByLabelText('Guest name')).toHaveValue('')
+    expect(screen.getByText(/Mia Member · Court B/)).toHaveTextContent('1 hour')
+    expect(screen.getByText(/Member rate/)).toHaveTextContent('Php 400.00')
+    expect(screen.getByText(/Total/)).toHaveTextContent('Php 400.00')
+    screen.getByRole('button', { name: 'Start rental' }).focus()
+    await user.keyboard('{Enter}')
+    expect(apiMock.createRental).toHaveBeenCalledWith(expect.objectContaining({
+      court_id: court.id, member_id: member.id, guest_name: undefined, hours: 1,
+    }))
+    await user.click(screen.getByRole('button', { name: 'Rent' }))
+    expect(screen.getByLabelText(/Member/)).toHaveValue('')
+  })
+
+  it.each([
+    ['+1h', 'extendSession', 'Extending…', 'Extended +1 hour'],
+    ['End', 'endSession', 'Ending…', 'Session ended'],
+    ['Save member', 'addMemberToSession', 'Saving…', 'Member added to court'],
+  ] as const)('locks the session while %s saves and refreshes', async (label, method, busy, success) => {
+    const user = userEvent.setup()
+    const save = deferred<CourtSession>()
+    const refresh = deferred<CourtSession[]>()
+    apiMock[method].mockReturnValueOnce(save.promise)
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await screen.findByRole('button', { name: '+1h' })
+    if (method === 'addMemberToSession') {
+      await user.click(screen.getByRole('button', { name: 'Add member' }))
+      await user.selectOptions(screen.getByLabelText('Member'), members[1].id)
+    }
+    apiMock.playingSessions.mockReturnValueOnce(refresh.promise)
+    const button = screen.getByRole('button', { name: label })
+    act(() => { button.click(); button.click() })
+    expect(apiMock[method]).toHaveBeenCalledOnce()
+    expect(button).toHaveAccessibleName(busy)
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toBeDisabled()
+    await act(async () => { save.resolve(session) })
+    expect(button).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Extend' }))
+    expect(screen.getByRole('button', { name: /Court B/ })).toBeDisabled()
+    await act(async () => { refresh.resolve([session]) })
+    expect(screen.getByRole('status')).toHaveTextContent(success)
+    expect(screen.getByRole('button', { name: /Court B/ })).toBeEnabled()
+  })
+
+  it('confirms a saved hour even when the floor cannot refresh', async () => {
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    const extend = await screen.findByRole('button', { name: '+1h' })
+    apiMock.playingSessions.mockRejectedValueOnce(new Error('Offline'))
+    await userEvent.setup().click(extend)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/hour was added.*could not refresh/i)
+    expect(screen.queryByRole('button', { name: '+1h' })).not.toBeInTheDocument()
+  })
+
   it('covers floor operations across rent, extend, walk-in, check-in, and playing tabs', async () => {
     const user = userEvent.setup()
     render(<MemoryRouter><AdminOps /></MemoryRouter>)
@@ -369,18 +501,49 @@ describe('admin pages', () => {
     await user.click(screen.getByRole('button', { name: /\+1 hour/ }))
     expect(apiMock.extendSession).toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Walk-in' }))
-    await user.clear(screen.getByPlaceholderText('Full name'))
-    await user.type(screen.getByPlaceholderText('Full name'), 'Walk-in Player')
-    await user.click(screen.getByRole('button', { name: 'Register' }))
+    await user.clear(screen.getByLabelText('Full name'))
+    await user.type(screen.getByLabelText('Full name'), 'Walk-in Player')
+    await user.click(screen.getByRole('button', { name: 'Register walk-in' }))
     expect(apiMock.createWalkIn).toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Check-in' }))
-    await user.clear(screen.getByPlaceholderText('Note'))
-    await user.type(screen.getByPlaceholderText('Note'), 'Ready to play')
+    await user.selectOptions(screen.getByLabelText('Member'), member.id)
+    await user.type(screen.getByLabelText('Note (optional)'), 'Ready to play')
     await user.click(screen.getByRole('button', { name: 'Confirm check-in' }))
     expect(apiMock.checkIn).toHaveBeenCalledWith(member.id, 'user_admin', 'Ready to play', venue.id)
     await user.click(screen.getByRole('button', { name: 'Playing' }))
     await user.click(screen.getByRole('button', { name: 'End' }))
     expect(apiMock.endSession).toHaveBeenCalled()
+  })
+
+  it('checks in only the member the desk picked, once, and keeps the note when it fails', async () => {
+    const user = userEvent.setup()
+    const save = deferred<never>()
+    apiMock.checkIn.mockReturnValueOnce(save.promise)
+    render(<MemoryRouter><AdminOps /></MemoryRouter>)
+    await screen.findByText('Currently playing')
+    await user.click(screen.getByRole('button', { name: 'Check-in' }))
+    const pick = screen.getByLabelText('Member')
+    const confirm = screen.getByRole('button', { name: 'Confirm check-in' })
+    expect(pick).toHaveValue('')
+    expect(confirm).toBeDisabled()
+
+    await user.selectOptions(pick, member.id)
+    await user.type(screen.getByLabelText('Note (optional)'), 'Ready to play')
+    await user.dblClick(confirm)
+    expect(apiMock.checkIn).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Checking in…' })).toBeDisabled()
+
+    await act(async () => save.reject(new Error('Network is offline.')))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network is offline.')
+    expect(screen.getByLabelText('Note (optional)')).toHaveValue('Ready to play')
+    expect(pick).toHaveValue(member.id)
+
+    await user.click(screen.getByRole('button', { name: 'Confirm check-in' }))
+    expect(await screen.findByText('Checked in')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // The next person starts with nothing picked.
+    expect(pick).toHaveValue('')
+    expect(screen.getByLabelText('Note (optional)')).toHaveValue('')
   })
 
   it('shows why a floor walk-in was refused, keeps what was typed, and records nothing', async () => {
@@ -392,15 +555,15 @@ describe('admin pages', () => {
     expect(await screen.findByText('Currently playing')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Walk-in' }))
     expect(screen.getByRole('spinbutton')).toHaveAttribute('min', '0')
-    await user.click(screen.getByPlaceholderText('Full name'))
+    await user.click(screen.getByLabelText('Full name'))
     await user.paste('a'.repeat(90))
-    await user.type(screen.getByPlaceholderText('Phone'), '09170001111')
-    await user.click(screen.getByRole('button', { name: 'Register' }))
+    await user.type(screen.getByLabelText('Mobile number (optional)'), '09170001111')
+    await user.click(screen.getByRole('button', { name: 'Register walk-in' }))
 
     expect(await screen.findByText('Full name is limited to 80 characters')).toBeInTheDocument()
     expect(screen.queryByText('Walk-in registered')).not.toBeInTheDocument()
-    expect(screen.getByPlaceholderText('Full name')).toHaveValue('a'.repeat(90))
-    expect(screen.getByPlaceholderText('Phone')).toHaveValue('09170001111')
+    expect(screen.getByLabelText('Full name')).toHaveValue('a'.repeat(90))
+    expect(screen.getByLabelText('Mobile number (optional)')).toHaveValue('09170001111')
     expect(demoStore.get().walkins).toHaveLength(before.walkins.length)
     expect(demoStore.get().transactions).toHaveLength(before.transactions.length)
   })
@@ -433,6 +596,8 @@ describe('member booking and pass pages', () => {
       await user.click(screen.getByRole('button', { name: /Continue/ }))
       expect(await screen.findByText('Checkout')).toBeInTheDocument()
       expect(apiMock.createBooking).toHaveBeenCalledWith(expect.objectContaining({ user_id: memberUser.id }))
+      // On a wide screen the Pay card sits centred under the steps, not in the left half with an empty column beside it.
+      expect(screen.getByText('Checkout').closest('section')).toHaveClass('mx-auto', 'max-w-2xl')
 
       // The club's own QR code, account and number, with plain steps and itemized fees.
       expect(screen.getByRole('img', { name: 'GCash QR code to pay Rally Point Gensan' })).toHaveAttribute('src', gcash.qr_url)
@@ -446,7 +611,7 @@ describe('member booking and pass pages', () => {
       expect(screen.getByText('Php 515.00', { selector: 'dd' })).toHaveClass('text-ok')
       expect(screen.queryByText(/Super Admin earns/i)).not.toBeInTheDocument()
       expect(screen.getByText(/Open GCash and scan the QR code, or send the money to the number shown/)).toBeInTheDocument()
-      expect(screen.getByText((_, element) => element?.tagName === 'LI' && element.textContent === 'Pay exactly Php 515.00.')).toBeInTheDocument()
+      expect(screen.getByText((_, element) => element?.tagName === 'LI' && element.textContent === 'Pay exactly Php\u00a0515.00.')).toBeInTheDocument()
       expect(screen.getByText('Time left to pay')).toBeInTheDocument()
       expect(screen.queryByText(/Demo checkout/)).not.toBeInTheDocument()
 
@@ -458,6 +623,7 @@ describe('member booking and pass pages', () => {
       expect(await screen.findByRole('heading', { name: 'Waiting for the club to confirm' })).toBeInTheDocument()
       expect(screen.getByText(REFERENCE)).toBeInTheDocument()
       expect(screen.getByRole('timer', { name: /left for the club to confirm/ })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Waiting for the club to confirm' }).closest('section')).toHaveClass('mx-auto', 'max-w-2xl')
       // The time to pay has stopped, and there is no going back once the payment is sent.
       expect(screen.queryByText('Time left to pay')).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /Change time/ })).not.toBeInTheDocument()
@@ -470,6 +636,7 @@ describe('member booking and pass pages', () => {
       apiMock.myBooking.mockResolvedValue({ ...booking, payment_ref: null, payment_reference: REFERENCE })
       await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
       expect(await screen.findByText('Booking confirmed')).toBeInTheDocument()
+      expect(screen.getByText('Booking confirmed').closest('section')).toHaveClass('mx-auto', 'max-w-2xl')
       expect(screen.getByText('Total paid')).toBeInTheDocument()
       expect(screen.getByText('Php 515.00', { selector: 'dd' })).toHaveClass('text-ok')
       expect(screen.queryByText(/Super Admin earns/i)).not.toBeInTheDocument()
@@ -536,12 +703,15 @@ describe('member booking and pass pages', () => {
     expect(screen.getByText('Checkout')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Change time/ })).toBeEnabled()
 
-    // When the booking cannot be checked either, the error still shows.
+    // A lost reply blocks another submission until the club shows an unpaid hold.
     apiMock.submitBookingPayment.mockRejectedValueOnce(new Error('Could not reach bRineLy. Check your connection and try again.'))
     apiMock.myBooking.mockRejectedValueOnce(new Error('offline'))
     await user.click(screen.getByRole('button', { name: /I.ve paid/ }))
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not reach bRineLy.'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/do not pay again/i))
+    expect(screen.queryByRole('button', { name: /I.ve paid/ })).not.toBeInTheDocument()
     expect(screen.getByText('Checkout')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(await screen.findByLabelText('GCash reference number')).toHaveValue(REFERENCE)
 
     // A reference the club refused as written is the player's to fix, so nothing else is asked.
     apiMock.myBooking.mockClear()
@@ -582,8 +752,8 @@ describe('member booking and pass pages', () => {
       await user.click(screen.getByRole('button', { name: /I.ve paid/ }))
       await screen.findByRole('heading', { name: 'Waiting for the club to confirm' })
 
-      // Past both the 15 minutes to pay and the club's 15 minutes to check.
-      await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60000) })
+      // Past both the 15 minutes to pay and the club's time to check (72 hours, or the start if sooner).
+      await act(async () => { await vi.advanceTimersByTimeAsync(73 * 3600000) })
       expect(screen.getByText('The club is taking longer than usual.')).toBeInTheDocument()
       expect(screen.getByText(/Your hours stay held for you, so you do not need to pay again/)).toBeInTheDocument()
       expect(screen.getByRole('heading', { name: 'Waiting for the club to confirm' })).toBeInTheDocument()
@@ -626,7 +796,7 @@ describe('member booking and pass pages', () => {
     apiMock.checkoutPaymentMethods.mockResolvedValue([])
     const user = userEvent.setup()
     render(<MemoryRouter><MemberBook /></MemoryRouter>)
-    expect(await screen.findByText("This club hasn't set up GCash payment yet. Ask the desk to reserve.")).toBeInTheDocument()
+    expect(await screen.findByText("This club hasn't set up online payment yet (GCash, Maya or a QR code). Ask the desk to reserve.")).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^12:00/ }))
     expect(screen.queryByRole('button', { name: /Continue/ })).not.toBeInTheDocument()
     expect(apiMock.createBooking).not.toHaveBeenCalled()
@@ -652,7 +822,9 @@ describe('member booking and pass pages', () => {
       { ...booking, id: 'desk', status: 'pending_payment', payment_ref: null },
     ])
     render(<MemoryRouter><MemberBook /></MemoryRouter>)
-    expect(await screen.findAllByText('Waiting for payment')).toHaveLength(2)
+    // These games are over, so the paid and the desk booking are under Past bookings.
+    await userEvent.click(await screen.findByRole('button', { name: 'Past bookings (2)' }))
+    expect(screen.getAllByText('Waiting for payment')).toHaveLength(2)
     expect(screen.getByText('Waiting for the club to confirm')).toBeInTheDocument()
     expect(screen.getByText('Booked')).toBeInTheDocument()
     expect(screen.getByText(/Ref 9876543210/)).toBeInTheDocument()
@@ -662,7 +834,7 @@ describe('member booking and pass pages', () => {
     expect(screen.getByRole('button', { name: 'Continue to pay' })).toHaveClass('btn-primary')
   })
 
-  it('reopens an unpaid checkout from Your bookings with the time it has left', async () => {
+  it('reopens an unpaid checkout from My bookings with the time it has left', async () => {
     const user = userEvent.setup()
     const held = { ...heldBooking(10), id: 'held' }
     apiMock.myBookings.mockResolvedValue([held])
@@ -684,7 +856,7 @@ describe('member booking and pass pages', () => {
     expect(await screen.findByRole('heading', { name: 'Waiting for the club to confirm' })).toBeInTheDocument()
   })
 
-  it('says plainly when a checkout in Your bookings is no longer held', async () => {
+  it('says plainly when a checkout in My bookings is no longer held', async () => {
     const user = userEvent.setup()
     const held = { ...heldBooking(10), id: 'held' }
     apiMock.myBookings.mockResolvedValue([held])
@@ -696,7 +868,7 @@ describe('member booking and pass pages', () => {
     expect(screen.queryByText('Checkout')).not.toBeInTheDocument()
   })
 
-  it('opens the waiting screen for a sent payment from Your bookings', async () => {
+  it('opens the waiting screen for a sent payment from My bookings', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
@@ -796,7 +968,7 @@ describe('member booking and pass pages', () => {
       const myBookingsCallsBeforeReturn = apiMock.myBookings.mock.calls.length
 
       await user.click(screen.getByRole('button', { name: 'Book another' }))
-      expect(screen.getByText('Your bookings')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'My bookings' })).toBeInTheDocument()
       expect(screen.getByText('All bookings are non-refundable')).toBeInTheDocument()
       expect(screen.getAllByText('No refund').length).toBeGreaterThan(0)
       // Both hours of the player's own booking say so, and cannot be picked again.
@@ -804,9 +976,11 @@ describe('member booking and pass pages', () => {
       expect(screen.queryByRole('button', { name: /^12:00 PM/ })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /^1:00 PM/ })).not.toBeInTheDocument()
 
-      // Switching back to Today uses cached availability and does not re-fetch user/bookings
+      // Switching back to Today shows the times read before at once and refreshes them quietly,
+      // without reading the player or their bookings again.
       await user.click(screen.getByRole('button', { name: 'Today' }))
-      expect(apiMock.availability).toHaveBeenCalledTimes(availCallsBeforeReturn)
+      expect(screen.getByText(/Available times/)).toBeInTheDocument()
+      expect(apiMock.availability).toHaveBeenCalledTimes(availCallsBeforeReturn + 1)
       expect(apiMock.memberForUser).toHaveBeenCalledTimes(memberCallsBeforeReturn)
       expect(apiMock.myBookings).toHaveBeenCalledTimes(myBookingsCallsBeforeReturn)
 
@@ -860,7 +1034,10 @@ describe('member booking and pass pages', () => {
     expect(apiMock.availability).not.toHaveBeenCalled()
     expect(apiMock.memberForUser).not.toHaveBeenCalled()
     expect(apiMock.checkoutPaymentMethods).not.toHaveBeenCalled()
-    expect(screen.getByText('You log in before you pay. The 15 minutes to pay start after that.')).toBeInTheDocument()
+    const logInNote = screen.getByText('You log in before you pay. The 15 minutes to pay start after that.')
+    expect(logInNote).toBeInTheDocument()
+    // Lines up with the text above it in the summary (no extra 4px indent).
+    expect(logInNote).not.toHaveClass('px-1')
 
     await user.click(screen.getByRole('button', { name: /Continue/ }))
     const dialog = await screen.findByRole('dialog', { name: /^Log in to book/ })
@@ -1037,8 +1214,9 @@ describe('member booking and pass pages', () => {
 
     await user.click(screen.getByRole('button', { name: /Continue/ }))
     expect(apiMock.createBooking).toHaveBeenCalledWith(expect.objectContaining({ startHour: 16, hours: 2 }))
-    expect(await screen.findByText(/Bookings cannot be cancelled or refunded/)).toBeInTheDocument()
-    expect(screen.getByText(/No refunds\./)).toBeInTheDocument()
+    expect(await screen.findByText('Bookings are non-refundable')).toBeInTheDocument()
+    expect(screen.getByText(/and cannot be cancelled\./)).toBeInTheDocument()
+    expect(screen.getByText(/We hold these hours for 15 minutes\..*Once the club confirms your payment, this hour is booked for you\./)).toBeInTheDocument()
   })
 
   it('counts down 15 minutes to pay, then releases the hours and goes back to the times', async () => {
@@ -1091,7 +1269,8 @@ describe('member booking and pass pages', () => {
       await user.click(screen.getByRole('button', { name: /Continue/ }))
       await user.type(await screen.findByLabelText('GCash reference number'), REFERENCE)
       await user.click(screen.getByRole('button', { name: /I.ve paid/ }))
-      expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach bRineLy.')
+      expect(await screen.findByRole('alert')).toHaveTextContent(/do not pay again/i)
+      expect(screen.queryByRole('button', { name: /Change time/ })).not.toBeInTheDocument()
 
       // When the 15 minutes run out, the club has the payment after all.
       apiMock.myBooking.mockResolvedValue(sentBooking())
@@ -1105,7 +1284,7 @@ describe('member booking and pass pages', () => {
     }
   })
 
-  it('still lets the hours go when the time runs out and the booking cannot be checked', async () => {
+  it('keeps checkout when the time runs out and the booking cannot be checked', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
@@ -1116,14 +1295,17 @@ describe('member booking and pass pages', () => {
       await screen.findByText('Time left to pay')
 
       await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60000) })
-      expect(await screen.findByRole('alert')).toHaveTextContent('Your 15 minutes to pay ran out')
-      expect(apiMock.releaseBookingHold).toHaveBeenCalledWith(booking.id)
+      expect(await screen.findByRole('alert')).toHaveTextContent(/could not check your payment/i)
+      expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled()
+      expect(screen.queryByText(/released/i)).not.toBeInTheDocument()
+      expect(apiMock.myBooking).toHaveBeenCalledWith(booking.id)
+      expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('releases the held hours at once on Change time when no reference was typed', async () => {
+  it('asks before releasing the hours on Change time even when no reference was typed', async () => {
     const user = userEvent.setup()
     render(<MemoryRouter><MemberBook /></MemoryRouter>)
     await user.click(await screen.findByRole('button', { name: /^12:00/ }))
@@ -1131,6 +1313,11 @@ describe('member booking and pass pages', () => {
     await screen.findByText('Checkout')
 
     await user.click(screen.getByRole('button', { name: /Change time/ }))
+    expect(apiMock.releaseBookingHold).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'I have paid. Keep these hours' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'I have not paid. Release these hours' })).toHaveFocus()
+    await user.keyboard('{Enter}')
     expect(apiMock.releaseBookingHold).toHaveBeenCalledWith(booking.id)
     expect(await screen.findByText(/Available times/)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -1178,7 +1365,12 @@ describe('schedule and booking desk pages', () => {
     expect(await screen.findByText(/Court B/)).toBeInTheDocument()
     expect(screen.getByText('GCASH-REF')).toBeInTheDocument()
     expect(screen.getByText('Php 515.00')).toBeInTheDocument()
-    expect(screen.getByText('Club receives Php 500.00 · Service fee Php 15.00')).toBeInTheDocument()
+    // Plain words for the desk: no payment codes, no split that could be read as the amount.
+    expect(screen.getByText('Mia Member · Court B')).toBeInTheDocument()
+    expect(screen.getByText(/Sep 21, 2026 · 8:00 PM – 9:00 PM/)).toBeInTheDocument()
+    expect(screen.getByText('Booked · online payment')).toBeInTheDocument()
+    expect(screen.getByText('Includes Php 15.00 service fee')).toBeInTheDocument()
+    expect(screen.queryByText(/Club receives|gcash/)).not.toBeInTheDocument()
     first.unmount()
     apiMock.listBookings.mockRejectedValueOnce(new Error('Bookings unavailable'))
     const error = render(<MemoryRouter><BookingsDesk role="admin" /></MemoryRouter>)
@@ -1296,7 +1488,7 @@ describe('schedule and booking desk pages', () => {
       && element.textContent?.includes('Member') === true
     ))).toBeInTheDocument()
     // An unpaid desk booking (no online hold) reads in the desk's words.
-    expect(screen.getByText('Unpaid · 1h')).toBeInTheDocument()
+    expect(screen.getByText('Unpaid')).toBeInTheDocument()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Venue' }), secondVenue.id)
     await waitFor(() => expect(apiMock.listBookings).toHaveBeenLastCalledWith(secondVenue.id))
 
@@ -1323,7 +1515,7 @@ describe('schedule and booking desk pages', () => {
 
     await user.click(screen.getByRole('button', { name: 'Payment received' }))
     expect(apiMock.confirmBookingPayment).toHaveBeenCalledWith(booking.id)
-    expect(await screen.findByText('No payments waiting.')).toBeInTheDocument()
+    expect(await within(screen.getByRole('region', { name: 'Payments to confirm' })).findByText('0 waiting')).toBeInTheDocument()
     await waitFor(() => expect(apiMock.listBookings).toHaveBeenCalledTimes(2))
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Venue' }), secondVenue.id)

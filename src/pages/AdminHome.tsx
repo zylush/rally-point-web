@@ -36,9 +36,10 @@ import { api, type ClubFeeSummary } from '../lib/api'
 import { addDays, bookingStatusLabel, phDay, rangeInstants, sum, type ClubAnalytics } from '../lib/analytics'
 import { stagger } from '../lib/motion'
 import { paymentDeadline } from '../lib/paymentDeadline'
+import { platformFeeApi } from '../lib/platformFeeApi'
 import { isDemoMode } from '../lib/supabase'
-import type { Booking, Court, DashboardStats, Transaction } from '../types'
-import { appHour, fmtDateTime, fmtTime, peso } from '../types'
+import type { Booking, Court, DashboardStats, PlatformFeeBill, PlatformFeeWeek, Transaction } from '../types'
+import { appHour, feeDueLabel, feeWeekLabel, fmtDateTime, fmtTime, peso } from '../types'
 
 /** Figures refresh on their own this often while the page is open. */
 const REFRESH_MS = 60_000
@@ -60,6 +61,8 @@ interface HomeData {
   today: Booking[] | null
   courts: Court[] | null
   fees: ClubFeeSummary | null
+  currentFeeWeek: PlatformFeeWeek | null
+  feeBills: PlatformFeeBill[] | null
 }
 
 function greeting(now: Date) {
@@ -106,7 +109,7 @@ export function AdminHome() {
     const now = new Date()
     const today = rangeInstants({ from: phDay(now), to: phDay(now), days: 1 })
     try {
-      const [stats, transactions, analytics, toConfirm, todayBookings, courts, fees] = await Promise.all([
+      const [stats, transactions, analytics, toConfirm, todayBookings, courts, fees, currentFeeWeek, feeBills] = await Promise.all([
         api.stats(),
         api.transactions(),
         optional(() => api.clubAnalytics(30)),
@@ -114,8 +117,10 @@ export function AdminHome() {
         optional(() => api.bookingsBetween(today.from, today.to)),
         optional(() => api.listCourts()),
         optional(() => api.myClubFeeSummary(now)),
+        optional(() => platformFeeApi.currentWeek()),
+        optional(() => platformFeeApi.bills()),
       ])
-      setData({ stats, transactions, analytics, toConfirm, today: todayBookings, courts, fees })
+      setData({ stats, transactions, analytics, toConfirm, today: todayBookings, courts, fees, currentFeeWeek, feeBills })
       setUpdatedAt(new Date())
       setStale(false)
     } catch {
@@ -341,7 +346,7 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
         </Section>
       </div>
 
-      {data.fees ? <PlatformFees fees={data.fees} /> : null}
+      {data.fees || data.currentFeeWeek || data.feeBills ? <PlatformFees fees={data.fees} currentWeek={data.currentFeeWeek} bills={data.feeBills} /> : null}
 
       {analytics ? <LastThirtyDays analytics={analytics} /> : null}
 
@@ -385,33 +390,130 @@ function Dashboard({ data, clubName, updatedAt, stale }: { data: HomeData; clubN
   )
 }
 
+function billStatusBadge(bill: PlatformFeeBill): { label: string; className: string } {
+  if (bill.status === 'unpaid') {
+    if (bill.is_overdue) return { label: 'Overdue', className: 'bg-red-100 text-red-900' }
+    if (bill.is_closed) return { label: 'Closed', className: 'pill-muted' }
+    return { label: 'Due', className: 'pill-warn' }
+  }
+  if (bill.status === 'payment_sent') return { label: 'Awaiting verification', className: 'pill-brand' }
+  if (bill.status === 'paid') return { label: 'Paid', className: 'pill-ok' }
+  return { label: 'Closed, nothing owed', className: 'pill-muted' }
+}
+
 /**
- * The platform fees recorded on the club's bookings so far: a flat peso amount per online
- * booking, recorded with each charge. Brinely collects no money, so these are owed, not paid.
+ * Expanded platform fee summary on Admin home: this week's running total, last week's bill
+ * and status, the Saturday due date, and a direct Pay link to /admin/platform-fee.
  */
-function PlatformFees({ fees }: { fees: ClubFeeSummary }) {
+function PlatformFees({
+  fees,
+  currentWeek,
+  bills,
+}: {
+  fees: ClubFeeSummary | null
+  currentWeek: PlatformFeeWeek | null
+  bills: PlatformFeeBill[] | null
+}) {
+  const latestBill = bills && bills.length > 0 ? bills[0] : null
+  const unpaidBills = bills ? bills.filter((bill) => bill.status === 'unpaid' && !bill.is_closed) : []
+  const hasUnpaid = unpaidBills.length > 0
+  const earlierUnpaidCount =
+    latestBill && latestBill.status === 'unpaid' && !latestBill.is_closed
+      ? Math.max(0, unpaidBills.length - 1)
+      : unpaidBills.length
+  const badge = latestBill ? billStatusBadge(latestBill) : null
+
   return (
     <section aria-labelledby="platform-fees" className="card enter-rise px-[14px] py-[12px] sm:px-[18px]" style={stagger(2)}>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,312px),1fr))] items-center gap-x-6">
-        <div>
-          <div className="flex items-center gap-[10px]">
-            <span className="grid size-[32px] shrink-0 place-items-center rounded-lg bg-slate-100 text-ink" aria-hidden>
-              <Landmark size={18} />
-            </span>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-[10px]">
+          <span className="grid size-[32px] shrink-0 place-items-center rounded-lg bg-slate-100 text-ink" aria-hidden>
+            <Landmark size={18} />
+          </span>
+          <div className="min-w-0">
             <h2 id="platform-fees" className="text-subtitle font-bold text-ink">
-              Platform fees recorded
+              Platform fee
             </h2>
+            <p className="text-status text-muted">Online bookings · billed weekly, due every Saturday</p>
           </div>
-          <p className="figure-value mt-1">{peso(fees.total)}</p>
-          <p className="text-body text-muted">Recorded on bookings since you joined, not money collected</p>
-          <Link to="/admin/platform-fee" className="control-feedback -ml-2 inline-flex min-h-12 items-center gap-1 px-2 text-body font-semibold text-brand-700">
-            Weekly bills and paying Brinely <ChevronRight size={18} aria-hidden />
-          </Link>
         </div>
-        <div className="min-w-0">
+        <Link to="/admin/platform-fee" className={hasUnpaid ? 'btn-primary' : 'btn-secondary'}>
+          Pay
+        </Link>
+      </div>
+
+      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="min-w-0 rounded-[12px] border border-line bg-slate-50/70 p-3">
+          <p className="text-body font-semibold text-slate-600">This week so far</p>
+          {currentWeek ? (
+            <>
+              <p className="figure-value mt-1">{peso(currentWeek.amount)}</p>
+              <p className="mt-1 text-body text-muted">
+                {currentWeek.booking_count} online {currentWeek.booking_count === 1 ? 'booking' : 'bookings'} ·{' '}
+                {feeWeekLabel(currentWeek.week_start, currentWeek.week_end)}
+              </p>
+              <p className="mt-0.5 text-body text-muted">Billed after Sunday · due {feeDueLabel(currentWeek.due_on)}</p>
+            </>
+          ) : fees ? (
+            <>
+              <p className="figure-value mt-1">{peso(fees.total)}</p>
+              <p className="mt-1 text-body text-muted">Recorded on bookings since you joined</p>
+            </>
+          ) : (
+            <p className="mt-1 text-body text-muted">This week’s fees could not load right now.</p>
+          )}
+        </div>
+
+        <div className="min-w-0 rounded-[12px] border border-line bg-slate-50/70 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-body font-semibold text-slate-600">Last week’s bill</p>
+            {bills && bills.length === 0 ? (
+              <span className="pill pill-muted">No bill yet</span>
+            ) : badge ? (
+              <span className={`pill ${badge.className}`}>{badge.label}</span>
+            ) : null}
+          </div>
+          {bills === null ? (
+            <p className="mt-1 text-body text-muted">Weekly bill details could not load right now. Open Pay to view your bills.</p>
+          ) : !latestBill ? (
+            <>
+              <p className="mt-1 text-subtitle font-semibold text-ink">No bill yet</p>
+              <p className="mt-0.5 text-body text-muted">
+                Your first weekly bill appears after a week with online bookings ends. Bills are due every Saturday.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="mt-1 text-heading-2 font-bold tabular-nums text-ink">{peso(latestBill.amount)}</p>
+              <p className="mt-0.5 text-body text-muted">
+                {feeWeekLabel(latestBill.week_start, latestBill.week_end)} · {latestBill.booking_count} online{' '}
+                {latestBill.booking_count === 1 ? 'booking' : 'bookings'}
+              </p>
+              <p className="mt-1 text-body font-medium text-ink">Due {feeDueLabel(latestBill.due_on)}</p>
+              {latestBill.status === 'payment_sent' && latestBill.payment_reference ? (
+                <p className="mt-0.5 text-body wrap-anywhere text-muted">Ref {latestBill.payment_reference} sent</p>
+              ) : null}
+              {latestBill.payment_status === 'rejected' && latestBill.status === 'unpaid' ? (
+                <p className="mt-0.5 text-body font-semibold text-red-800">
+                  Not approved{latestBill.payment_decision_reason ? `: ${latestBill.payment_decision_reason}` : ''}
+                </p>
+              ) : null}
+              {earlierUnpaidCount > 0 ? (
+                <p className="mt-1 text-body font-semibold text-amber-800">
+                  Plus {earlierUnpaidCount} earlier unpaid {earlierUnpaidCount === 1 ? 'week' : 'weeks'}
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
+
+      {fees ? (
+        <div className="mt-3 border-t border-line pt-1">
           <FactList
             facts={[
               { label: 'This month', value: peso(fees.thisMonth) },
+              { label: 'Total recorded', value: peso(fees.total) },
               {
                 label: 'Fee per online booking',
                 value: fees.bookingFee === null ? '—' : fees.bookingFee > 0 ? peso(fees.bookingFee) : 'None yet',
@@ -419,7 +521,7 @@ function PlatformFees({ fees }: { fees: ClubFeeSummary }) {
             ]}
           />
         </div>
-      </div>
+      ) : null}
     </section>
   )
 }

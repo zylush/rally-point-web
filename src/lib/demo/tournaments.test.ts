@@ -821,15 +821,15 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
     expect(wlReg.registration.status).toBe('waitlisted')
     expect(wlReg.registration.waitlist_position).toBe(1)
 
-    // Outsider withdraws -> staff promotes waitlisted player
+    // Outsider withdraws on free division -> waitlisted player is auto-confirmed immediately
     demoStore.login('outsider@brinely.info', 'pass123')
     const withdrawn = demoStore.withdrawTournamentRegistration(outsiderReg.registration.id)
     expect(withdrawn.status).toBe('cancelled')
 
     demoStore.login('staff@brinely.info', 'staff123')
-    const promoted = demoStore.decideTournamentRegistration(wlReg.registration.id, 'promote')
-    expect(promoted.registration.status).toBe('confirmed')
-    expect(promoted.detail.entries?.some((e) => e.full_name === 'Tessa Third')).toBe(true)
+    const afterDetail = demoStore.clubTournament(divId)
+    expect(afterDetail.registrations?.find((r) => r.id === wlReg.registration.id)?.status).toBe('confirmed')
+    expect(afterDetail.entries?.some((e) => e.full_name === 'Tessa Third')).toBe(true)
   })
 
   it('handles paid doubles invite codes, GCash reference submission, zero-fee ledger entry, BR-code lookup, and free-agent pairing', () => {
@@ -1232,5 +1232,182 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
     expect(() =>
       demoStore.registerForTournament({ tournament_id: createdTour.tournament.id, mode: 'solo' }),
     ).toThrow(/platform accounts/i)
+  })
+
+  it('supports share settings, payment privacy, waitlist offer cascade, and claim flow', () => {
+    demoStore.login('admin@brinely.info', 'admin123')
+    const ev = demoStore.createTournamentEvent({
+      title: 'Share Link Cup',
+      divisions: [
+        {
+          division_label: 'Singles Share Div',
+          format: 'single_elimination',
+          team_size: 1,
+          team_mode: 'fixed',
+          registration_open: true,
+          max_entries: 2,
+          fee_mode: 'per_player',
+          entry_fee_php: 300,
+          waitlist_enabled: true,
+          is_published: false,
+          eligibility: 'everyone',
+          platform_fee_php: 25,
+          waitlist_offer_minutes: 90,
+        },
+      ],
+    })
+    const divId = ev.divisions[0].id
+
+    // Draft hidden from public until published
+    demoStore.logout()
+    expect(demoStore.publicTournament('rally-point-gensan', divId)).toBeNull()
+
+    // Admin publishes share link
+    demoStore.login('admin@brinely.info', 'admin123')
+    const updated = demoStore.updateTournamentShareSettings({
+      tournament_id: divId,
+      is_published: true,
+      eligibility: 'everyone',
+      platform_fee_php: 25,
+      waitlist_offer_minutes: 90,
+    })
+    expect(updated.tournament.is_published).toBe(true)
+    expect(updated.tournament.platform_fee_php).toBe(25)
+    expect(updated.tournament.waitlist_offer_minutes).toBe(90)
+
+    // Visitor sees details but never club payment methods
+    demoStore.logout()
+    const pub = demoStore.publicTournament('rally-point-gensan', divId)
+    expect(pub).not.toBeNull()
+    expect(pub?.payment_methods).toEqual([])
+
+    // Player 1 and Player 2 hold both slots with platform fee included
+    demoStore.login('member@brinely.info', 'member123')
+    const r1 = demoStore.registerForTournament({ tournament_id: divId, mode: 'solo' })
+    expect(r1.registration.status).toBe('pending_payment')
+    expect(r1.registration.fee_amount).toBe(325)
+    expect(r1.registration.platform_fee_php).toBe(25)
+    expect(r1.registration.hold_expires_at).toBeTruthy()
+    expect(demoStore.publicTournament('rally-point-gensan', divId)?.payment_methods?.length).toBeGreaterThan(0)
+
+    const dbAdd = (id: string, full_name: string, email: string) => {
+      const db = load()
+      db.profiles.push({ id, email, full_name, role: 'member', created_at: '2026-12-01T00:00:00Z' })
+      save(db)
+      setDemoPassword(email, 'password123')
+    }
+    dbAdd('u_tour_filler', 'Tour Filler', 'filler-tour@brinely.info')
+    demoStore.login('filler-tour@brinely.info', 'password123')
+    const rFill = demoStore.registerForTournament({ tournament_id: divId, mode: 'solo' })
+    expect(rFill.registration.status).toBe('pending_payment')
+
+    // Player 3 joins waitlist (no payment yet)
+    dbAdd('u_tour_waiter', 'Tour Waiter', 'waiter-tour@brinely.info')
+    demoStore.login('waiter-tour@brinely.info', 'password123')
+    const r2 = demoStore.registerForTournament({ tournament_id: divId, mode: 'solo' })
+    expect(r2.registration.status).toBe('waitlisted')
+    expect(r2.registration.fee_amount).toBe(0)
+
+    // Player 1 withdraws -> Player 2 receives time-limited offer with recomputed fee
+    demoStore.login('member@brinely.info', 'member123')
+    demoStore.withdrawTournamentRegistration(r1.registration.id)
+
+    demoStore.login('waiter-tour@brinely.info', 'password123')
+    const detailOffered = demoStore.publicTournament('rally-point-gensan', divId)
+    expect(detailOffered?.my_registration?.status).toBe('offered')
+    expect(detailOffered?.my_registration?.offer_expires_at).toBeTruthy()
+
+    const claimed = demoStore.claimTournamentOffer(r2.registration.id)
+    expect(claimed.registration.status).toBe('pending_payment')
+    expect(claimed.registration.fee_amount).toBe(325)
+    expect(claimed.registration.hold_expires_at).toBeTruthy()
+
+    demoStore.submitTournamentPayment(r2.registration.id, 'GCASH-TOUR-1')
+    demoStore.login('staff@brinely.info', 'staff123')
+    const confirmed = demoStore.decideTournamentRegistration(r2.registration.id, 'confirm', null)
+    expect(confirmed.registration.status).toBe('confirmed')
+    expect(confirmed.detail.entries?.some((e) => e.full_name === 'Tour Waiter')).toBe(true)
+  })
+
+  it('filters draft divisions on publicTournamentEvent, enforces staff venue grant, and sweeps lapsed holds on clubTournament', () => {
+    demoStore.login('admin@brinely.info', 'admin123')
+
+    // Mixed event with one published and one draft division
+    const mixed = demoStore.createTournamentEvent({
+      title: 'Mixed Share Event',
+      venue_id: DEMO_VENUE_ID,
+      divisions: [
+        { division_label: 'Published Singles', format: 'round_robin', team_size: 1, is_published: true },
+        { division_label: 'Draft Singles', format: 'round_robin', team_size: 1, is_published: false },
+      ],
+    })
+    // All-draft event
+    const allDraft = demoStore.createTournamentEvent({
+      title: 'All Draft Event',
+      venue_id: DEMO_VENUE_ID,
+      divisions: [
+        { division_label: 'Hidden Singles', format: 'round_robin', team_size: 1, is_published: false },
+      ],
+    })
+
+    // Public event view hides draft divisions and hides all-draft events
+    demoStore.logout()
+    const pubMixed = demoStore.publicTournamentEvent('rally-point-gensan', mixed.event.id)
+    expect(pubMixed?.divisions.map((d) => d.division_label)).toEqual(['Published Singles'])
+    expect(demoStore.publicTournamentEvent('rally-point-gensan', allDraft.event.id)).toBeNull()
+
+    // Create a paid division in a second venue to test staff venue grant denial
+    demoStore.login('admin@brinely.info', 'admin123')
+    const db = load()
+    const otherVenueId = 'ven_other_branch'
+    db.venues.push({
+      id: otherVenueId,
+      club_id: DEMO_CLUB_ID,
+      slug: 'other-branch',
+      name: 'Other Branch',
+      timezone: 'Asia/Manila',
+      open_hour: 6,
+      close_hour: 22,
+      is_active: true,
+    })
+    save(db)
+
+    const otherEv = demoStore.createTournamentEvent({
+      title: 'Other Branch Cup',
+      venue_id: otherVenueId,
+      divisions: [
+        {
+          division_label: 'Branch Singles',
+          format: 'round_robin',
+          team_size: 1,
+          is_published: true,
+          registration_open: true,
+          max_entries: 4,
+          fee_mode: 'per_player',
+          entry_fee_php: 200,
+        },
+      ],
+    })
+    const otherDivId = otherEv.divisions[0].id
+
+    demoStore.login('member@brinely.info', 'member123')
+    const regRes = demoStore.registerForTournament({ tournament_id: otherDivId, mode: 'solo' })
+    expect(regRes.registration.status).toBe('pending_payment')
+
+    // Staff without grant on otherVenueId is denied
+    demoStore.login('staff@brinely.info', 'staff123')
+    expect(() =>
+      demoStore.decideTournamentRegistration(regRes.registration.id, 'reject', 'Wrong venue'),
+    ).toThrow(/assigned to this location/i)
+
+    // Backdate hold_expires_at and verify authenticated clubTournament sweeps it to expired
+    const dbAfter = load()
+    const row = (dbAfter.clubTournamentRegistrations ?? []).find((r) => r.id === regRes.registration.id)!
+    row.hold_expires_at = new Date(Date.now() - 60000).toISOString()
+    save(dbAfter)
+
+    demoStore.login('admin@brinely.info', 'admin123')
+    const refreshed = demoStore.clubTournament(otherDivId)
+    expect(refreshed.registrations?.find((r) => r.id === regRes.registration.id)?.status).toBe('expired')
   })
 })

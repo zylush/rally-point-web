@@ -18,12 +18,23 @@ import {
 import { api } from '../lib/api'
 import { isQueueLikeFormat, isStructuredTeamFormat } from '../lib/tournamentFormats'
 import type {
+  EventEligibility,
   Member,
   TournamentDetail,
   TournamentEntry,
   TournamentFeeMode,
   TournamentTeam,
 } from '../types'
+import { DEFAULT_WAITLIST_OFFER_MINUTES } from '../types'
+
+const OFFER_WINDOW_OPTIONS = [
+  { minutes: 30, label: '30 minutes' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 120, label: '2 hours' },
+  { minutes: 240, label: '4 hours' },
+  { minutes: 720, label: '12 hours' },
+  { minutes: 1440, label: '24 hours' },
+]
 
 function isoToManilaInput(iso?: string | null): string {
   if (!iso) return ''
@@ -99,6 +110,10 @@ export function TournamentAdminControls({
   const [regClosesAt, setRegClosesAt] = useState(() => isoToManilaInput(tournament.registration_closes_at))
   const [regWaitlist, setRegWaitlist] = useState(tournament.waitlist_enabled ?? true)
   const [regFreeAgents, setRegFreeAgents] = useState(tournament.allow_free_agents ?? true)
+  const [regPublished, setRegPublished] = useState(tournament.is_published ?? true)
+  const [regEligibility, setRegEligibility] = useState<EventEligibility>(tournament.eligibility ?? 'everyone')
+  const [regPlatformFee, setRegPlatformFee] = useState(String(tournament.platform_fee_php ?? 0))
+  const [regOfferMinutes, setRegOfferMinutes] = useState(tournament.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES)
 
   useEffect(() => {
     setActionError(null)
@@ -115,6 +130,10 @@ export function TournamentAdminControls({
     setRegClosesAt(isoToManilaInput(tournament.registration_closes_at))
     setRegWaitlist(tournament.waitlist_enabled ?? true)
     setRegFreeAgents(tournament.allow_free_agents ?? true)
+    setRegPublished(tournament.is_published ?? true)
+    setRegEligibility(tournament.eligibility ?? 'everyone')
+    setRegPlatformFee(String(tournament.platform_fee_php ?? 0))
+    setRegOfferMinutes(tournament.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES)
   }, [
     tournament.id,
     tournament.registration_open,
@@ -125,6 +144,10 @@ export function TournamentAdminControls({
     tournament.registration_closes_at,
     tournament.waitlist_enabled,
     tournament.allow_free_agents,
+    tournament.is_published,
+    tournament.eligibility,
+    tournament.platform_fee_php,
+    tournament.waitlist_offer_minutes,
   ])
 
   const entriesList: TournamentEntry[] = useMemo(() => {
@@ -452,19 +475,36 @@ export function TournamentAdminControls({
       }
       feePhp = parsedFee
     }
+    const platformFeePhp = Number(regPlatformFee.trim() || '0')
+    if (Number.isNaN(platformFeePhp) || platformFeePhp < 0 || platformFeePhp > 10000) {
+      setActionError('Platform fee must be between 0 and 10,000 PHP.')
+      return
+    }
     await runAdminAction(
       'reg-settings',
-      () => api.updateTournamentRegistrationSettings({
-        tournament_id: tournament.id,
-        registration_open: regOpen,
-        registration_opens_at: manilaInputToIso(regOpensAt),
-        registration_closes_at: manilaInputToIso(regClosesAt),
-        max_entries: maxEntries,
-        fee_mode: regFeeMode,
-        entry_fee_php: regFeeMode === 'free' ? 0 : feePhp,
-        waitlist_enabled: regWaitlist,
-        allow_free_agents: regFreeAgents,
-      }, clubSlug),
+      async () => {
+        const updated = await api.updateTournamentRegistrationSettings({
+          tournament_id: tournament.id,
+          registration_open: regOpen,
+          registration_opens_at: manilaInputToIso(regOpensAt),
+          registration_closes_at: manilaInputToIso(regClosesAt),
+          max_entries: maxEntries,
+          fee_mode: regFeeMode,
+          entry_fee_php: regFeeMode === 'free' ? 0 : feePhp,
+          waitlist_enabled: regWaitlist,
+          allow_free_agents: regFreeAgents,
+        }, clubSlug)
+        if (typeof api.updateTournamentShareSettings === 'function') {
+          return api.updateTournamentShareSettings({
+            tournament_id: tournament.id,
+            is_published: regPublished,
+            eligibility: regEligibility,
+            platform_fee_php: platformFeePhp,
+            waitlist_offer_minutes: regOfferMinutes,
+          }, clubSlug)
+        }
+        return updated
+      },
       'Registration settings saved.',
     )
     setRegSettingsOpen(false)
@@ -696,6 +736,18 @@ export function TournamentAdminControls({
                 <label className="flex items-center gap-3 min-h-12 cursor-pointer">
                   <input
                     type="checkbox"
+                    checked={regPublished}
+                    onChange={(e) => setRegPublished(e.target.checked)}
+                    className="h-5 w-5 rounded border-field accent-brand-700"
+                  />
+                  <span className="text-subtitle font-medium text-ink">
+                    Publish shareable link
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+                  <input
+                    type="checkbox"
                     checked={regOpen}
                     onChange={(e) => setRegOpen(e.target.checked)}
                     className="h-5 w-5 rounded border-field accent-brand-700"
@@ -704,6 +756,51 @@ export function TournamentAdminControls({
                     Open player self-registration
                   </span>
                 </label>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="label" htmlFor={`reg-eligibility-${tournament.id}`}>Who may join</label>
+                    <select
+                      id={`reg-eligibility-${tournament.id}`}
+                      className="input"
+                      value={regEligibility}
+                      onChange={(e) => setRegEligibility(e.target.value as EventEligibility)}
+                    >
+                      <option value="everyone">Anyone (non-members welcome)</option>
+                      <option value="members_only">Club members only</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label" htmlFor={`reg-offer-mins-${tournament.id}`}>Waitlist offer time</label>
+                    <select
+                      id={`reg-offer-mins-${tournament.id}`}
+                      className="input"
+                      value={regOfferMinutes}
+                      onChange={(e) => setRegOfferMinutes(Number(e.target.value))}
+                    >
+                      {OFFER_WINDOW_OPTIONS.map((opt) => (
+                        <option key={opt.minutes} value={opt.minutes}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="label" htmlFor={`reg-platform-fee-${tournament.id}`}>Platform fee (PHP)</label>
+                  <input
+                    id={`reg-platform-fee-${tournament.id}`}
+                    type="number"
+                    min={0}
+                    max={10000}
+                    step="1"
+                    className="input"
+                    value={regPlatformFee}
+                    onChange={(e) => setRegPlatformFee(e.target.value)}
+                  />
+                  <p className="text-body text-muted">
+                    Added on top of the entry fee and shown in the fee breakdown (default Php 0.00).
+                  </p>
+                </div>
 
                 <div>
                   <label className="label" htmlFor={`reg-max-entries-${tournament.id}`}>Max entries (blank = unlimited)</label>
@@ -757,7 +854,7 @@ export function TournamentAdminControls({
                         onChange={(e) => setRegEntryFee(e.target.value)}
                       />
                       <p className="text-body text-muted">
-                        Players pay your club directly via GCash/Maya. Php 0.00 platform fee.
+                        Players pay your club directly via GCash/Maya. Platform fee is set above (default Php 0.00).
                       </p>
                     </div>
                   ) : null}

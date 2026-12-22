@@ -14,6 +14,7 @@ import { MemberCoaches } from './pages/MemberCoaches'
 import { CoachPortal } from './pages/CoachPortal'
 import { MemberPass } from './pages/MemberPass'
 import { AdminOpenPlay, MemberOpenPlay, StaffOpenPlay } from './pages/OpenPlay'
+import { PublicOpenPlayPage } from './pages/PublicOpenPlay'
 import { AdminBoard, StaffBoard, TvBoard } from './pages/ScheduleBoard'
 import { StaffCheckIn, StaffCourts, StaffHome, StaffMembers } from './pages/staff'
 import {
@@ -122,6 +123,7 @@ function AppRoutes() {
         <Route path="/tournaments" element={<PublicTournamentsPage />} />
         <Route path="/clubs/:slug/events/:eventId" element={<PublicTournamentEventDetailPage />} />
         <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        <Route path="/clubs/:slug/open-play/:openPlayId" element={<PublicOpenPlayPage />} />
         <Route path="/clubs/:slug/book" element={<MemberBook />} />
         {/* Court owners: how listing works, and a request for a call. Open to visitors. */}
         <Route path="/owners" element={<OwnersPage />} />

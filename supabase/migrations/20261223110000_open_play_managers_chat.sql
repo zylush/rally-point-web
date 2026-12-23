@@ -96,13 +96,23 @@ begin
     return false;
   end if;
   if private.is_platform_superadmin() then
-    return true;
+    return private.current_club_id() = p_club_id;
   end if;
   if exists (
     select 1 from public.open_play_managers om
     where om.club_id = p_club_id
       and om.open_play_id = p_open_play_id
       and om.user_id = v_user
+      and (
+        exists (
+          select 1 from public.club_staff_roles csr
+          where csr.club_id = p_club_id and csr.user_id = v_user and csr.is_active
+        )
+        or exists (
+          select 1 from public.members m
+          where m.club_id = p_club_id and m.user_id = v_user and m.status <> 'suspended'::public.member_status
+        )
+      )
   ) then
     return true;
   end if;
@@ -163,6 +173,64 @@ begin
 end;
 $$;
 
+-- Allow delegated session managers with can_confirm_payments=true to view payment proof screenshots
+-- for registrations belonging to their assigned session (still checking active club status).
+create or replace function private.can_view_payment_proof(p_name text)
+returns boolean
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_parts text[];
+  v_club_id uuid;
+  v_user uuid := auth.uid();
+begin
+  if v_user is null then
+    return false;
+  end if;
+  if private.is_own_payment_proof(p_name) then
+    return true;
+  end if;
+  if private.is_platform_superadmin() then
+    return true;
+  end if;
+
+  v_parts := regexp_match(
+    coalesce(p_name, ''),
+    '^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webp|jpg)$'
+  );
+  if v_parts is null or array_length(v_parts, 1) < 1 then
+    return false;
+  end if;
+
+  v_club_id := v_parts[1]::uuid;
+  if private.current_club_role(v_club_id) in ('staff'::public.user_role, 'admin'::public.user_role) then
+    return true;
+  end if;
+
+  return exists (
+    select 1
+    from public.open_play_registrations r
+    join public.open_play_managers om
+      on om.club_id = r.club_id
+     and om.open_play_id = r.open_play_id
+     and om.user_id = v_user
+     and om.can_confirm_payments
+    where r.club_id = v_club_id
+      and r.payment_proof_path = p_name
+      and (
+        exists (
+          select 1 from public.club_staff_roles csr
+          where csr.club_id = v_club_id and csr.user_id = v_user and csr.is_active
+        )
+        or exists (
+          select 1 from public.members m
+          where m.club_id = v_club_id and m.user_id = v_user and m.status <> 'suspended'::public.member_status
+        )
+      )
+  );
+end;
+$$;
+
 -- Allow delegated session managers with can_confirm_payments=true to confirm/reject payments
 -- for their assigned session (still never their own registration).
 create or replace function public.staff_decide_open_play_registration(
@@ -214,6 +282,16 @@ begin
         and om.open_play_id = v_reg.open_play_id
         and om.user_id = auth.uid()
         and om.can_confirm_payments
+        and (
+          exists (
+            select 1 from public.club_staff_roles csr
+            where csr.club_id = v_reg.club_id and csr.user_id = auth.uid() and csr.is_active
+          )
+          or exists (
+            select 1 from public.members m
+            where m.club_id = v_reg.club_id and m.user_id = auth.uid() and m.status <> 'suspended'::public.member_status
+          )
+        )
     );
     if v_is_delegated then
       v_club := v_reg.club_id;
@@ -321,11 +399,10 @@ begin
   end if;
 
   if v_is_superadmin then
-    perform private.club_manage_audit(
+    perform private.platform_audit(
       'open_play.registration_decide',
-      'open_play',
-      v_op.id,
-      jsonb_build_object('registration_id', v_reg.id, 'decision', v_decision)
+      v_club,
+      jsonb_build_object('open_play_id', v_op.id, 'registration_id', v_reg.id, 'decision', v_decision)
     );
   end if;
 
@@ -396,7 +473,11 @@ begin
     raise exception 'Open play session not found' using errcode = 'P0002';
   end if;
 
-  if not v_is_superadmin then
+  if v_is_superadmin then
+    if private.require_explicit_superadmin_club() <> v_op.club_id then
+      raise exception 'Open play session not found' using errcode = 'P0002';
+    end if;
+  else
     if private.current_club_id() is distinct from v_op.club_id
        or private.current_club_role(v_op.club_id) <> 'admin'::public.user_role then
       raise exception 'Only club admins can assign session managers' using errcode = '42501';
@@ -437,6 +518,19 @@ begin
   else
     delete from public.open_play_managers
     where club_id = v_op.club_id and open_play_id = v_op.id and user_id = p_user_id;
+  end if;
+
+  if v_is_superadmin then
+    perform private.platform_audit(
+      'open_play.manager_set',
+      v_op.club_id,
+      jsonb_build_object(
+        'open_play_id', v_op.id,
+        'user_id', p_user_id,
+        'enabled', coalesce(p_enabled, false),
+        'can_confirm_payments', coalesce(p_can_confirm_payments, false)
+      )
+    );
   end if;
 
   return public.club_list_open_play_managers(v_op.id);
@@ -508,6 +602,16 @@ as $$
     where om.user_id = auth.uid()
       and op.status <> 'cancelled'::public.open_play_status
       and op.end_at >= now() - interval '24 hours'
+      and (
+        exists (
+          select 1 from public.club_staff_roles csr
+          where csr.club_id = om.club_id and csr.user_id = auth.uid() and csr.is_active
+        )
+        or exists (
+          select 1 from public.members m
+          where m.club_id = om.club_id and m.user_id = auth.uid() and m.status <> 'suspended'::public.member_status
+        )
+      )
   ), '[]'::jsonb);
 $$;
 
@@ -543,7 +647,14 @@ begin
         jsonb_build_object(
           'id', msg.id,
           'open_play_id', msg.open_play_id,
-          'sender_user_id', msg.sender_user_id,
+          'sender_user_id', case
+            when v_can_moderate
+              or msg.sender_user_id = auth.uid()
+              or coalesce(p.open_play_roster_visibility, 'display_name') <> 'hidden'
+              then msg.sender_user_id
+            else null
+          end,
+          'is_mine', (msg.sender_user_id = auth.uid()),
           'sender_name', private.public_roster_display_name(p.full_name, p.nickname, case when v_can_moderate then 'display_name' else p.open_play_roster_visibility end),
           'sender_photo_path', case when v_can_moderate or coalesce(p.open_play_roster_visibility, 'display_name') <> 'hidden' then p.photo_path else null end,
           'is_host', (
@@ -627,6 +738,14 @@ begin
   values (v_op.club_id, v_op.id, v_user, v_body, v_announce, v_announce)
   returning id into v_msg_id;
 
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.chat_send',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'message_id', v_msg_id, 'is_announcement', v_announce)
+    );
+  end if;
+
   return jsonb_build_object('id', v_msg_id);
 end;
 $$;
@@ -672,6 +791,14 @@ begin
     update public.open_play_messages set is_pinned = false where id = v_msg.id;
   end if;
 
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.chat_moderate',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'message_id', v_msg.id, 'action', v_action)
+    );
+  end if;
+
   return jsonb_build_object('id', v_msg.id, 'action', v_action);
 end;
 $$;
@@ -682,6 +809,7 @@ $$;
 
 alter function private.can_manage_open_play_session(uuid, uuid, uuid) owner to postgres;
 alter function private.can_participate_open_play_chat(uuid, uuid, uuid) owner to postgres;
+alter function private.can_view_payment_proof(text) owner to postgres;
 alter function public.staff_decide_open_play_registration(uuid, text, text) owner to postgres;
 alter function public.club_list_open_play_managers(uuid) owner to postgres;
 alter function public.club_set_open_play_manager(uuid, uuid, boolean, boolean) owner to postgres;
@@ -692,6 +820,8 @@ alter function public.moderate_open_play_message(uuid, text) owner to postgres;
 
 revoke all on function private.can_manage_open_play_session(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.can_participate_open_play_chat(uuid, uuid, uuid) from public, anon, authenticated, service_role;
+revoke all on function private.can_view_payment_proof(text) from public, anon, service_role;
+grant execute on function private.can_view_payment_proof(text) to authenticated;
 
 revoke all on function public.staff_decide_open_play_registration(uuid, text, text) from public, anon, service_role;
 grant execute on function public.staff_decide_open_play_registration(uuid, text, text) to authenticated;

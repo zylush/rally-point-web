@@ -1,5 +1,5 @@
 begin;
-select plan(8);
+select plan(10);
 
 select has_column('public', 'profiles', 'self_skill_level', 'profiles has self_skill_level');
 select has_column('public', 'profiles', 'show_rating_publicly', 'profiles has show_rating_publicly');
@@ -17,6 +17,28 @@ select ok(
 select ok(
   not has_function_privilege('anon', 'public.get_my_player_stats()', 'execute'),
   'anon cannot call get_my_player_stats'
+);
+
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('9f000000-0000-4000-8000-000000000001', 'profile-super@fixture.invalid', '{"full_name":"Super Hidden"}'::jsonb),
+  ('9f000000-0000-4000-8000-000000000002', 'profile-anon@fixture.invalid', '{"full_name":"Anon Bio"}'::jsonb);
+
+insert into public.platform_roles (user_id) values ('9f000000-0000-4000-8000-000000000001');
+update public.profiles
+set open_play_roster_visibility = 'hidden',
+    bio = 'Identifying bio text'
+where id = '9f000000-0000-4000-8000-000000000002';
+
+set local role anon;
+select is(
+  public.get_public_player_profile('9f000000-0000-4000-8000-000000000001'::uuid),
+  null,
+  'get_public_player_profile hides platform superadmin accounts'
+);
+select is(
+  (public.get_public_player_profile('9f000000-0000-4000-8000-000000000002'::uuid) ->> 'bio'),
+  null,
+  'get_public_player_profile masks bio when visibility is hidden'
 );
 
 select * from finish();

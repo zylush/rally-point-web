@@ -5,6 +5,7 @@ import type {
   PublicPlayerProfile,
   UpdatePlayerProfileInput,
 } from '../../types'
+import { isPlatformSuperadmin } from './access'
 import { tidyName } from './account'
 import { todayISO } from './common'
 import type { DemoDB } from './model'
@@ -205,6 +206,7 @@ export const playerStatsOperations = {
     const db = load()
     const profile = db.profiles.find((p) => p.id === userId)
     if (!profile) return null
+    if (isPlatformSuperadmin(db, userId)) return null
     const isAnon = (profile.open_play_roster_visibility ?? 'display_name') === 'hidden'
     const showRating = profile.show_rating_publicly !== false
     const showHistory = profile.show_match_history_publicly !== false
@@ -216,7 +218,7 @@ export const playerStatsOperations = {
       is_anonymous: isAnon,
       self_skill_level: profile.self_skill_level ?? null,
       skill_rating_label: profile.skill_rating_label ?? null,
-      bio: profile.bio ?? null,
+      bio: isAnon ? null : (profile.bio ?? null),
       show_rating_publicly: showRating,
       show_match_history_publicly: showHistory,
       stats: buildStats(db, profile.id, showRating, showHistory),

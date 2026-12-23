@@ -76,4 +76,24 @@ describe('Phase 5 Player profile, quarterly season rating, streaks, badges & pri
     )
     expect(await screen.findByText(/keeps their season rating private/i)).toBeInTheDocument()
   })
+
+  it('hides platform superadmin profiles and masks bio when open play visibility is hidden', () => {
+    expect(demoStore.getPublicPlayerProfile('user_superadmin')).toBeNull()
+
+    demoStore.login('member@brinely.info', 'member123')
+    demoStore.updateMyPlayerProfile('user_member', {
+      self_skill_level: 'intermediate',
+      skill_rating_label: '3.5',
+      bio: 'Private bio text',
+      show_rating_publicly: true,
+      show_match_history_publicly: true,
+    })
+    demoStore.setMyOpenPlayPrivacy('user_member', 'hidden')
+    demoStore.logout()
+
+    const hiddenProfile = demoStore.getPublicPlayerProfile('user_member')
+    expect(hiddenProfile?.is_anonymous).toBe(true)
+    expect(hiddenProfile?.display_name).toBe('Anonymous player')
+    expect(hiddenProfile?.bio).toBeNull()
+  })
 })

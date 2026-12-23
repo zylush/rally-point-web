@@ -414,6 +414,18 @@ begin
     from jsonb_array_elements_text(p_config -> 'court_ids') x;
   end if;
 
+  if array_length(v_court_ids, 1) is not null then
+    if (
+      select count(distinct c.id)
+      from public.courts c
+      where c.club_id = v_op.club_id
+        and c.id = any(v_court_ids)
+        and c.status <> 'maintenance'::public.court_status
+    ) <> (select count(distinct x) from unnest(v_court_ids) x) then
+      raise exception 'Selected courts must belong to this club and be available' using errcode = '22023';
+    end if;
+  end if;
+
   insert into public.open_play_rally_sessions (
     club_id, open_play_id, mode, team_size, scoring_target, kotc_streak_cap,
     skill_balanced, court_ids, status, counts_for_rating, created_by
@@ -435,6 +447,13 @@ begin
   returning id into v_rs_id;
 
   perform private.rally_sync_players_internal(v_rs_id, v_op.id);
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_start_or_update',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'rally_session_id', v_rs_id, 'mode', v_mode)
+    );
+  end if;
   return private.rally_payload(v_op.id, false);
 end;
 $$;
@@ -483,6 +502,13 @@ begin
   end if;
 
   update public.open_play_rally_players set is_active = coalesce(p_is_active, true) where id = v_rp.id;
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_toggle_player',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'rally_player_id', v_rp.id, 'is_active', coalesce(p_is_active, true))
+    );
+  end if;
   return private.rally_payload(v_op.id, false);
 end;
 $$;
@@ -496,6 +522,10 @@ declare
   v_rs public.open_play_rally_sessions;
   v_item jsonb;
   v_round integer;
+  v_court_id uuid;
+  v_team_a uuid[];
+  v_team_b uuid[];
+  v_all_pids uuid[];
 begin
   select * into v_op from public.open_plays op where op.id = p_open_play_id for update;
   if not found then
@@ -508,11 +538,45 @@ begin
   if not found then
     raise exception 'Start Rally first' using errcode = 'P0002';
   end if;
+  if v_rs.status <> 'live' then
+    raise exception 'Rally session has ended; restart settings to add more games' using errcode = '22023';
+  end if;
 
   select coalesce(max(m.round_number), 0) + 1 into v_round
   from public.open_play_rally_matches m where m.rally_session_id = v_rs.id;
 
   for v_item in select * from jsonb_array_elements(coalesce(p_matches, '[]'::jsonb)) loop
+    v_court_id := case
+      when btrim(coalesce(v_item ->> 'court_id', '')) ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        then btrim(v_item ->> 'court_id')::uuid
+      else null
+    end;
+    if v_court_id is not null and not exists (
+      select 1 from public.courts c
+      where c.id = v_court_id and c.club_id = v_op.club_id and c.status <> 'maintenance'::public.court_status
+    ) then
+      raise exception 'Match court must belong to this club and be available' using errcode = '22023';
+    end if;
+
+    v_team_a := array(select jsonb_array_elements_text(coalesce(v_item -> 'team_a_player_ids', '[]'::jsonb))::uuid);
+    v_team_b := array(select jsonb_array_elements_text(coalesce(v_item -> 'team_b_player_ids', '[]'::jsonb))::uuid);
+    if coalesce(array_length(v_team_a, 1), 0) <> v_rs.team_size
+       or coalesce(array_length(v_team_b, 1), 0) <> v_rs.team_size then
+      raise exception 'Each team must have exactly % player(s)', v_rs.team_size using errcode = '22023';
+    end if;
+
+    v_all_pids := v_team_a || v_team_b;
+    if (select count(distinct x) from unnest(v_all_pids) x) <> array_length(v_all_pids, 1) then
+      raise exception 'Players cannot appear twice in the same match' using errcode = '22023';
+    end if;
+    if (
+      select count(*)
+      from public.open_play_rally_players rp
+      where rp.rally_session_id = v_rs.id and rp.id = any(v_all_pids)
+    ) <> array_length(v_all_pids, 1) then
+      raise exception 'All match players must belong to this Rally session' using errcode = '22023';
+    end if;
+
     insert into public.open_play_rally_matches (
       club_id, rally_session_id, round_number, court_id, court_name,
       status, team_a_player_ids, team_b_player_ids
@@ -521,17 +585,21 @@ begin
       v_op.club_id,
       v_rs.id,
       coalesce((v_item ->> 'round_number')::integer, v_round),
-      case
-        when btrim(coalesce(v_item ->> 'court_id', '')) ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-          then btrim(v_item ->> 'court_id')::uuid
-        else null
-      end,
+      v_court_id,
       coalesce(nullif(private.tidy_name(v_item ->> 'court_name'), ''), 'Court'),
       'playing',
-      array(select jsonb_array_elements_text(v_item -> 'team_a_player_ids')::uuid),
-      array(select jsonb_array_elements_text(v_item -> 'team_b_player_ids')::uuid)
+      v_team_a,
+      v_team_b
     );
   end loop;
+
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_create_matches',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'rally_session_id', v_rs.id, 'count', jsonb_array_length(coalesce(p_matches, '[]'::jsonb)))
+    );
+  end if;
 
   return private.rally_payload(v_op.id, false);
 end;
@@ -560,6 +628,9 @@ begin
   if not private.can_manage_open_play_session(v_op.club_id, v_op.id, v_op.venue_id) then
     raise exception 'You do not have permission to score Rally matches' using errcode = '42501';
   end if;
+  if v_m.status = 'voided' then
+    raise exception 'Cannot score a voided match' using errcode = '22023';
+  end if;
   if p_score_a is null or p_score_b is null or p_score_a < 0 or p_score_b < 0 or p_score_a > 99 or p_score_b > 99 then
     raise exception 'Scores must be between 0 and 99' using errcode = '22023';
   end if;
@@ -579,6 +650,13 @@ begin
   where id = v_m.id;
 
   perform private.rally_recompute_standings(v_rs.id);
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_record_score',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'match_id', v_m.id, 'score_a', p_score_a, 'score_b', p_score_b)
+    );
+  end if;
   return private.rally_payload(v_op.id, false);
 end;
 $$;
@@ -604,6 +682,13 @@ begin
 
   update public.open_play_rally_matches set status = 'voided' where id = v_m.id;
   perform private.rally_recompute_standings(v_rs.id);
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_void_match',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'match_id', v_m.id)
+    );
+  end if;
   return private.rally_payload(v_op.id, false);
 end;
 $$;
@@ -626,6 +711,13 @@ begin
   update public.open_play_rally_sessions
   set status = 'completed', ended_at = now(), updated_at = now()
   where open_play_id = v_op.id;
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_end_session',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id)
+    );
+  end if;
   return private.rally_payload(v_op.id, false);
 end;
 $$;

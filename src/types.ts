@@ -1145,7 +1145,8 @@ export interface OpenPlayManager {
 export interface OpenPlayMessage {
   id: string
   open_play_id: string
-  sender_user_id: string
+  sender_user_id: string | null
+  is_mine?: boolean
   sender_name: string
   sender_photo_path?: string | null
   sender_photo_url?: string | null

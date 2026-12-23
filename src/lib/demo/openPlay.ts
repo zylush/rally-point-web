@@ -1403,13 +1403,19 @@ export const openPlayOperations = {
     const clubId = activeClubId(db)
     const userId = db.sessionUserId
     if (!userId) throw new Error('Please sign in')
-    if (!isPlatformSuperadmin(db, userId) && clubRoleFor(db, userId, clubId) !== 'admin') {
+    const isSuper = isPlatformSuperadmin(db, userId)
+    if (!isSuper && clubRoleFor(db, userId, clubId) !== 'admin') {
       throw new Error('Club admin access required')
     }
     const cutoff = fromStartAt ? new Date(fromStartAt).getTime() : Date.now()
     let count = 0
     for (const op of db.openPlays) {
-      if (op.series_id === seriesId && (op.status === 'open' || op.status === 'full') && new Date(op.start_at).getTime() >= cutoff) {
+      if (
+        op.series_id === seriesId
+        && (isSuper || op.club_id === clubId)
+        && (op.status === 'open' || op.status === 'full')
+        && new Date(op.start_at).getTime() >= cutoff
+      ) {
         op.status = 'cancelled'
         count += 1
       }

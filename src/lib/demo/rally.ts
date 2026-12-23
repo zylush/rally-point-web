@@ -237,9 +237,27 @@ export const rallyOperations = {
     }
     const rs = (db.rallySessions ?? []).find((s) => s.open_play_id === op.id)
     if (!rs) throw new Error('Start Rally first')
+    if (rs.status !== 'live') throw new Error('Rally session has ended; restart settings to add more games')
     db.rallyMatches ??= []
     const nextRound = Math.max(0, ...db.rallyMatches.filter((m) => m.rally_session_id === rs.id).map((m) => m.round_number)) + 1
+    const sessionPlayerIds = new Set((db.rallyPlayers ?? []).filter((p) => p.rally_session_id === rs.id).map((p) => p.id))
     for (const d of drafts) {
+      if (d.court_id) {
+        const court = db.courts.find((c) => c.id === d.court_id && c.club_id === op.club_id)
+        if (!court || court.status === 'maintenance') {
+          throw new Error('Match court must belong to this club and be available')
+        }
+      }
+      if (d.team_a_player_ids.length !== rs.team_size || d.team_b_player_ids.length !== rs.team_size) {
+        throw new Error(`Each team must have exactly ${rs.team_size} player(s)`)
+      }
+      const allIds = [...d.team_a_player_ids, ...d.team_b_player_ids]
+      if (new Set(allIds).size !== allIds.length) {
+        throw new Error('Players cannot appear twice in the same match')
+      }
+      if (!allIds.every((id) => sessionPlayerIds.has(id))) {
+        throw new Error('All match players must belong to this Rally session')
+      }
       db.rallyMatches.push({
         id: uid('rm'),
         rally_session_id: rs.id,
@@ -268,6 +286,9 @@ export const rallyOperations = {
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
     if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to score Rally matches')
+    }
+    if (m.status === 'voided') {
+      throw new Error('Cannot score a voided match')
     }
     if (!Number.isFinite(scoreA) || !Number.isFinite(scoreB) || scoreA < 0 || scoreB < 0 || scoreA > 99 || scoreB > 99) {
       throw new Error('Scores must be between 0 and 99')

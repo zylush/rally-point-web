@@ -121,7 +121,7 @@ export function OpenPlayChatPanel({ openPlayId }: { openPlayId: string }) {
                   <p className="text-body text-ink break-words">{m.body}</p>
                 )}
               </div>
-              {!m.is_deleted && (chat?.can_moderate || m.sender_user_id === user?.id) ? (
+              {!m.is_deleted && (chat?.can_moderate || m.is_mine || (m.sender_user_id !== null && m.sender_user_id === user?.id)) ? (
                 <div className="flex items-center gap-1 shrink-0">
                   {chat?.can_moderate ? (
                     <button

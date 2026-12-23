@@ -153,7 +153,7 @@ begin
     return false;
   end if;
   if private.is_platform_superadmin() then
-    return true;
+    return private.current_club_id() = p_club_id;
   end if;
   if private.current_club_id() is distinct from p_club_id then
     return false;
@@ -412,6 +412,14 @@ begin
   )
   returning id into v_reg_id;
 
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.walk_in_add',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'registration_id', v_reg_id, 'payment_method', v_method, 'over_capacity', v_over)
+    );
+  end if;
+
   return private.open_play_staff_registration_json(v_reg_id);
 end;
 $$;
@@ -449,6 +457,14 @@ begin
       checked_in_by = case when coalesce(p_checked_in, false) then auth.uid() else null end,
       updated_at = now()
   where id = v_reg.id;
+
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.checkin_toggle',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'registration_id', v_reg.id, 'checked_in', coalesce(p_checked_in, false))
+    );
+  end if;
 
   return private.open_play_staff_registration_json(v_reg.id);
 end;
@@ -493,6 +509,14 @@ begin
 
   perform private.sweep_open_play_registrations(v_op.id);
 
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.player_remove',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'registration_id', v_reg.id)
+    );
+  end if;
+
   return private.open_play_staff_registration_json(v_reg.id);
 end;
 $$;
@@ -527,6 +551,10 @@ declare
   v_created_ids uuid[] := array[]::uuid[];
   v_op_id uuid;
   v_i integer;
+  v_occ_start timestamptz;
+  v_occ_end timestamptz;
+  v_court_status public.court_status;
+  v_explicit_venue uuid;
   v_local_start timestamp;
   v_dur_hours integer;
   v_deadline_offset interval;
@@ -542,6 +570,8 @@ begin
       raise exception 'Club admin access required' using errcode = '42501';
     end if;
   end if;
+
+  perform private.release_lapsed_holds(v_club);
 
   if v_weeks < 2 or v_weeks > 26 then
     raise exception 'Repeat weeks must be between 2 and 26' using errcode = '22023';
@@ -576,17 +606,31 @@ begin
 
   v_court := nullif(btrim(coalesce(p_input ->> 'court_id', '')), '')::uuid;
   if v_court is not null then
-    select c.venue_id into v_venue
+    select c.venue_id, c.status into v_venue, v_court_status
     from public.courts c
     where c.club_id = v_club and c.id = v_court;
     if v_venue is null then
       raise exception 'Court not found in this club' using errcode = 'P0002';
     end if;
+    if v_court_status = 'maintenance'::public.court_status then
+      raise exception 'Court is currently under maintenance' using errcode = '22023';
+    end if;
   end if;
 
-  if v_venue is null then
-    v_venue := nullif(btrim(coalesce(p_input ->> 'venue_id', '')), '')::uuid;
+  v_explicit_venue := nullif(btrim(coalesce(p_input ->> 'venue_id', '')), '')::uuid;
+  if v_explicit_venue is not null then
+    if not exists (
+      select 1 from public.venues v
+      where v.id = v_explicit_venue and v.club_id = v_club and v.is_active
+    ) then
+      raise exception 'Active venue not found' using errcode = 'P0002';
+    end if;
+    if v_venue is not null and v_venue <> v_explicit_venue then
+      raise exception 'Selected court does not belong to that venue' using errcode = '22023';
+    end if;
+    v_venue := v_explicit_venue;
   end if;
+
   if v_venue is null then
     select v.id into v_venue
     from public.venues v
@@ -620,6 +664,9 @@ begin
   returning id into v_series_id;
 
   for v_i in 0..(v_weeks - 1) loop
+    v_occ_start := v_start + make_interval(days => v_i * 7);
+    v_occ_end := v_end + make_interval(days => v_i * 7);
+
     insert into public.open_plays (
       club_id, venue_id, court_id, series_id, title,
       start_at, end_at, capacity, fee, platform_fee_php,
@@ -628,16 +675,39 @@ begin
     )
     values (
       v_club, v_venue, v_court, v_series_id, v_title,
-      v_start + make_interval(days => v_i * 7),
-      v_end + make_interval(days => v_i * 7),
+      v_occ_start,
+      v_occ_end,
       v_capacity, v_fee, v_plat,
       v_skill, 'open'::public.open_play_status, v_notes, v_published,
-      case when v_deadline is not null then (v_start + make_interval(days => v_i * 7)) - v_deadline_offset else null end,
+      case when v_deadline is not null then v_occ_start - v_deadline_offset else null end,
       v_elig, v_offer_mins, auth.uid()
     )
     returning id into v_op_id;
+
+    if v_court is not null then
+      begin
+        insert into public.court_allocations (
+          club_id, venue_id, court_id, source, source_id, interval, status, created_by
+        )
+        values (
+          v_club, v_venue, v_court, 'open_play', v_op_id,
+          tstzrange(v_occ_start, v_occ_end, '[)'), 'reserved', auth.uid()
+        );
+      exception when exclusion_violation then
+        raise exception 'Court conflict on week % — that court is already reserved during that time.', v_i + 1 using errcode = '23P01';
+      end;
+    end if;
+
     v_created_ids := array_append(v_created_ids, v_op_id);
   end loop;
+
+  if v_is_superadmin then
+    perform private.platform_audit(
+      'open_play.series_create',
+      v_club,
+      jsonb_build_object('series_id', v_series_id, 'created_count', v_weeks)
+    );
+  end if;
 
   return jsonb_build_object(
     'series_id', v_series_id,
@@ -658,6 +728,7 @@ declare
   v_is_superadmin boolean := private.is_platform_superadmin();
   v_club uuid;
   v_cutoff timestamptz := coalesce(p_from_start_at, now());
+  v_cancelled_ids uuid[] := array[]::uuid[];
   v_cancelled integer := 0;
 begin
   if auth.uid() is null then
@@ -687,7 +758,24 @@ begin
       and op.status in ('open'::public.open_play_status, 'full'::public.open_play_status)
     returning op.id
   )
-  select count(*)::integer into v_cancelled from updated;
+  select coalesce(array_agg(id), array[]::uuid[]), count(*)::integer
+  into v_cancelled_ids, v_cancelled
+  from updated;
+
+  if array_length(v_cancelled_ids, 1) is not null then
+    delete from public.court_allocations
+    where club_id = v_club
+      and source = 'open_play'
+      and source_id = any(v_cancelled_ids);
+  end if;
+
+  if v_is_superadmin then
+    perform private.platform_audit(
+      'open_play.series_cancel',
+      v_club,
+      jsonb_build_object('series_id', p_series_id, 'cancelled_count', v_cancelled)
+    );
+  end if;
 
   return jsonb_build_object(
     'series_id', p_series_id,

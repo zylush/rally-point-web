@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext } from '../context/AuthContext'
 import { api } from '../lib/api'
+import { setActiveClubId } from '../lib/clubContext'
 import { demoStore } from '../lib/demoStore'
 import { load, save } from '../lib/demo/persistence'
 import { setDemoPassword } from '../lib/demo/credentials'
@@ -130,6 +131,55 @@ describe('Phase 2 & 3 demo operations (walk-ins, recurring series, managers, cha
     // Delete message
     demoStore.moderateOpenPlayMessage(ann.id, 'delete')
     expect(demoStore.listOpenPlayMessages(op.id).messages[0].is_deleted).toBe(true)
+  })
+
+  it('masks sender_user_id for hidden players in chat while preserving is_mine and enforces club scoping on cancelOpenPlaySeries', () => {
+    addMemberUser('hidden_player', 'Hidden Player', 'hidden@brinely.info')
+    addMemberUser('viewer_player', 'Viewer Player', 'viewer@brinely.info')
+    demoStore.login('hidden@brinely.info', 'password123')
+    demoStore.setMyOpenPlayPrivacy('hidden_player', 'hidden')
+
+    demoStore.login('admin@brinely.info', 'admin123')
+    const start = new Date(Date.now() + 86400000).toISOString()
+    const end = new Date(Date.now() + 86400000 + 2 * 3600000).toISOString()
+    const series = demoStore.createOpenPlaySeries({
+      title: 'Scoped Series',
+      start_at: start,
+      end_at: end,
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+      repeat_weeks: 2,
+    })
+    const opId = series.session_ids[0]
+    demoStore.addOpenPlayWalkIn({ open_play_id: opId, member_id: 'm_hidden_player', payment_method: 'comped' })
+    demoStore.addOpenPlayWalkIn({ open_play_id: opId, member_id: 'm_viewer_player', payment_method: 'comped' })
+
+    demoStore.login('hidden@brinely.info', 'password123')
+    demoStore.sendOpenPlayMessage(opId, 'Hello quietly!')
+    const ownView = demoStore.listOpenPlayMessages(opId)
+    expect(ownView.messages[0].is_mine).toBe(true)
+    expect(ownView.messages[0].sender_user_id).toBe('hidden_player')
+
+    demoStore.login('viewer@brinely.info', 'password123')
+    const otherView = demoStore.listOpenPlayMessages(opId)
+    expect(otherView.messages[0].is_mine).toBe(false)
+    expect(otherView.messages[0].sender_user_id).toBeNull()
+    expect(otherView.messages[0].sender_name).toBe('Anonymous player')
+
+    // Foreign club admin cannot cancel another club's series
+    demoStore.login('davao.admin@brinely.info', 'davao123')
+    const davaoDb = load()
+    const davaoClub = davaoDb.clubs.find((c) => c.slug === 'davao-smash-club') ?? davaoDb.clubs[1]
+    if (davaoClub) {
+      setActiveClubId(davaoClub.id)
+      try {
+        const res = demoStore.cancelOpenPlaySeries(series.series_id)
+        expect(res.cancelled_count).toBe(0)
+      } finally {
+        setActiveClubId(null)
+      }
+    }
   })
 })
 

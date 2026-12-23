@@ -20,10 +20,18 @@ function formatPublicName(fullName?: string | null, nickname?: string | null, vi
   return parts.length <= 1 ? full : `${parts[0]} ${parts[parts.length - 1][0]}.`
 }
 
+function isActiveClubParticipant(db: DemoDB, userId: string, clubId: string): boolean {
+  return db.clubRoles.some((r) => r.club_id === clubId && r.user_id === userId && r.is_active)
+    || db.members.some((m) => m.club_id === clubId && m.user_id === userId && m.status !== 'suspended')
+}
+
 export function canManageOpenPlayInDemo(db: DemoDB, userId: string | null, clubId: string, openPlayId: string, venueId?: string | null): boolean {
   if (!userId) return false
   if (isPlatformSuperadmin(db, userId)) return true
-  if ((db.openPlayManagers ?? []).some((m) => m.club_id === clubId && m.open_play_id === openPlayId && m.user_id === userId)) {
+  if (
+    isActiveClubParticipant(db, userId, clubId)
+    && (db.openPlayManagers ?? []).some((m) => m.club_id === clubId && m.open_play_id === openPlayId && m.user_id === userId)
+  ) {
     return true
   }
   const role = clubRoleFor(db, userId, clubId)
@@ -128,7 +136,9 @@ export const openPlayExtrasOperations = {
     const userId = db.sessionUserId
     if (!userId) return []
     const cutoff = Date.now() - 24 * 3600000
-    const assignments = (db.openPlayManagers ?? []).filter((m) => m.user_id === userId)
+    const assignments = (db.openPlayManagers ?? []).filter(
+      (m) => m.user_id === userId && isActiveClubParticipant(db, userId, m.club_id),
+    )
     return assignments
       .map((a) => {
         const op = db.openPlays.find((x) => x.id === a.open_play_id && x.club_id === a.club_id)
@@ -192,10 +202,12 @@ export const openPlayExtrasOperations = {
       const isHost = (db.openPlayManagers ?? []).some((om) => om.open_play_id === op.id && om.user_id === m.sender_user_id)
         || db.clubRoles.some((r) => r.club_id === op.club_id && r.user_id === m.sender_user_id && r.is_active)
       const hide = !canModerate && (p?.open_play_roster_visibility ?? 'display_name') === 'hidden'
+      const isMine = m.sender_user_id === db.sessionUserId
       return {
         id: m.id,
         open_play_id: m.open_play_id,
-        sender_user_id: m.sender_user_id,
+        sender_user_id: hide && !isMine ? null : m.sender_user_id,
+        is_mine: isMine,
         sender_name: formatPublicName(p?.full_name, p?.nickname, hide ? 'hidden' : 'display_name'),
         sender_photo_path: hide ? null : (p?.photo_path ?? null),
         sender_photo_url: hide ? null : (p?.photo_path ?? null),

@@ -260,6 +260,57 @@ begin
 end;
 $$;
 
+-- Seed Rally players with their current-season rating for skill-balanced matchmaking.
+create or replace function private.rally_sync_players_internal(p_rally_session_id uuid, p_open_play_id uuid)
+returns integer
+language plpgsql volatile security definer set search_path = ''
+as $$
+declare
+  v_added integer := 0;
+  v_club uuid;
+  v_season text := private.current_season_key(now());
+begin
+  select rs.club_id into v_club from public.open_play_rally_sessions rs where rs.id = p_rally_session_id;
+
+  with inserted as (
+    insert into public.open_play_rally_players (
+      club_id, rally_session_id, registration_id, member_id, user_id,
+      display_name, public_display_name, photo_path, skill_rating, is_active
+    )
+    select
+      r.club_id,
+      p_rally_session_id,
+      r.id,
+      r.member_id,
+      m.user_id,
+      coalesce(m.full_name, r.guest_name, 'Walk-in guest'),
+      private.public_roster_display_name(
+        coalesce(m.full_name, r.guest_name),
+        p.nickname,
+        p.open_play_roster_visibility
+      ),
+      case when coalesce(p.open_play_roster_visibility, 'display_name') = 'hidden' then null else p.photo_path end,
+      coalesce(sr.rating, 1200),
+      true
+    from public.open_play_registrations r
+    left join public.members m on m.club_id = r.club_id and m.id = r.member_id
+    left join public.profiles p on p.id = m.user_id
+    left join public.player_season_ratings sr on sr.user_id = m.user_id and sr.season_key = v_season
+    where r.club_id = v_club
+      and r.open_play_id = p_open_play_id
+      and r.status = 'confirmed'
+      and not exists (
+        select 1 from public.open_play_rally_players rp
+        where rp.rally_session_id = p_rally_session_id and rp.registration_id = r.id
+      )
+    returning id
+  )
+  select count(*)::integer into v_added from inserted;
+
+  return v_added;
+end;
+$$;
+
 -- Wire quarterly rating updates into rally_record_score when counts_for_rating is true.
 create or replace function public.rally_record_score(
   p_match_id uuid,
@@ -285,6 +336,9 @@ begin
   select * into v_op from public.open_plays op where op.id = v_rs.open_play_id;
   if not private.can_manage_open_play_session(v_op.club_id, v_op.id, v_op.venue_id) then
     raise exception 'You do not have permission to score Rally matches' using errcode = '42501';
+  end if;
+  if v_m.status = 'voided' then
+    raise exception 'Cannot score a voided match' using errcode = '22023';
   end if;
   if p_score_a is null or p_score_b is null or p_score_a < 0 or p_score_b < 0 or p_score_a > 99 or p_score_b > 99 then
     raise exception 'Scores must be between 0 and 99' using errcode = '22023';
@@ -321,6 +375,14 @@ begin
       v_winner,
       v_rs.mode = 'king_of_the_court',
       now()
+    );
+  end if;
+
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_record_score',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'match_id', v_m.id, 'score_a', p_score_a, 'score_b', p_score_b)
     );
   end if;
 
@@ -534,6 +596,9 @@ begin
   if not found then
     return null;
   end if;
+  if exists (select 1 from public.platform_roles pr where pr.user_id = v_p.id) then
+    return null;
+  end if;
 
   v_stats := private.build_player_stats_json(
     v_p.id,
@@ -548,7 +613,7 @@ begin
     'is_anonymous', coalesce(v_p.open_play_roster_visibility, 'display_name') = 'hidden',
     'self_skill_level', v_p.self_skill_level,
     'skill_rating_label', v_p.skill_rating_label,
-    'bio', v_p.bio,
+    'bio', case when coalesce(v_p.open_play_roster_visibility, 'display_name') = 'hidden' then null else v_p.bio end,
     'show_rating_publicly', coalesce(v_p.show_rating_publicly, true),
     'show_match_history_publicly', coalesce(v_p.show_match_history_publicly, true),
     'stats', v_stats
@@ -564,6 +629,7 @@ alter function private.current_season_key(timestamptz) owner to postgres;
 alter function private.grant_player_badge(uuid, text, text, text) owner to postgres;
 alter function private.apply_rated_match_outcome(uuid[], uuid[], text, boolean, timestamptz) owner to postgres;
 alter function private.build_player_stats_json(uuid, boolean, boolean) owner to postgres;
+alter function private.rally_sync_players_internal(uuid, uuid) owner to postgres;
 
 alter function public.rally_record_score(uuid, integer, integer) owner to postgres;
 alter function public.update_my_player_profile(text, text, text, boolean, boolean) owner to postgres;
@@ -574,6 +640,7 @@ revoke all on function private.current_season_key(timestamptz) from public, anon
 revoke all on function private.grant_player_badge(uuid, text, text, text) from public, anon, authenticated, service_role;
 revoke all on function private.apply_rated_match_outcome(uuid[], uuid[], text, boolean, timestamptz) from public, anon, authenticated, service_role;
 revoke all on function private.build_player_stats_json(uuid, boolean, boolean) from public, anon, authenticated, service_role;
+revoke all on function private.rally_sync_players_internal(uuid, uuid) from public, anon, authenticated, service_role;
 
 revoke all on function public.rally_record_score(uuid, integer, integer) from public, anon, service_role;
 grant execute on function public.rally_record_score(uuid, integer, integer) to authenticated;

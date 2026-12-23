@@ -178,11 +178,23 @@ export function RallyRunnerPage() {
 
   async function recordScore(matchId: string) {
     if (busy) return
-    const entry = scores[matchId] ?? { a: String(target), b: '0' }
-    const sa = Number(entry.a)
-    const sb = Number(entry.b)
-    if (!Number.isFinite(sa) || !Number.isFinite(sb) || sa === sb) {
-      setError('Enter final scores (no ties allowed).')
+    const entry = scores[matchId]
+    const rawA = entry?.a.trim() ?? ''
+    const rawB = entry?.b.trim() ?? ''
+    const sa = Number(rawA)
+    const sb = Number(rawB)
+    if (
+      rawA === ''
+      || rawB === ''
+      || !Number.isInteger(sa)
+      || !Number.isInteger(sb)
+      || sa < 0
+      || sb < 0
+      || sa > 99
+      || sb > 99
+      || sa === sb
+    ) {
+      setError('Enter both final scores (0–99, no ties).')
       return
     }
     setBusy(true)
@@ -244,7 +256,7 @@ export function RallyRunnerPage() {
         p.win_streak,
       ]),
     ]
-    downloadCsv(`brinely-rally-${slugPart(snap.open_play_title || 'session')}.csv`, toCsv(rows))
+    downloadCsv(`brinely-${slugPart(snap.club.slug || snap.club.name || 'club')}-rally-${slugPart(snap.open_play_title || 'session')}.csv`, toCsv(rows))
     setNotice('Standings CSV downloaded.')
   }
 
@@ -379,7 +391,7 @@ export function RallyRunnerPage() {
                     <button type="button" disabled={busy} onClick={() => void syncRoster()} className="btn-secondary min-h-12">
                       <RefreshCw size={16} aria-hidden /> Sync roster
                     </button>
-                    <button type="button" disabled={busy} onClick={() => void autoMakeGames()} className="btn-primary min-h-12">
+                    <button type="button" disabled={busy || snap.session.status !== 'live'} onClick={() => void autoMakeGames()} className="btn-primary min-h-12">
                       <Shuffle size={16} aria-hidden /> Auto-make next games
                     </button>
                     <button type="button" onClick={exportCsv} className="btn-secondary min-h-12">

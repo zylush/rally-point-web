@@ -1739,8 +1739,8 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
         </Routes>
       </MemoryRouter>,
     )
-    expect(await screen.findByRole('link', { name: /Sign in to register/i })).toHaveAttribute('href', '/login')
-    expect(screen.getByText(/Php 0\.00 platform fee/i)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Sign in to register/i })).toBeInTheDocument()
+    expect(screen.getByText(/Platform fee/i)).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /Player registrations/i })).not.toBeInTheDocument()
     expect(screen.queryByText('GCASH-SECRET-999')).not.toBeInTheDocument()
     visitorView.unmount()
@@ -1866,7 +1866,7 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     await waitFor(() => expect(api.joinTournamentInvite).toHaveBeenCalledWith('TM-ABC123', 'rally-point-gensan'))
     expect(await screen.findByRole('heading', { name: /Submit tournament payment/i })).toBeInTheDocument()
     expect(screen.getByText('09171234567')).toBeInTheDocument()
-    expect(screen.getByText(/Platform fee:/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Platform fee/i).length).toBeGreaterThanOrEqual(1)
 
     await user.type(screen.getByLabelText(/Payment reference number/i), 'GCASH-887766')
     await user.click(screen.getByRole('button', { name: /Submit payment reference/i }))
@@ -2080,7 +2080,7 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
 
     // Reject with reason
     await user.click(screen.getByRole('button', { name: /^Reject$/i }))
-    await user.type(screen.getByLabelText(/Reason \(optional\)/i), 'Wrong reference')
+    await user.type(screen.getByLabelText(/Reason player will see \(required\)/i), 'Wrong reference')
     await user.click(screen.getByRole('button', { name: /Confirm reject/i }))
     await waitFor(() =>
       expect(api.decideTournamentRegistration).toHaveBeenCalledWith('reg-pay', 'reject', 'Wrong reference', 'rally-point-gensan'),
@@ -2679,5 +2679,90 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     expect(await screen.findByText(/Setup controls/i)).toBeInTheDocument()
     expect(api.platformTournamentRoster).toHaveBeenCalledWith('club-davao')
     detailView.unmount()
+  })
+
+  it('shows Promote and Reject on offered registrations and enforces 2-80 char payment references', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-staff', email: 'staff@brinely.info', full_name: 'Sam Staff', role: 'staff', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'staff' }
+
+    const offeredReg = {
+      id: 'reg-offered-1',
+      club_id: 'club-gensan',
+      tournament_id: 't-bracket',
+      member_id: 'mem-2',
+      member_name: 'Jonah Cruz',
+      member_code: 'BR-1002',
+      is_free_agent: false,
+      status: 'offered' as const,
+      fee_amount: 325,
+      platform_fee_php: 25,
+      offer_expires_at: new Date(Date.now() + 3600000).toISOString(),
+      created_at: '2026-12-20T00:00:00Z',
+    }
+    const staffOfferedDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: {
+        ...bracketSummary,
+        status: 'setup',
+        registration_open: true,
+        fee_mode: 'per_player',
+        entry_fee_php: 300,
+        platform_fee_php: 25,
+        max_entries: 4,
+      },
+      registrations: [offeredReg],
+      can_manage: false,
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(staffOfferedDetail)
+    vi.mocked(api.listTournamentRegistrations).mockResolvedValueOnce([offeredReg])
+
+    const staffView = render(
+      <MemoryRouter initialEntries={['/staff/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Offer ends in/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Promote' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    staffView.unmount()
+
+    // Member payment reference rejects 1-char value
+    auth.user = { id: 'u-member', email: 'member@brinely.info', full_name: 'Mia Member', role: 'member', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'member' }
+    const memberPendingDetail: TournamentDetail = {
+      ...staffOfferedDetail,
+      registrations: [],
+      payment_methods: [{ id: 'pm-1', label: 'GCash', account_name: 'Rally Point', account_number: '09171234567', qr_url: null }],
+      my_registration: {
+        ...offeredReg,
+        id: 'reg-pay-1',
+        status: 'pending_payment',
+        hold_expires_at: new Date(Date.now() + 600000).toISOString(),
+        offer_expires_at: null,
+      },
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(memberPendingDetail)
+    vi.mocked(api.submitTournamentPayment).mockClear()
+
+    render(
+      <MemoryRouter initialEntries={['/member/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Pay & submit reference/i }))
+    const dialog = await screen.findByRole('dialog')
+    const refInput = within(dialog).getByLabelText(/Payment reference number/i)
+    expect(refInput).toHaveAttribute('maxLength', '80')
+    await user.type(refInput, '1')
+    await user.click(within(dialog).getByRole('button', { name: /Submit payment reference/i }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/2 to 80 characters/i)
+    expect(api.submitTournamentPayment).not.toHaveBeenCalled()
   })
 })

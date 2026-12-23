@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useLocation } from 'react-router-dom'
-import { Check, Copy, CreditCard, ShieldCheck, Ticket, UserPlus, Users, X } from 'lucide-react'
+import { Check, Copy, CreditCard, ShieldCheck, Ticket, Timer, UserPlus, Users, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { isStructuredTeamFormat, registrationStatusMeta } from '../lib/tournamentFormats'
 import { useModalDialog } from '../lib/useModalDialog'
-import { fmtDateTime, peso } from '../types'
+import LoginPage from '../pages/LoginPage'
+import { fmtDateTime, peso, timeLeftLabel } from '../types'
 import type {
   CheckoutPaymentMethod,
   Profile,
@@ -15,7 +15,15 @@ import type {
   TournamentRegistrationStatus,
   TournamentSummary,
 } from '../types'
+import { EventFeeBreakdown } from './EventFeeBreakdown'
 import { Photo } from './Photo'
+
+function countdownClock(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms / 1000))
+  const mins = Math.floor(safe / 60)
+  const secs = safe % 60
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message
@@ -352,7 +360,14 @@ function TournamentPaymentModal({
   const [qrFailed, setQrFailed] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   const { copiedKey, copyFailedKey, copy } = useClipboardCopy()
+
+  useEffect(() => {
+    if (!open || !registration?.hold_expires_at) return
+    const tick = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(tick)
+  }, [open, registration?.hold_expires_at])
 
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -379,12 +394,15 @@ function TournamentPaymentModal({
 
   const activeMethod = paymentMethods.find((m) => m.id === selectedMethodId) ?? paymentMethods[0] ?? null
   const qrBroken = Boolean(activeMethod?.qr_url) && qrFailed === activeMethod?.qr_url
+  const holdLeftMs = registration.hold_expires_at ? new Date(registration.hold_expires_at).getTime() - now : null
+  const platFee = Number(registration.platform_fee_php ?? 0)
+  const entryFeeOnly = Math.max(0, Number(registration.fee_amount ?? 0) - platFee)
 
   async function submit() {
     if (saving || !registration) return
     const cleanRef = reference.trim()
-    if (!cleanRef) {
-      setError('Enter your GCash, Maya, or receipt reference number.')
+    if (cleanRef.length < 2 || cleanRef.length > 80) {
+      setError('Enter your payment reference number (2 to 80 characters).')
       return
     }
     setSaving(true)
@@ -426,6 +444,13 @@ function TournamentPaymentModal({
             </h2>
             <p className="text-body text-muted">
               Amount due: <strong className="text-ink">{peso(registration.fee_amount)}</strong>
+              {holdLeftMs != null && holdLeftMs > 0 ? (
+                <span className="ml-2 inline-flex items-center gap-1 font-semibold tabular-nums text-amber-900">
+                  <Timer size={15} aria-hidden /> {countdownClock(holdLeftMs)} left
+                </span>
+              ) : holdLeftMs != null ? (
+                <span className="ml-2 font-semibold text-red-700">Hold expired</span>
+              ) : null}
             </p>
           </div>
           <button
@@ -441,9 +466,12 @@ function TournamentPaymentModal({
         </div>
 
         <div className="play-dialog-body space-y-4">
-          <p className="notice text-body text-slate-700" role="note">
-            Platform fee: <strong>Php 0.00</strong> (paid directly to club).
-          </p>
+          <EventFeeBreakdown
+            eventFee={entryFeeOnly}
+            platformFee={platFee}
+            eventLabel="Entry fee"
+          />
+          <p className="text-body text-muted">Paid directly to the club.</p>
 
           {paymentMethods.length > 0 ? (
             <div className="space-y-3">
@@ -541,7 +569,8 @@ function TournamentPaymentModal({
               id="tournament-payment-ref"
               className="input"
               placeholder="e.g. GCASH-1234567890"
-              maxLength={120}
+              minLength={2}
+              maxLength={80}
               value={reference}
               onChange={(e) => setReference(e.target.value)}
             />
@@ -552,7 +581,7 @@ function TournamentPaymentModal({
           {error ? <p role="alert" className="text-body font-semibold text-red-700">{error}</p> : null}
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || (holdLeftMs != null && holdLeftMs <= 0)}
             aria-busy={saving}
             onClick={() => void submit()}
             className="btn-primary max-sm:w-full"
@@ -583,20 +612,51 @@ export function TournamentRegistrationBanner({
   isPublicView?: boolean
 }) {
   const { tournament } = detail
-  const location = useLocation()
   const [registerOpen, setRegisterOpen] = useState<'default' | 'join_invite' | null>(null)
   const [paymentModalReg, setPaymentModalReg] = useState<TournamentRegistration | null>(null)
+  const [showAuthDialog, setShowAuthDialog] = useState(false)
+  const [claimBusy, setClaimBusy] = useState(false)
+  const [claimError, setClaimError] = useState<string | null>(null)
   const [confirmWithdraw, setConfirmWithdraw] = useState(false)
   const [withdrawBusy, setWithdrawBusy] = useState(false)
   const [withdrawError, setWithdrawError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   const { copiedKey, copyFailedKey, copy } = useClipboardCopy()
 
   useEffect(() => {
     setConfirmWithdraw(false)
     setWithdrawError(null)
+    setClaimError(null)
   }, [tournament.id, detail.my_registration?.id, detail.my_registration?.status])
 
   const myReg = detail.my_registration ?? null
+  const expiredRefreshKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (myReg?.status !== 'pending_payment' && myReg?.status !== 'offered') return
+    const tick = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(tick)
+  }, [myReg?.status])
+
+  useEffect(() => {
+    if (myReg?.status !== 'awaiting_confirmation') return
+    const poll = window.setInterval(() => void onUpdated(), 15000)
+    return () => window.clearInterval(poll)
+  }, [myReg?.status, onUpdated])
+
+  useEffect(() => {
+    if (!myReg) return
+    const holdDeadline = myReg.status === 'pending_payment' ? myReg.hold_expires_at : null
+    const offerDeadline = myReg.status === 'offered' ? myReg.offer_expires_at : null
+    const deadline = holdDeadline ?? offerDeadline
+    if (!deadline) return
+    const remaining = new Date(deadline).getTime() - now
+    if (remaining > 0) return
+    const key = `${myReg.id}:${myReg.status}:${deadline}`
+    if (expiredRefreshKeyRef.current === key) return
+    expiredRefreshKeyRef.current = key
+    void onUpdated()
+  }, [myReg, now, onUpdated])
+
   if (tournament.status !== 'setup') return null
   if (!tournament.registration_open && !myReg) return null
 
@@ -604,9 +664,15 @@ export function TournamentRegistrationBanner({
   const isFixedDoubles = isTeamSlot && tournament.team_mode === 'fixed'
   const feeMode = tournament.fee_mode ?? 'free'
   const feePhp = Number(tournament.entry_fee_php ?? 0)
-  const isPaid = feeMode !== 'free' && feePhp > 0
+  const platformFeePhp = Number(tournament.platform_fee_php ?? 0)
+  const isPaid = (feeMode !== 'free' && feePhp > 0) || platformFeePhp > 0
+  const occupiedSlots = tournament.occupied_slots ?? tournament.confirmed_slots ?? 0
+  const spotsLeft = tournament.max_entries == null ? null : (tournament.spots_left ?? Math.max(tournament.max_entries - occupiedSlots, 0))
+  const isFull = spotsLeft != null && spotsLeft <= 0
+  const holdLeftMs = myReg?.hold_expires_at ? new Date(myReg.hold_expires_at).getTime() - now : null
+  const offerLeftMs = myReg?.offer_expires_at ? new Date(myReg.offer_expires_at).getTime() - now : null
   const hasActiveReg =
-    myReg !== null && myReg.status !== 'cancelled' && myReg.status !== 'rejected'
+    myReg !== null && myReg.status !== 'cancelled' && myReg.status !== 'rejected' && myReg.status !== 'expired'
 
   async function handleRegistered(createdReg: TournamentRegistration) {
     setRegisterOpen(null)
@@ -649,6 +715,27 @@ export function TournamentRegistrationBanner({
     }
   }
 
+  async function handleClaimOffer() {
+    if (!myReg || claimBusy || typeof api.claimTournamentOffer !== 'function') return
+    setClaimBusy(true)
+    setClaimError(null)
+    try {
+      const res = await api.claimTournamentOffer(myReg.id, clubSlug)
+      await onUpdated()
+      if (res.registration.status === 'pending_payment') {
+        setPaymentModalReg(res.registration)
+        onToast?.('Place held for 15 minutes. Complete your payment reference below.')
+      } else {
+        onToast?.('Your spot is confirmed!')
+      }
+    } catch (cause) {
+      setClaimError(errorMessage(cause, 'Could not claim this offer.'))
+      await onUpdated()
+    } finally {
+      setClaimBusy(false)
+    }
+  }
+
   const activeBadge = myReg ? registrationStatusMeta(myReg) : null
 
   return (
@@ -662,46 +749,51 @@ export function TournamentRegistrationBanner({
             <span className="pill bg-slate-100 text-ink font-semibold">
               {registrationFeeSummary(tournament)}
             </span>
+            <span className="pill bg-slate-100 text-ink">
+              {tournament.eligibility === 'members_only' ? 'Club members only' : 'Open to everyone'}
+            </span>
           </div>
           {tournament.max_entries != null ? (
             <span className="text-body font-semibold text-muted tabular-nums">
-              {tournament.confirmed_slots ?? 0} / {tournament.max_entries} {isTeamSlot ? 'teams' : 'spots'} confirmed
+              {isFull
+                ? `0 ${isTeamSlot ? 'teams' : 'places'} left (${occupiedSlots} / ${tournament.max_entries})`
+                : `${spotsLeft} ${isTeamSlot ? (spotsLeft === 1 ? 'team' : 'teams') : (spotsLeft === 1 ? 'place' : 'places')} left (${occupiedSlots} / ${tournament.max_entries})`}
             </span>
           ) : null}
         </div>
 
         <div className="space-y-1">
           {isPaid ? (
-            <p className="text-body text-muted">
-              Php 0.00 platform fee · Paid directly to club
-            </p>
+            <EventFeeBreakdown
+              eventFee={feePhp}
+              platformFee={platformFeePhp}
+              eventLabel={feeMode === 'per_team' ? 'Entry fee (per team)' : 'Entry fee (per player)'}
+            />
           ) : null}
-          {tournament.max_entries != null &&
-          (tournament.confirmed_slots ?? 0) >= tournament.max_entries &&
-          tournament.waitlist_enabled !== false ? (
+          {isFull && tournament.waitlist_enabled !== false ? (
             <p className="text-body font-semibold text-amber-800">
               Division is full · Waitlist open ({tournament.waitlist_count ?? 0} waiting)
             </p>
           ) : null}
           {tournament.registration_opens_at || tournament.registration_closes_at ? (
             <p className="text-body text-muted">
-              {tournament.registration_opens_at ? `Opens ${fmtDateTime(tournament.registration_opens_at)}` : ''}
+              {tournament.registration_opens_at ? `Opens ${fmtDateTime(tournament.registration_opens_at)} (PH)` : ''}
               {tournament.registration_opens_at && tournament.registration_closes_at ? ' · ' : ''}
-              {tournament.registration_closes_at ? `Closes ${fmtDateTime(tournament.registration_closes_at)}` : ''}
+              {tournament.registration_closes_at ? `Deadline ${fmtDateTime(tournament.registration_closes_at)} (PH)` : ''}
             </p>
           ) : null}
         </div>
 
         {!user ? (
           <div className="action-row pt-1">
-            <Link
-              to="/login"
-              state={{ from: `${location.pathname}${location.search}` }}
+            <button
+              type="button"
+              onClick={() => setShowAuthDialog(true)}
               className="btn-primary min-h-13"
             >
               <UserPlus size={18} aria-hidden />
-              Sign in to register
-            </Link>
+              {isFull && tournament.waitlist_enabled !== false ? 'Join waitlist' : 'Sign in to register'}
+            </button>
           </div>
         ) : user.role === 'superadmin' ? (
           <p className="notice text-body text-slate-700" role="note">
@@ -756,6 +848,25 @@ export function TournamentRegistrationBanner({
                   </span>
                 </div>
               ) : null}
+              {myReg.status === 'pending_payment' && holdLeftMs != null ? (
+                <p className={`flex items-center gap-1.5 text-body font-bold ${holdLeftMs > 0 ? 'text-amber-900' : 'text-red-700'}`}>
+                  <Timer size={16} aria-hidden />
+                  {holdLeftMs > 0 ? `${countdownClock(holdLeftMs)} left to pay before your place is released` : 'Your 15-minute hold expired — refreshing…'}
+                </p>
+              ) : null}
+              {myReg.status === 'offered' ? (
+                <div className="space-y-1">
+                  <p className="text-body font-semibold text-brand-900">
+                    A place opened for you!
+                    {offerLeftMs != null && offerLeftMs > 0 ? ` ${timeLeftLabel(offerLeftMs)} left to claim.` : ''}
+                  </p>
+                  <p className="text-body text-muted">
+                    {myReg.fee_amount > 0
+                      ? `Claim now to hold the place for 15 minutes and pay ${peso(myReg.fee_amount)}.`
+                      : 'Claim now to confirm your free entry.'}
+                  </p>
+                </div>
+              ) : null}
               {myReg.status === 'awaiting_confirmation' ? (
                 <p className="text-body text-muted">
                   Reference <strong className="text-ink">{myReg.payment_reference}</strong> · Club staff are reviewing your payment reference.
@@ -763,11 +874,26 @@ export function TournamentRegistrationBanner({
               ) : null}
             </div>
 
+            {claimError ? (
+              <p role="alert" className="text-body font-semibold text-red-700">{claimError}</p>
+            ) : null}
             {withdrawError ? (
               <p role="alert" className="text-body font-semibold text-red-700">{withdrawError}</p>
             ) : null}
 
             <div className="action-row">
+              {myReg.status === 'offered' ? (
+                <button
+                  type="button"
+                  disabled={claimBusy}
+                  aria-busy={claimBusy}
+                  onClick={() => void handleClaimOffer()}
+                  className="btn-primary min-h-13"
+                >
+                  <Check size={18} aria-hidden />
+                  {claimBusy ? 'Claiming…' : myReg.fee_amount > 0 ? 'Claim place & pay' : 'Confirm my place'}
+                </button>
+              ) : null}
               {myReg.status === 'pending_payment' ? (
                 <button
                   type="button"
@@ -779,7 +905,7 @@ export function TournamentRegistrationBanner({
                 </button>
               ) : null}
 
-              {confirmWithdraw ? (
+              {myReg.status === 'awaiting_confirmation' ? null : confirmWithdraw ? (
                 <>
                   <button
                     type="button"
@@ -806,7 +932,7 @@ export function TournamentRegistrationBanner({
                   onClick={() => setConfirmWithdraw(true)}
                   className="btn-compact btn-compact-danger"
                 >
-                  Withdraw registration
+                  {myReg.status === 'offered' ? 'Decline offer' : 'Withdraw registration'}
                 </button>
               )}
             </div>
@@ -817,6 +943,11 @@ export function TournamentRegistrationBanner({
               <div className="notice notice-warn space-y-1" role="note">
                 <p className="text-body font-semibold">Your previous registration was declined.</p>
                 {myReg.decision_reason ? <p className="text-body">{myReg.decision_reason}</p> : null}
+              </div>
+            ) : null}
+            {myReg?.status === 'expired' ? (
+              <div className="notice notice-warn" role="note">
+                <p className="text-body font-semibold">Your previous hold or offer ran out of time.</p>
               </div>
             ) : null}
             {tournament.registration_open ? (
@@ -864,6 +995,21 @@ export function TournamentRegistrationBanner({
         onClose={() => setPaymentModalReg(null)}
         onSubmitted={handlePaymentSubmitted}
       />
+
+      {showAuthDialog ? (
+        <LoginPage
+          dialog
+          clubName={detail.club?.name}
+          clubLogoUrl={detail.club?.logo_url}
+          clubSlug={clubSlug}
+          bookingSummary={tournament.division_label ?? tournament.title}
+          onClose={() => setShowAuthDialog(false)}
+          onAuthenticated={() => {
+            setShowAuthDialog(false)
+            void onUpdated()
+          }}
+        />
+      ) : null}
     </>
   )
 }
@@ -900,7 +1046,7 @@ export function StaffRegistrationQueueCard({
     let freeAgents = 0
     let confirmed = 0
     for (const r of registrations) {
-      if (r.status === 'awaiting_confirmation' || r.status === 'pending_payment') review += 1
+      if (r.status === 'awaiting_confirmation' || r.status === 'pending_payment' || r.status === 'offered') review += 1
       if (r.status === 'waitlisted') waitlist += 1
       if (r.is_free_agent && r.status === 'pending_partner') freeAgents += 1
       if (r.status === 'confirmed') confirmed += 1
@@ -915,7 +1061,7 @@ export function StaffRegistrationQueueCard({
 
   const filtered = useMemo(() => {
     if (filter === 'review') {
-      return registrations.filter((r) => r.status === 'awaiting_confirmation' || r.status === 'pending_payment')
+      return registrations.filter((r) => r.status === 'awaiting_confirmation' || r.status === 'pending_payment' || r.status === 'offered')
     }
     if (filter === 'waitlist') return registrations.filter((r) => r.status === 'waitlisted')
     if (filter === 'free_agents') {
@@ -1099,13 +1245,15 @@ export function StaffRegistrationQueueCard({
             const isRejecting = rejectingId === reg.id
             const status: TournamentRegistrationStatus = reg.status
             const canConfirm = status === 'awaiting_confirmation' || status === 'pending_payment'
-            const canPromote = status === 'waitlisted'
+            const canPromote = status === 'waitlisted' || status === 'offered'
+            const canDecline = canConfirm || status === 'offered'
             const canRemove =
               status === 'confirmed' ||
               status === 'pending_partner' ||
               status === 'waitlisted' ||
               status === 'awaiting_confirmation' ||
-              status === 'pending_payment'
+              status === 'pending_payment' ||
+              status === 'offered'
 
             return (
               <li key={reg.id} className="p-3 space-y-2">
@@ -1133,6 +1281,11 @@ export function StaffRegistrationQueueCard({
                     {reg.status === 'pending_partner' && reg.invite_code ? (
                       <p className="text-body text-muted">Invite: {reg.invite_code}</p>
                     ) : null}
+                    {reg.status === 'offered' && reg.offer_expires_at ? (
+                      <p className="text-body text-muted">
+                        Offer ends in {timeLeftLabel(Math.max(0, new Date(reg.offer_expires_at).getTime() - Date.now()))}
+                      </p>
+                    ) : null}
                     {reg.decision_reason && reg.status === 'rejected' ? (
                       <p className="text-body text-muted">Reason: {reg.decision_reason}</p>
                     ) : null}
@@ -1148,7 +1301,7 @@ export function StaffRegistrationQueueCard({
                 {canDecide && (canConfirm || canPromote || canRemove) ? (
                   isRejecting ? (
                     <div className="space-y-2 rounded-xl border border-line bg-slate-50/70 p-2.5">
-                      <label className="label" htmlFor={`reject-reason-${reg.id}`}>Reason (optional)</label>
+                      <label className="label" htmlFor={`reject-reason-${reg.id}`}>Reason player will see (required)</label>
                       <input
                         id={`reject-reason-${reg.id}`}
                         className="input"
@@ -1162,7 +1315,14 @@ export function StaffRegistrationQueueCard({
                           type="button"
                           disabled={Boolean(busyId)}
                           aria-busy={busyId === `reject-${reg.id}`}
-                          onClick={() => void decide(reg, 'reject', rejectReason.trim() || null, 'Registration rejected.')}
+                          onClick={() => {
+                            const clean = rejectReason.trim()
+                            if (!clean) {
+                              setError('Enter a short reason before declining this payment.')
+                              return
+                            }
+                            void decide(reg, 'reject', clean, 'Registration rejected.')
+                          }}
                           className="btn-primary btn-primary-danger"
                         >
                           Confirm reject
@@ -1202,7 +1362,7 @@ export function StaffRegistrationQueueCard({
                           Promote
                         </button>
                       ) : null}
-                      {canConfirm ? (
+                      {canDecline ? (
                         <button
                           type="button"
                           disabled={Boolean(busyId)}

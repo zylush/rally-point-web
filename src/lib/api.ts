@@ -47,11 +47,14 @@ import type {
   MembershipType,
   MemberStatus,
   Notification,
+  OpenPlayRegistration,
   OpenPlaySession,
+  PendingEventPayment,
   Profile,
+  PublicOpenPlayDetail,
   Role,
+  SaveOpenPlayInput,
   ScheduleBlock,
-  SkillLevel,
   Transaction,
   TenantContext,
   Venue,
@@ -115,6 +118,7 @@ import type {
   TournamentTeamStanding,
   UpdateTournamentEventInput,
   UpdateTournamentRegistrationSettingsInput,
+  UpdateTournamentShareSettingsInput,
   UpsertTournamentTeamInput,
 } from '../types'
 import {
@@ -2055,21 +2059,48 @@ export const api = {
       })
     },
 
-    async createOpenPlay(input: {
-      title: string
-      court_id?: string
-      venue_id?: string
-      start_at: string
-      end_at: string
-      capacity: number
-      fee: number
-      skill_level: SkillLevel
-      notes?: string
-      created_by?: string
-    }) {
-      if (isDemoMode) return demoStore.createOpenPlay(input)
-      const { data: rpcData, error: rpcError } = await supabase!.rpc('create_open_play_session', {
-      p_club_id: requireActiveClubId(),
+    async listManageOpenPlays(includePast = true, venueId?: string): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.listOpenPlays(includePast, venueId)
+      const clubId = requireActiveClubId()
+      const { data, error } = await supabase!.rpc('club_manage_open_plays', {
+        p_club_id: clubId,
+        p_include_past: includePast,
+        p_venue_id: venueId ?? null,
+      })
+      if (error) throw error
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async listMemberOpenPlays(venueId?: string): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.listMemberOpenPlays(venueId)
+      const { data, error } = await supabase!.rpc('list_member_open_plays', {
+        p_venue_id: venueId ?? null,
+      })
+      if (error) throw error
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async publicOpenPlay(slug: string, openPlayId: string): Promise<PublicOpenPlayDetail | null> {
+      if (isDemoMode) return demoStore.publicOpenPlay(slug, openPlayId)
+      const { data, error } = await supabase!.rpc('get_public_open_play', {
+        p_slug: slug,
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      return data ? normalizePublicOpenPlayDetail(data as PublicOpenPlayDetail) : null
+    },
+
+    async saveOpenPlay(input: SaveOpenPlayInput, clubSlug?: string): Promise<OpenPlaySession> {
+      if (isDemoMode) {
+        const clubId = input.club_id ?? getActiveClubId() ?? undefined
+        const session = demoStore.saveOpenPlay({ ...input, club_id: clubId })
+        emitClubLiveUpdate([session.club_id, clubId, getPlatformScopeClubId(), clubSlug])
+        return session
+      }
+      const clubId = input.club_id ?? requireActiveClubId()
+      const { data, error } = await supabase!.rpc('club_manage_save_open_play', {
+        p_club_id: clubId,
+        p_open_play_id: input.id ?? null,
         p_venue_id: input.venue_id ?? null,
         p_court_id: input.court_id ?? null,
         p_title: input.title,
@@ -2079,9 +2110,144 @@ export const api = {
         p_fee: input.fee,
         p_skill_level: input.skill_level,
         p_notes: input.notes ?? null,
+        p_is_published: input.is_published ?? true,
+        p_signup_deadline: input.signup_deadline ?? null,
+        p_eligibility: input.eligibility ?? 'everyone',
+        p_platform_fee_php: input.platform_fee_php ?? 0,
+        p_waitlist_offer_minutes: input.waitlist_offer_minutes ?? 120,
       })
-      if (rpcError) throw rpcError
-      return rpcData as OpenPlaySession
+      if (error) throw error
+      const session = data ? normalizeOpenPlaySession(data as OpenPlaySession) : (data as unknown as OpenPlaySession)
+      emitClubLiveUpdate([clubId, getPlatformScopeClubId(), clubSlug])
+      return session
+    },
+
+    async createOpenPlay(input: SaveOpenPlayInput) {
+      if (isDemoMode) {
+        const session = demoStore.createOpenPlay(input)
+        emitClubLiveUpdate([session.club_id, getActiveClubId(), getPlatformScopeClubId()])
+        return session
+      }
+      return this.saveOpenPlay(input)
+    },
+
+    async joinOpenPlayLink(
+      openPlayId: string,
+      clubSlug?: string,
+    ): Promise<{ registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }> {
+      if (isDemoMode) {
+        const res = demoStore.joinOpenPlayLink(openPlayId)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_join_open_play', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      const raw = data as { registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }
+      const result = {
+        registration: normalizeOpenPlayRegistration(raw.registration),
+        detail: normalizePublicOpenPlayDetail(raw.detail),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
+
+    async claimOpenPlayOffer(
+      openPlayId: string,
+      clubSlug?: string,
+    ): Promise<{ registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }> {
+      if (isDemoMode) {
+        const res = demoStore.claimOpenPlayOffer(openPlayId)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_claim_open_play_offer', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      const raw = data as { registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }
+      const result = {
+        registration: normalizeOpenPlayRegistration(raw.registration),
+        detail: normalizePublicOpenPlayDetail(raw.detail),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
+
+    async submitOpenPlayPayment(
+      registrationId: string,
+      paymentReference: string,
+      paymentMethodId?: string | null,
+      clubSlug?: string,
+    ): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.submitOpenPlayPayment(registrationId, paymentReference, paymentMethodId)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('member_submit_open_play_payment', {
+        p_registration_id: registrationId,
+        p_payment_reference: paymentReference,
+        p_payment_method_id: paymentMethodId ?? null,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async leaveOpenPlayLink(openPlayId: string, clubSlug?: string): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.leaveOpenPlayLink(openPlayId)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('member_leave_open_play', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async decideOpenPlayRegistration(
+      registrationId: string,
+      decision: 'confirm' | 'reject',
+      reason?: string | null,
+      clubSlug?: string,
+    ): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.decideOpenPlayRegistration(registrationId, decision, reason)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('staff_decide_open_play_registration', {
+        p_registration_id: registrationId,
+        p_decision: decision,
+        p_reason: reason ?? null,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return reg
+    },
+
+    async listPendingEventPayments(venueId?: string): Promise<PendingEventPayment[]> {
+      if (isDemoMode) return demoStore.listPendingEventPayments(venueId)
+      const { data, error } = await supabase!.rpc('staff_list_pending_event_payments', {
+        p_venue_id: venueId ?? null,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as PendingEventPayment[]).map((row) => ({
+        ...row,
+        fee_amount: Number(row.fee_amount ?? 0),
+        platform_fee_php: Number(row.platform_fee_php ?? 0),
+      }))
     },
 
     async joinOpenPlay(openPlayId: string, memberId: string, userId: string) {
@@ -2163,55 +2329,14 @@ export const api = {
         p_venue_id: venueId ?? null,
       })
       if (error) throw error
-      return ((data ?? []) as OpenPlaySession[]).map((op) => ({
-        ...op,
-        fee: Number(op.fee ?? 0),
-        capacity: Number(op.capacity ?? 0),
-        seats_taken: Number(op.seats_taken ?? 0),
-      }))
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
     },
 
     async platformCreateOpenPlay(
       clubId: string,
-      input: {
-        title: string
-        court_id?: string
-        venue_id?: string
-        start_at: string
-        end_at: string
-        capacity: number
-        fee: number
-        skill_level: SkillLevel
-        notes?: string
-        created_by?: string
-      },
+      input: SaveOpenPlayInput,
     ): Promise<OpenPlaySession> {
-      if (isDemoMode) {
-        const session = demoStore.platformCreateOpenPlay(clubId, input)
-        emitClubLiveUpdate([clubId, getPlatformScopeClubId()])
-        return session
-      }
-      const { data, error } = await supabase!.rpc('club_manage_create_open_play', {
-        p_club_id: clubId,
-        p_venue_id: input.venue_id ?? null,
-        p_court_id: input.court_id ?? null,
-        p_title: input.title,
-        p_start_at: input.start_at,
-        p_end_at: input.end_at,
-        p_capacity: input.capacity,
-        p_fee: input.fee,
-        p_skill_level: input.skill_level,
-        p_notes: input.notes ?? null,
-      })
-      if (error) throw error
-      const op = data as OpenPlaySession
-      emitClubLiveUpdate([clubId, getPlatformScopeClubId()])
-      return {
-        ...op,
-        fee: Number(op.fee ?? 0),
-        capacity: Number(op.capacity ?? 0),
-        seats_taken: Number(op.seats_taken ?? 0),
-      }
+      return this.saveOpenPlay({ ...input, club_id: clubId })
     },
 
     async platformTournamentRoster(clubId: string): Promise<Member[]> {
@@ -3769,6 +3894,50 @@ export const api = {
       return result
     },
 
+    async updateTournamentShareSettings(
+      input: UpdateTournamentShareSettingsInput,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.updateTournamentShareSettings(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_update_tournament_share_settings', {
+        p_tournament_id: input.tournament_id,
+        p_is_published: input.is_published,
+        p_eligibility: input.eligibility,
+        p_platform_fee_php: input.platform_fee_php,
+        p_waitlist_offer_minutes: input.waitlist_offer_minutes,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async claimTournamentOffer(
+      registrationId: string,
+      clubSlug?: string,
+    ): Promise<TournamentRegistrationResult> {
+      if (isDemoMode) {
+        const res = demoStore.claimTournamentOffer(registrationId)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_claim_tournament_offer', {
+        p_registration_id: registrationId,
+      })
+      if (error) throw error
+      const raw = data as TournamentRegistrationResult
+      const result: TournamentRegistrationResult = {
+        registration: normalizeTournamentRegistration(raw.registration),
+        tournament: normalizeTournamentSummary(raw.tournament),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return result
+    },
+
     async pairTournamentFreeAgents(
       tournamentId: string,
       reg1Id: string,
@@ -4333,11 +4502,61 @@ function normalizeTournamentEntry(entry: TournamentEntry): TournamentEntry {
   }
 }
 
+function normalizeOpenPlayRegistration(raw: OpenPlayRegistration): OpenPlayRegistration {
+  return {
+    ...raw,
+    fee_amount: Number(raw.fee_amount ?? 0),
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
+    waitlist_position: raw.waitlist_position == null ? null : Number(raw.waitlist_position),
+  }
+}
+
+function normalizeOpenPlaySession(raw: OpenPlaySession): OpenPlaySession {
+  return {
+    ...raw,
+    fee: Number(raw.fee ?? 0),
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
+    total_fee: raw.total_fee == null ? Number(raw.fee ?? 0) + Number(raw.platform_fee_php ?? 0) : Number(raw.total_fee),
+    capacity: Number(raw.capacity ?? 0),
+    is_published: raw.is_published ?? true,
+    eligibility: raw.eligibility ?? 'everyone',
+    waitlist_offer_minutes: raw.waitlist_offer_minutes == null ? 120 : Number(raw.waitlist_offer_minutes),
+    seats_taken: Number(raw.seats_taken ?? raw.occupied_seats ?? 0),
+    confirmed_seats: Number(raw.confirmed_seats ?? 0),
+    occupied_seats: Number(raw.occupied_seats ?? raw.seats_taken ?? 0),
+    spots_left: raw.spots_left == null ? Math.max(Number(raw.capacity ?? 0) - Number(raw.occupied_seats ?? raw.seats_taken ?? 0), 0) : Number(raw.spots_left),
+    waitlist_count: Number(raw.waitlist_count ?? 0),
+    pending_payment_count: Number(raw.pending_payment_count ?? 0),
+    my_registration: raw.my_registration ? normalizeOpenPlayRegistration(raw.my_registration) : null,
+    registrations: raw.registrations ? raw.registrations.map(normalizeOpenPlayRegistration) : undefined,
+  }
+}
+
+function normalizePublicOpenPlayDetail(raw: PublicOpenPlayDetail): PublicOpenPlayDetail {
+  return {
+    club: raw.club,
+    venue: raw.venue ?? null,
+    session: normalizeOpenPlaySession(raw.session),
+    my_registration: raw.my_registration ? normalizeOpenPlayRegistration(raw.my_registration) : null,
+    payment_methods: (raw.payment_methods ?? []).map((pm) => {
+      const row = pm as CheckoutPaymentMethod & { qr_path?: string | null }
+      return {
+        id: row.id,
+        label: row.label,
+        account_name: row.account_name ?? null,
+        account_number: row.account_number ?? null,
+        qr_url: row.qr_url ?? (row.qr_path ? photoUrl(row.qr_path) : null),
+      }
+    }),
+  }
+}
+
 function normalizeTournamentRegistration(raw: TournamentRegistration): TournamentRegistration {
   return {
     ...raw,
     is_free_agent: Boolean(raw.is_free_agent),
     fee_amount: Number(raw.fee_amount ?? 0),
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
     waitlist_position: raw.waitlist_position == null ? null : Number(raw.waitlist_position),
   }
 }
@@ -4352,6 +4571,10 @@ function normalizeTournamentSummary(raw: TournamentSummary): TournamentSummary {
     has_third_place: Boolean(raw.has_third_place),
     swiss_rounds: raw.swiss_rounds == null ? null : Number(raw.swiss_rounds),
     kotc_win_streak_cap: raw.kotc_win_streak_cap == null ? null : Number(raw.kotc_win_streak_cap),
+    is_published: raw.is_published ?? true,
+    eligibility: raw.eligibility ?? 'everyone',
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
+    waitlist_offer_minutes: raw.waitlist_offer_minutes == null ? 120 : Number(raw.waitlist_offer_minutes),
     registration_open: Boolean(raw.registration_open),
     max_entries: raw.max_entries == null ? null : Number(raw.max_entries),
     entry_fee_php: Number(raw.entry_fee_php ?? 0),
@@ -4359,6 +4582,8 @@ function normalizeTournamentSummary(raw: TournamentSummary): TournamentSummary {
     waitlist_enabled: raw.waitlist_enabled !== false,
     allow_free_agents: raw.allow_free_agents !== false,
     confirmed_slots: Number(raw.confirmed_slots ?? 0),
+    occupied_slots: raw.occupied_slots == null ? Number(raw.confirmed_slots ?? 0) : Number(raw.occupied_slots),
+    spots_left: raw.spots_left == null ? (raw.max_entries == null ? null : Math.max(Number(raw.max_entries) - Number(raw.occupied_slots ?? raw.confirmed_slots ?? 0), 0)) : Number(raw.spots_left),
     waitlist_count: Number(raw.waitlist_count ?? 0),
     pending_payment_count: Number(raw.pending_payment_count ?? 0),
     free_agent_count: Number(raw.free_agent_count ?? 0),

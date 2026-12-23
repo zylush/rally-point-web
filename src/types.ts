@@ -1083,9 +1083,70 @@ export interface DashboardStats {
 }
 
 
+export type EventEligibility = 'everyone' | 'members_only'
+export type OpenPlayRegistrationStatus =
+  | 'holding'
+  | 'awaiting_confirmation'
+  | 'confirmed'
+  | 'waitlisted'
+  | 'offered'
+  | 'rejected'
+  | 'expired'
+  | 'cancelled'
+
+/** Minutes a player has to pay for an event spot before it is released. */
+export const EVENT_HOLD_MINUTES = 15
+
+/** Default minutes a waitlisted player has to claim an offered spot (2 hours). */
+export const DEFAULT_WAITLIST_OFFER_MINUTES = 120
+
+/** Itemized event fee breakdown shown before joining and during payment. */
+export interface EventFeeBreakdown {
+  eventFee: number
+  platformFee: number
+  total: number
+}
+
+export function quoteEventFees(eventFee: number, platformFee = 0): EventFeeBreakdown {
+  const safeEvent = Number.isFinite(eventFee) && eventFee > 0 ? Math.round((eventFee + Number.EPSILON) * 100) / 100 : 0
+  const safePlatform = Number.isFinite(platformFee) && platformFee > 0 ? Math.round((platformFee + Number.EPSILON) * 100) / 100 : 0
+  return {
+    eventFee: safeEvent,
+    platformFee: safePlatform,
+    total: Math.round((safeEvent + safePlatform + Number.EPSILON) * 100) / 100,
+  }
+}
+
+export interface OpenPlayRegistration {
+  id: string
+  club_id: string
+  venue_id?: string | null
+  open_play_id: string
+  member_id: string
+  /** Populated only on staff/admin/superadmin management views. Never returned publicly. */
+  member_name?: string
+  member_code?: string
+  status: OpenPlayRegistrationStatus
+  fee_amount: number
+  platform_fee_php: number
+  hold_expires_at?: string | null
+  offer_expires_at?: string | null
+  payment_method_id?: string | null
+  payment_reference?: string | null
+  payment_submitted_at?: string | null
+  confirm_by?: string | null
+  confirmed_at?: string | null
+  decision_reason?: string | null
+  transaction_id?: string | null
+  waitlist_position?: number | null
+  created_at: string
+  updated_at?: string
+}
+
 export interface OpenPlaySession {
   id: string
   club_id?: string
+  club_slug?: string
   venue_id?: string
   title: string
   court_id?: string | null
@@ -1093,14 +1154,81 @@ export interface OpenPlaySession {
   end_at: string
   capacity: number
   fee: number
+  platform_fee_php?: number
+  total_fee?: number
   skill_level: SkillLevel
   status: OpenPlayStatus
   notes?: string | null
+  is_published?: boolean
+  signup_deadline?: string | null
+  eligibility?: EventEligibility
+  waitlist_offer_minutes?: number
+  signup_open?: boolean
   created_by?: string | null
   created_at: string
   court?: Court
   signups?: OpenPlaySignup[]
+  registrations?: OpenPlayRegistration[]
+  my_registration?: OpenPlayRegistration | null
   seats_taken?: number
+  confirmed_seats?: number
+  occupied_seats?: number
+  spots_left?: number
+  waitlist_count?: number
+  pending_payment_count?: number
+}
+
+export interface PublicOpenPlayVenue {
+  id: string
+  name: string
+  address?: string | null
+  city?: string | null
+  latitude?: number | null
+  longitude?: number | null
+}
+
+export interface PublicOpenPlayDetail {
+  club: PublicClub
+  venue: PublicOpenPlayVenue | null
+  session: OpenPlaySession
+  my_registration: OpenPlayRegistration | null
+  payment_methods: CheckoutPaymentMethod[]
+}
+
+export interface SaveOpenPlayInput {
+  id?: string | null
+  club_id?: string
+  venue_id?: string | null
+  court_id?: string | null
+  title: string
+  start_at: string
+  end_at: string
+  capacity: number
+  fee: number
+  skill_level: SkillLevel
+  notes?: string | null
+  is_published?: boolean
+  signup_deadline?: string | null
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
+  created_by?: string
+}
+
+export interface PendingEventPayment {
+  kind: 'open_play' | 'tournament'
+  registration_id: string
+  event_id: string
+  event_title: string
+  venue_id?: string | null
+  starts_at?: string | null
+  member_name: string
+  member_code: string
+  fee_amount: number
+  platform_fee_php: number
+  payment_reference: string | null
+  payment_submitted_at: string | null
+  confirm_by: string | null
 }
 
 export interface OpenPlaySignup {
@@ -1263,7 +1391,9 @@ export type TournamentRegistrationStatus =
   | 'awaiting_confirmation'
   | 'confirmed'
   | 'waitlisted'
+  | 'offered'
   | 'rejected'
+  | 'expired'
   | 'cancelled'
 export type TournamentRegistrationMode = 'solo' | 'create_invite' | 'partner_code' | 'free_agent'
 export type TournamentRegistrationDecision = 'confirm' | 'promote' | 'reject'
@@ -1286,6 +1416,10 @@ export interface TournamentRegistration {
   invite_code?: string | null
   status: TournamentRegistrationStatus
   fee_amount: number
+  platform_fee_php?: number
+  hold_expires_at?: string | null
+  offer_expires_at?: string | null
+  confirm_by?: string | null
   payment_method_id?: string | null
   payment_reference?: string | null
   payment_submitted_at?: string | null
@@ -1436,6 +1570,10 @@ export interface TournamentSummary {
   has_third_place?: boolean
   swiss_rounds?: number | null
   kotc_win_streak_cap?: number | null
+  is_published?: boolean
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
   registration_open?: boolean
   registration_opens_at?: string | null
   registration_closes_at?: string | null
@@ -1445,6 +1583,8 @@ export interface TournamentSummary {
   waitlist_enabled?: boolean
   allow_free_agents?: boolean
   confirmed_slots?: number
+  occupied_slots?: number
+  spots_left?: number | null
   waitlist_count?: number
   pending_payment_count?: number
   free_agent_count?: number
@@ -1564,6 +1704,18 @@ export interface CreateTournamentEventDivisionInput {
   fee_mode?: TournamentFeeMode
   waitlist_enabled?: boolean
   allow_free_agents?: boolean
+  is_published?: boolean
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
+}
+
+export interface UpdateTournamentShareSettingsInput {
+  tournament_id: string
+  is_published: boolean
+  eligibility: EventEligibility
+  platform_fee_php: number
+  waitlist_offer_minutes: number
 }
 
 export interface UpdateTournamentRegistrationSettingsInput {
@@ -1576,6 +1728,10 @@ export interface UpdateTournamentRegistrationSettingsInput {
   fee_mode?: TournamentFeeMode
   waitlist_enabled?: boolean
   allow_free_agents?: boolean
+  is_published?: boolean
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
 }
 
 export interface RegisterForTournamentInput {

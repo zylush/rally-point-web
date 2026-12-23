@@ -46,14 +46,16 @@ export function registrationStatusMeta(
       ? { label: 'Free agent — waiting to be paired', className: 'pill-brand' }
       : { label: 'Waiting for partner', className: 'pill-brand' }
   }
-  if (reg.status === 'pending_payment') return { label: 'Waiting for payment', className: 'pill-warn' }
+  if (reg.status === 'pending_payment') return { label: 'Place held — pay now', className: 'pill-warn' }
   if (reg.status === 'awaiting_confirmation') return { label: 'Payment sent — waiting for club', className: 'pill-brand' }
+  if (reg.status === 'offered') return { label: 'Place offered — claim now', className: 'pill-brand' }
   if (reg.status === 'waitlisted') {
     return {
       label: `Waitlist #${reg.waitlist_position ?? 1}`,
       className: 'pill-warn',
     }
   }
+  if (reg.status === 'expired') return { label: 'Time ran out', className: 'bg-slate-200 text-slate-800' }
   if (reg.status === 'rejected') return { label: 'Declined', className: 'pill-warn' }
   return { label: 'Cancelled', className: 'bg-slate-200 text-slate-800' }
 }

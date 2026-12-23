@@ -674,8 +674,9 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
       fee: 200,
       skill_level: 'all',
     })
-    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_create_open_play', {
+    expect(live.rpc).toHaveBeenLastCalledWith('club_manage_save_open_play', {
       p_club_id: 'club-davao',
+      p_open_play_id: null,
       p_venue_id: 'v-davao',
       p_court_id: 'c-davao-1',
       p_title: 'Friday Open Play',
@@ -685,6 +686,11 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
       p_fee: 200,
       p_skill_level: 'all',
       p_notes: null,
+      p_is_published: true,
+      p_signup_deadline: null,
+      p_eligibility: 'everyone',
+      p_platform_fee_php: 0,
+      p_waitlist_offer_minutes: 120,
     })
     expect(createdOp.id).toBe('op-2')
 
@@ -695,5 +701,58 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
     const rosterRows = await api.platformTournamentRoster('club-davao')
     expect(live.rpc).toHaveBeenLastCalledWith('club_manage_tournament_roster', { p_club_id: 'club-davao' })
     expect(rosterRows[0]).toMatchObject({ id: 'm-1', email: null, phone: null })
+  })
+
+  it('calls new open play share-link, payment, and tournament share-settings RPCs', async () => {
+    const sampleOp = { id: 'op-9', club_id: 'club-1', title: 'Mixer', fee: '200', platform_fee_php: '15', capacity: '8', seats_taken: '1', occupied_seats: '1' }
+    const sampleReg = { id: 'opr-1', club_id: 'club-1', open_play_id: 'op-9', member_id: 'm-1', status: 'holding', fee_amount: '215', platform_fee_php: '15', created_at: '2026-12-20T00:00:00Z' }
+    const samplePub = { club: { id: 'club-1', slug: 'gensan', name: 'Gensan' }, venue: null, session: sampleOp, my_registration: sampleReg, payment_methods: [] }
+
+    live.rpc.mockResolvedValueOnce({ data: samplePub, error: null })
+    const pub = await api.publicOpenPlay('gensan', 'op-9')
+    expect(live.rpc).toHaveBeenLastCalledWith('get_public_open_play', { p_slug: 'gensan', p_open_play_id: 'op-9' })
+    expect(pub?.session.platform_fee_php).toBe(15)
+
+    live.rpc.mockResolvedValueOnce({ data: [sampleOp], error: null })
+    await api.listMemberOpenPlays('v-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('list_member_open_plays', { p_venue_id: 'v-1' })
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: sampleReg, detail: samplePub }, error: null })
+    await api.joinOpenPlayLink('op-9', 'gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_join_open_play', { p_open_play_id: 'op-9' })
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: sampleReg, detail: samplePub }, error: null })
+    await api.claimOpenPlayOffer('op-9', 'gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_claim_open_play_offer', { p_open_play_id: 'op-9' })
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: sampleReg, detail: samplePub }, error: null })
+    await api.submitOpenPlayPayment('opr-1', 'GCASH-1', null, 'gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_submit_open_play_payment', { p_registration_id: 'opr-1', p_payment_reference: 'GCASH-1', p_payment_method_id: null })
+
+    live.rpc.mockResolvedValueOnce({ data: sampleReg, error: null })
+    await api.leaveOpenPlayLink('op-9', 'gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_leave_open_play', { p_open_play_id: 'op-9' })
+
+    live.rpc.mockResolvedValueOnce({ data: sampleReg, error: null })
+    await api.decideOpenPlayRegistration('opr-1', 'confirm', null, 'gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_decide_open_play_registration', { p_registration_id: 'opr-1', p_decision: 'confirm', p_reason: null })
+
+    live.rpc.mockResolvedValueOnce({ data: [], error: null })
+    await api.listPendingEventPayments('v-1')
+    expect(live.rpc).toHaveBeenLastCalledWith('staff_list_pending_event_payments', { p_venue_id: 'v-1' })
+
+    live.rpc.mockResolvedValueOnce({ data: sampleDetail, error: null })
+    await api.updateTournamentShareSettings({ tournament_id: 'tour-1', is_published: true, eligibility: 'members_only', platform_fee_php: 20, waitlist_offer_minutes: 60 }, 'gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('admin_update_tournament_share_settings', {
+      p_tournament_id: 'tour-1',
+      p_is_published: true,
+      p_eligibility: 'members_only',
+      p_platform_fee_php: 20,
+      p_waitlist_offer_minutes: 60,
+    })
+
+    live.rpc.mockResolvedValueOnce({ data: { registration: { id: 'reg-1', tournament_id: 'tour-1', club_id: 'club-1', fee_amount: '320', platform_fee_php: '20', status: 'pending_payment' }, tournament: sampleSummary }, error: null })
+    await api.claimTournamentOffer('reg-1', 'gensan')
+    expect(live.rpc).toHaveBeenLastCalledWith('member_claim_tournament_offer', { p_registration_id: 'reg-1' })
   })
 })

@@ -8,6 +8,7 @@ import type {
   CreateTournamentEventDivisionInput,
   CreateTournamentEventInput,
   CreateTournamentInput,
+  EventEligibility,
   Member,
   TournamentFeeMode,
   TournamentFormat,
@@ -15,6 +16,7 @@ import type {
   TournamentTeamMode,
   Venue,
 } from '../types'
+import { DEFAULT_WAITLIST_OFFER_MINUTES } from '../types'
 
 interface CreateTournamentModalProps {
   open: boolean
@@ -43,6 +45,10 @@ interface DivisionDraft {
   entry_fee_php: string
   waitlist_enabled: boolean
   allow_free_agents: boolean
+  is_published: boolean
+  eligibility: EventEligibility
+  platform_fee_php: string
+  waitlist_offer_minutes: number
 }
 
 const FORMAT_OPTIONS: {
@@ -116,6 +122,10 @@ function makeDefaultDivisions(): DivisionDraft[] {
       entry_fee_php: '0',
       waitlist_enabled: true,
       allow_free_agents: true,
+      is_published: true,
+      eligibility: 'everyone',
+      platform_fee_php: '0',
+      waitlist_offer_minutes: DEFAULT_WAITLIST_OFFER_MINUTES,
     },
     {
       key: 'div-2',
@@ -136,6 +146,10 @@ function makeDefaultDivisions(): DivisionDraft[] {
       entry_fee_php: '0',
       waitlist_enabled: true,
       allow_free_agents: true,
+      is_published: true,
+      eligibility: 'everyone',
+      platform_fee_php: '0',
+      waitlist_offer_minutes: DEFAULT_WAITLIST_OFFER_MINUTES,
     },
   ]
 }
@@ -317,6 +331,10 @@ export function CreateTournamentModal({
         entry_fee_php: '0',
         waitlist_enabled: true,
         allow_free_agents: true,
+        is_published: true,
+        eligibility: 'everyone',
+        platform_fee_php: '0',
+        waitlist_offer_minutes: DEFAULT_WAITLIST_OFFER_MINUTES,
       },
     ])
   }
@@ -428,6 +446,14 @@ export function CreateTournamentModal({
         }
         entry.waitlist_enabled = div.waitlist_enabled
         entry.allow_free_agents = div.allow_free_agents
+        entry.is_published = div.is_published
+        entry.eligibility = div.eligibility
+        const platNum = Number(div.platform_fee_php.trim() || '0')
+        if (Number.isNaN(platNum) || platNum < 0 || platNum > 10000) {
+          throw new Error(`${label} platform fee must be between 0 and 10,000 PHP.`)
+        }
+        entry.platform_fee_php = platNum
+        entry.waitlist_offer_minutes = div.waitlist_offer_minutes
       }
       parsedDivisions.push(entry)
     }
@@ -1126,7 +1152,59 @@ export function CreateTournamentModal({
                               />
                             </div>
                           ) : null}
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div>
+                              <label className="label" htmlFor={`div-eligibility-${div.key}`}>Who may join</label>
+                              <select
+                                id={`div-eligibility-${div.key}`}
+                                className="input"
+                                value={div.eligibility}
+                                onChange={(e) => updateDivision(div.key, { eligibility: e.target.value as EventEligibility })}
+                              >
+                                <option value="everyone">Anyone (non-members welcome)</option>
+                                <option value="members_only">Club members only</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="label" htmlFor={`div-offer-mins-${div.key}`}>Waitlist offer time</label>
+                              <select
+                                id={`div-offer-mins-${div.key}`}
+                                className="input"
+                                value={div.waitlist_offer_minutes}
+                                onChange={(e) => updateDivision(div.key, { waitlist_offer_minutes: Number(e.target.value) })}
+                              >
+                                <option value={30}>30 minutes</option>
+                                <option value={60}>1 hour</option>
+                                <option value={120}>2 hours</option>
+                                <option value={240}>4 hours</option>
+                                <option value={720}>12 hours</option>
+                                <option value={1440}>24 hours</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div>
+                            <label className="label" htmlFor={`div-plat-fee-${div.key}`}>Platform fee (PHP)</label>
+                            <input
+                              id={`div-plat-fee-${div.key}`}
+                              type="number"
+                              min={0}
+                              max={10000}
+                              step="1"
+                              className="input"
+                              value={div.platform_fee_php}
+                              onChange={(e) => updateDivision(div.key, { platform_fee_php: e.target.value })}
+                            />
+                          </div>
                           <div className="flex flex-wrap gap-x-4 gap-y-1">
+                            <label className="flex items-center gap-2 min-h-12 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={div.is_published}
+                                onChange={(e) => updateDivision(div.key, { is_published: e.target.checked })}
+                                className="h-5 w-5 rounded border-field accent-brand-700"
+                              />
+                              <span className="text-body font-medium text-ink">Publish share link</span>
+                            </label>
                             <label className="flex items-center gap-2 min-h-12 cursor-pointer">
                               <input
                                 type="checkbox"

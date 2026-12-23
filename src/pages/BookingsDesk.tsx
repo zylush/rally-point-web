@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { EventPaymentConfirmations } from '../components/EventPaymentConfirmations'
 import { ManageBookings } from '../components/ManageBookings'
 import { MembershipRequests } from '../components/MembershipRequests'
 import { PaymentConfirmations } from '../components/PaymentConfirmations'
@@ -158,6 +159,12 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
             key={`${role}:${venueId}`}
             venueId={venueId}
             onDecided={() => setSelection((current) => current?.role === role ? { ...current, requestId: current.requestId + 1 } : current)}
+          />
+        ) : null}
+        {currentSelection && venueId ? (
+          <EventPaymentConfirmations
+            key={`events:${role}:${venueId}`}
+            venueId={venueId}
           />
         ) : null}
         {/* Club-wide, not per venue: players ask the club for a membership, and the desk approves once they have paid. */}

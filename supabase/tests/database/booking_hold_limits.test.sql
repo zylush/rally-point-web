@@ -45,13 +45,13 @@ select set_config('test.member1', (select m.id::text from public.members m
 -- ---------------------------------------------------------------------------
 select extensions.ok(
   (select p.prosecdef and 'search_path=""' = any(coalesce(p.proconfig, '{}')) and pg_get_userbyid(p.proowner) = 'postgres'
-   from pg_proc p where p.oid = 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)'::regprocedure),
+   from pg_proc p where p.oid = 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)'::regprocedure),
   'hold_court_booking stays a definer function with an empty search path, owned by postgres');
 select extensions.ok(
-  has_function_privilege('authenticated', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)', 'EXECUTE')
-  and not has_function_privilege('public', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)', 'EXECUTE')
-  and not has_function_privilege('service_role', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)', 'EXECUTE'),
+  has_function_privilege('authenticated', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)', 'EXECUTE')
+  and not has_function_privilege('public', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)', 'EXECUTE')
+  and not has_function_privilege('service_role', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)', 'EXECUTE'),
   'hold_court_booking is still for signed-in callers only');
 
 -- A desk booking for user 1, made the desk's way. create_unpaid_desk_booking is paused for API

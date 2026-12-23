@@ -6,12 +6,15 @@ import { paymentConfig } from './payments'
 import type {
   AdminClubProfile,
   Booking,
+  BookingAddonItem,
+  BookingAddonSelection,
   AccountInput,
   CheckIn,
   CheckInResult,
   CheckoutPaymentMethod,
   Club,
   ClubAddon,
+  ClubAddonAvailability,
   ClubAddonInput,
   ClubCoach,
   ClubCoachInput,
@@ -44,11 +47,14 @@ import type {
   MembershipType,
   MemberStatus,
   Notification,
+  OpenPlayRegistration,
   OpenPlaySession,
+  PendingEventPayment,
   Profile,
+  PublicOpenPlayDetail,
   Role,
+  SaveOpenPlayInput,
   ScheduleBlock,
-  SkillLevel,
   Transaction,
   TenantContext,
   Venue,
@@ -112,6 +118,7 @@ import type {
   TournamentTeamStanding,
   UpdateTournamentEventInput,
   UpdateTournamentRegistrationSettingsInput,
+  UpdateTournamentShareSettingsInput,
   UpsertTournamentTeamInput,
 } from '../types'
 import {
@@ -130,10 +137,27 @@ import { MEMBER_PHOTO_BUCKET, PHOTO_BUCKET, memberPhotoUrl, photoUrl, shrinkPhot
 import { emptyClubProfile, normalizeProfile } from './clubProfile'
 import { DEFAULT_CLUB_SLUG } from './tenant'
 import type { BookingStatus, TxType } from '../types'
-import { analyticsWindow, buildClubAnalytics, buildPlatformAnalytics, phDay, rangeInstants } from './analytics'
-import type { AnalyticsPeriod, ClubAnalytics, ClubTotals, DayRange, PlatformAnalytics, PlatformTotals } from './analytics'
+import {
+  analyticsWindowForSelection,
+  buildClubAnalytics,
+  buildPlatformAnalytics,
+  normalizeSelection,
+  phDay,
+  rangeInstants,
+  validateCustomRange,
+} from './analytics'
+import type {
+  AnalyticsPeriod,
+  AnalyticsPeriodKind,
+  AnalyticsSelection,
+  ClubAnalytics,
+  ClubTotals,
+  DayRange,
+  PlatformAnalytics,
+  PlatformTotals,
+} from './analytics'
 
-export type { AnalyticsPeriod, ClubAnalytics, PlatformAnalytics } from './analytics'
+export type { AnalyticsPeriod, AnalyticsSelection, ClubAnalytics, PlatformAnalytics } from './analytics'
 
 /** A commission line as a club admin may read it for the dashboard. */
 export interface ClubCommissionLine {
@@ -358,7 +382,12 @@ type StoredPaymentMethod = Omit<ClubPaymentMethod, 'qr_url'>
 type StoredGalleryPhoto = Omit<ClubGalleryPhoto, 'url'>
 
 function toAddon(row: ClubAddon): ClubAddon {
-  return { ...row, price: Number(row.price) }
+  return {
+    ...row,
+    price: Number(row.price),
+    online_bookable: Boolean(row.online_bookable),
+    stock_limit: row.stock_limit == null ? null : Number(row.stock_limit),
+  }
 }
 
 function toCoach(row: StoredCoach): ClubCoach {
@@ -601,6 +630,39 @@ export const api = {
    * database finds the caller's own player record in the active club, so `member_id` and
    * `user_id` are not sent.
    */
+  /** Online-bookable add-ons with current prices and rental stock remaining for a booking window. */
+  async clubAddonAvailability(opts: {
+    clubId?: string
+    venueId: string
+    dateYmd: string
+    startHour: number
+    hours: number
+  }): Promise<ClubAddonAvailability[]> {
+    if (isDemoMode) return demoStore.clubAddonAvailability(opts)
+    const clubId = opts.clubId ?? requireActiveClubId()
+    const { data, error } = await supabase!.rpc('club_addon_availability', {
+      p_club_id: clubId,
+      p_venue_id: opts.venueId,
+      p_date: opts.dateYmd,
+      p_start_hour: opts.startHour,
+      p_hours: opts.hours,
+    })
+    if (error) {
+      if (isMissingFunction(error)) return []
+      throw checkoutError(error)
+    }
+    return ((data ?? []) as ClubAddonAvailability[]).map((row) => ({
+      addon_id: String(row.addon_id),
+      name: String(row.name),
+      description: row.description ?? null,
+      price: Number(row.price),
+      unit: row.unit,
+      stock_limit: row.stock_limit == null ? null : Number(row.stock_limit),
+      reserved_quantity: Number(row.reserved_quantity ?? 0),
+      available_stock: row.available_stock == null ? null : Number(row.available_stock),
+    }))
+  },
+
   async createBooking(opts: {
     court_id: string
     venue_id?: string
@@ -609,6 +671,7 @@ export const api = {
     startHour: number
     hours: number
     user_id: string
+    addons?: BookingAddonSelection[]
   }): Promise<Booking> {
     if (isDemoMode) return demoStore.createBooking({ ...opts, checkoutHold: true })
     const clubId = requireActiveClubId()
@@ -621,16 +684,29 @@ export const api = {
       .maybeSingle()
     if (courtError) throw checkoutError(courtError)
     if (!court) throw new Error('Court not found')
-    const { data, error } = await supabase!.rpc('hold_court_booking', {
+    const chosenAddons = (opts.addons ?? []).filter((a) => a.quantity > 0)
+    const rpcArgs: Record<string, unknown> = {
       p_club_id: clubId,
       p_venue_id: opts.venue_id ?? court.venue_id,
       p_court_id: opts.court_id,
       p_date: opts.dateYmd,
       p_start_hour: opts.startHour,
       p_hours: opts.hours,
-    })
+    }
+    if (chosenAddons.length > 0) rpcArgs.p_addons = chosenAddons
+    const { data, error } = await supabase!.rpc('hold_court_booking', rpcArgs)
     if (error) throw checkoutError(error)
-    return { ...bookingRow(data), court: court as Court }
+    const held = { ...bookingRow(data), court: court as Court }
+    if (chosenAddons.length > 0) {
+      const { data: addonRows } = await supabase!
+        .from('booking_addons')
+        .select('*')
+        .eq('booking_id', held.id)
+      if (Array.isArray(addonRows) && addonRows.length > 0) {
+        held.addons = normalizeAddonItems(addonRows)
+      }
+    }
+    return held
   },
 
   /** Releases an unpaid checkout's hours (Back, or the time to pay ran out). Refused once a payment was sent. */
@@ -658,7 +734,7 @@ export const api = {
     if (isDemoMode) return demoStore.myBooking(bookingId)
     const { data, error } = await supabase!
       .from('bookings')
-      .select('*, court:courts!bookings_court_id_fkey(*)')
+      .select('*, court:courts!bookings_court_id_fkey(*), booking_addons(*)')
       .eq('club_id', requireActiveClubId())
       .eq('id', bookingId)
       .maybeSingle()
@@ -705,7 +781,7 @@ export const api = {
     const readPage = async (first: number) => {
       let query = supabase!
         .from('bookings')
-        .select('*, court:courts!bookings_court_id_fkey(*)')
+        .select('*, court:courts!bookings_court_id_fkey(*), booking_addons(*)')
         .eq('club_id', clubId)
         .eq('status', 'pending_payment')
         .not('payment_submitted_at', 'is', null)
@@ -788,7 +864,7 @@ export const api = {
     for (;;) {
       let query = supabase!
         .from('bookings')
-        .select('*, court:courts!bookings_court_id_fkey(*)', { count: 'exact' })
+        .select('*, court:courts!bookings_court_id_fkey(*), booking_addons(*)', { count: 'exact' })
         .eq('club_id', clubId)
         .eq('member_id', memberId)
         .order('start_at', { ascending: false })
@@ -936,25 +1012,43 @@ export const api = {
    * before them. Uses the server summary when the database has it; otherwise (and in the
    * demo) adds the figures up in the browser from rows a club admin can already read.
    */
-  async clubAnalytics(days: AnalyticsPeriod): Promise<ClubAnalytics> {
+  async clubAnalytics(input: AnalyticsSelection | AnalyticsPeriod): Promise<ClubAnalytics> {
+    const selection = normalizeSelection(input)
+    if (selection.kind === 'custom') {
+      const problem = validateCustomRange(selection.from, selection.to)
+      if (problem) throw new Error(problem)
+    }
     if (!isDemoMode) {
-      const { data, error } = await supabase!.rpc('admin_club_analytics', { p_club_id: requireActiveClubId(), p_days: days })
+      const clubId = requireActiveClubId()
+      const rpcParams: Record<string, unknown> = { p_club_id: clubId, p_period: selection.kind }
+      if (selection.kind === 'custom') {
+        rpcParams.p_from = selection.from
+        rpcParams.p_to = selection.to
+      }
+      const { data, error } = await supabase!.rpc('admin_club_analytics', rpcParams)
       if (!error && data) return normalizeClubAnalytics(Array.isArray(data) ? data[0] : data)
       if (error && !isUnavailableFunction(error)) throw error
     }
     const now = new Date()
-    const window = analyticsWindow(days, now)
+    const window = analyticsWindowForSelection(selection, now)
     const from = rangeInstants(window.previous).from
     const to = rangeInstants(window.current).to
+    let commissionsUnavailable = false
     const [transactions, bookings, members, courts, venues, commissions] = await Promise.all([
       api.transactionsBetween(from, to),
       api.bookingsBetween(from, to),
       api.memberRoster(),
       api.listCourts(),
       api.listAllVenues(),
-      api.myClubCommission(from, to).catch(() => [] as ClubCommissionLine[]),
+      api.myClubCommission(from, to).catch(() => {
+        commissionsUnavailable = true
+        return [] as ClubCommissionLine[]
+      }),
     ])
-    return buildClubAnalytics({ window, transactions, bookings, members, courts, venues, commissions, now })
+    const incompleteNotes = commissionsUnavailable
+      ? ['Platform fee records could not be loaded, so platform fee figures may be incomplete.']
+      : undefined
+    return buildClubAnalytics({ window, transactions, bookings, members, courts, venues, commissions, incompleteNotes, now })
   },
 
   paymentMethods() {
@@ -1051,7 +1145,10 @@ export const api = {
     return (data ?? []).map((r) => ({
       ...r,
       amount: Number(r.amount),
+      ...(r.court_amount != null ? { court_amount: Number(r.court_amount) } : {}),
+      ...(r.addons_amount != null ? { addons_amount: Number(r.addons_amount) } : {}),
       ...(r.service_fee != null ? { service_fee: Number(r.service_fee) } : {}),
+      ...(Array.isArray(r.addon_items) ? { addon_items: normalizeAddonItems(r.addon_items) } : {}),
       member: roster.find((member) => member.id === r.member_id),
     })) as Transaction[]
   },
@@ -1371,6 +1468,8 @@ export const api = {
       p_price: input.price,
       p_unit: input.unit,
       p_is_active: input.is_active,
+      p_online_bookable: Boolean(input.online_bookable),
+      p_stock_limit: input.stock_limit ?? null,
     })
     if (error) throw error
     return toAddon(data as ClubAddon)
@@ -1960,21 +2059,48 @@ export const api = {
       })
     },
 
-    async createOpenPlay(input: {
-      title: string
-      court_id?: string
-      venue_id?: string
-      start_at: string
-      end_at: string
-      capacity: number
-      fee: number
-      skill_level: SkillLevel
-      notes?: string
-      created_by?: string
-    }) {
-      if (isDemoMode) return demoStore.createOpenPlay(input)
-      const { data: rpcData, error: rpcError } = await supabase!.rpc('create_open_play_session', {
-      p_club_id: requireActiveClubId(),
+    async listManageOpenPlays(includePast = true, venueId?: string): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.listOpenPlays(includePast, venueId)
+      const clubId = requireActiveClubId()
+      const { data, error } = await supabase!.rpc('club_manage_open_plays', {
+        p_club_id: clubId,
+        p_include_past: includePast,
+        p_venue_id: venueId ?? null,
+      })
+      if (error) throw error
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async listMemberOpenPlays(venueId?: string): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.listMemberOpenPlays(venueId)
+      const { data, error } = await supabase!.rpc('list_member_open_plays', {
+        p_venue_id: venueId ?? null,
+      })
+      if (error) throw error
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async publicOpenPlay(slug: string, openPlayId: string): Promise<PublicOpenPlayDetail | null> {
+      if (isDemoMode) return demoStore.publicOpenPlay(slug, openPlayId)
+      const { data, error } = await supabase!.rpc('get_public_open_play', {
+        p_slug: slug,
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      return data ? normalizePublicOpenPlayDetail(data as PublicOpenPlayDetail) : null
+    },
+
+    async saveOpenPlay(input: SaveOpenPlayInput, clubSlug?: string): Promise<OpenPlaySession> {
+      if (isDemoMode) {
+        const clubId = input.club_id ?? getActiveClubId() ?? undefined
+        const session = demoStore.saveOpenPlay({ ...input, club_id: clubId })
+        emitClubLiveUpdate([session.club_id, clubId, getPlatformScopeClubId(), clubSlug])
+        return session
+      }
+      const clubId = input.club_id ?? requireActiveClubId()
+      const { data, error } = await supabase!.rpc('club_manage_save_open_play', {
+        p_club_id: clubId,
+        p_open_play_id: input.id ?? null,
         p_venue_id: input.venue_id ?? null,
         p_court_id: input.court_id ?? null,
         p_title: input.title,
@@ -1984,9 +2110,144 @@ export const api = {
         p_fee: input.fee,
         p_skill_level: input.skill_level,
         p_notes: input.notes ?? null,
+        p_is_published: input.is_published ?? true,
+        p_signup_deadline: input.signup_deadline ?? null,
+        p_eligibility: input.eligibility ?? 'everyone',
+        p_platform_fee_php: input.platform_fee_php ?? 0,
+        p_waitlist_offer_minutes: input.waitlist_offer_minutes ?? 120,
       })
-      if (rpcError) throw rpcError
-      return rpcData as OpenPlaySession
+      if (error) throw error
+      const session = data ? normalizeOpenPlaySession(data as OpenPlaySession) : (data as unknown as OpenPlaySession)
+      emitClubLiveUpdate([clubId, getPlatformScopeClubId(), clubSlug])
+      return session
+    },
+
+    async createOpenPlay(input: SaveOpenPlayInput) {
+      if (isDemoMode) {
+        const session = demoStore.createOpenPlay(input)
+        emitClubLiveUpdate([session.club_id, getActiveClubId(), getPlatformScopeClubId()])
+        return session
+      }
+      return this.saveOpenPlay(input)
+    },
+
+    async joinOpenPlayLink(
+      openPlayId: string,
+      clubSlug?: string,
+    ): Promise<{ registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }> {
+      if (isDemoMode) {
+        const res = demoStore.joinOpenPlayLink(openPlayId)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_join_open_play', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      const raw = data as { registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }
+      const result = {
+        registration: normalizeOpenPlayRegistration(raw.registration),
+        detail: normalizePublicOpenPlayDetail(raw.detail),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
+
+    async claimOpenPlayOffer(
+      openPlayId: string,
+      clubSlug?: string,
+    ): Promise<{ registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }> {
+      if (isDemoMode) {
+        const res = demoStore.claimOpenPlayOffer(openPlayId)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_claim_open_play_offer', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      const raw = data as { registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }
+      const result = {
+        registration: normalizeOpenPlayRegistration(raw.registration),
+        detail: normalizePublicOpenPlayDetail(raw.detail),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), clubSlug])
+      return result
+    },
+
+    async submitOpenPlayPayment(
+      registrationId: string,
+      paymentReference: string,
+      paymentMethodId?: string | null,
+      clubSlug?: string,
+    ): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.submitOpenPlayPayment(registrationId, paymentReference, paymentMethodId)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('member_submit_open_play_payment', {
+        p_registration_id: registrationId,
+        p_payment_reference: paymentReference,
+        p_payment_method_id: paymentMethodId ?? null,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async leaveOpenPlayLink(openPlayId: string, clubSlug?: string): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.leaveOpenPlayLink(openPlayId)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('member_leave_open_play', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async decideOpenPlayRegistration(
+      registrationId: string,
+      decision: 'confirm' | 'reject',
+      reason?: string | null,
+      clubSlug?: string,
+    ): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.decideOpenPlayRegistration(registrationId, decision, reason)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('staff_decide_open_play_registration', {
+        p_registration_id: registrationId,
+        p_decision: decision,
+        p_reason: reason ?? null,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return reg
+    },
+
+    async listPendingEventPayments(venueId?: string): Promise<PendingEventPayment[]> {
+      if (isDemoMode) return demoStore.listPendingEventPayments(venueId)
+      const { data, error } = await supabase!.rpc('staff_list_pending_event_payments', {
+        p_venue_id: venueId ?? null,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as PendingEventPayment[]).map((row) => ({
+        ...row,
+        fee_amount: Number(row.fee_amount ?? 0),
+        platform_fee_php: Number(row.platform_fee_php ?? 0),
+      }))
     },
 
     async joinOpenPlay(openPlayId: string, memberId: string, userId: string) {
@@ -2068,55 +2329,14 @@ export const api = {
         p_venue_id: venueId ?? null,
       })
       if (error) throw error
-      return ((data ?? []) as OpenPlaySession[]).map((op) => ({
-        ...op,
-        fee: Number(op.fee ?? 0),
-        capacity: Number(op.capacity ?? 0),
-        seats_taken: Number(op.seats_taken ?? 0),
-      }))
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
     },
 
     async platformCreateOpenPlay(
       clubId: string,
-      input: {
-        title: string
-        court_id?: string
-        venue_id?: string
-        start_at: string
-        end_at: string
-        capacity: number
-        fee: number
-        skill_level: SkillLevel
-        notes?: string
-        created_by?: string
-      },
+      input: SaveOpenPlayInput,
     ): Promise<OpenPlaySession> {
-      if (isDemoMode) {
-        const session = demoStore.platformCreateOpenPlay(clubId, input)
-        emitClubLiveUpdate([clubId, getPlatformScopeClubId()])
-        return session
-      }
-      const { data, error } = await supabase!.rpc('club_manage_create_open_play', {
-        p_club_id: clubId,
-        p_venue_id: input.venue_id ?? null,
-        p_court_id: input.court_id ?? null,
-        p_title: input.title,
-        p_start_at: input.start_at,
-        p_end_at: input.end_at,
-        p_capacity: input.capacity,
-        p_fee: input.fee,
-        p_skill_level: input.skill_level,
-        p_notes: input.notes ?? null,
-      })
-      if (error) throw error
-      const op = data as OpenPlaySession
-      emitClubLiveUpdate([clubId, getPlatformScopeClubId()])
-      return {
-        ...op,
-        fee: Number(op.fee ?? 0),
-        capacity: Number(op.capacity ?? 0),
-        seats_taken: Number(op.seats_taken ?? 0),
-      }
+      return this.saveOpenPlay({ ...input, club_id: clubId })
     },
 
     async platformTournamentRoster(clubId: string): Promise<Member[]> {
@@ -2532,13 +2752,24 @@ export const api = {
      * the newest PLATFORM_LEDGER_LIMIT ledger lines (ledger_capped says when that cut
      * anything off).
      */
-    async platformAnalytics(days: AnalyticsPeriod): Promise<PlatformAnalytics> {
-      const window = analyticsWindow(days)
+    async platformAnalytics(input: AnalyticsSelection | AnalyticsPeriod): Promise<PlatformAnalytics> {
+      const selection = normalizeSelection(input)
+      if (selection.kind === 'custom') {
+        const problem = validateCustomRange(selection.from, selection.to)
+        if (problem) throw new Error(problem)
+      }
+      const now = new Date()
+      const window = analyticsWindowForSelection(selection, now)
       if (isDemoMode) {
         const { ledger, requests } = demoStore.platformAnalyticsRows(rangeInstants(window.previous).from, rangeInstants(window.current).to)
         return buildPlatformAnalytics({ window, clubs: demoStore.platformClubs(), ledger, requests })
       }
-      const { data, error } = await supabase!.rpc('platform_analytics', { p_days: days })
+      const rpcParams: Record<string, unknown> = { p_period: selection.kind }
+      if (selection.kind === 'custom') {
+        rpcParams.p_from = selection.from
+        rpcParams.p_to = selection.to
+      }
+      const { data, error } = await supabase!.rpc('platform_analytics', rpcParams)
       if (!error && data) return normalizePlatformAnalytics(Array.isArray(data) ? data[0] : data)
       if (error && !isUnavailableFunction(error)) throw error
       const [clubs, ledger, requests] = await Promise.all([
@@ -3663,6 +3894,50 @@ export const api = {
       return result
     },
 
+    async updateTournamentShareSettings(
+      input: UpdateTournamentShareSettingsInput,
+      clubSlug?: string,
+    ): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.updateTournamentShareSettings(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_update_tournament_share_settings', {
+        p_tournament_id: input.tournament_id,
+        p_is_published: input.is_published,
+        p_eligibility: input.eligibility,
+        p_platform_fee_php: input.platform_fee_php,
+        p_waitlist_offer_minutes: input.waitlist_offer_minutes,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async claimTournamentOffer(
+      registrationId: string,
+      clubSlug?: string,
+    ): Promise<TournamentRegistrationResult> {
+      if (isDemoMode) {
+        const res = demoStore.claimTournamentOffer(registrationId)
+        emitClubLiveUpdate([res.registration.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('member_claim_tournament_offer', {
+        p_registration_id: registrationId,
+      })
+      if (error) throw error
+      const raw = data as TournamentRegistrationResult
+      const result: TournamentRegistrationResult = {
+        registration: normalizeTournamentRegistration(raw.registration),
+        tournament: normalizeTournamentSummary(raw.tournament),
+      }
+      emitClubLiveUpdate([result.registration.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return result
+    },
+
     async pairTournamentFreeAgents(
       tournamentId: string,
       reg1Id: string,
@@ -3908,7 +4183,12 @@ const looseList = (value: unknown): Loose[] => (Array.isArray(value) ? (value as
 
 function dayRange(raw: unknown): DayRange {
   const row = raw as Loose
-  return { from: String(row?.from ?? ''), to: String(row?.to ?? ''), days: num(row?.days) }
+  const range: DayRange = { from: String(row?.from ?? ''), to: String(row?.to ?? ''), days: num(row?.days) }
+  if (typeof row?.start_at === 'string' && row.start_at) range.start_at = row.start_at
+  if (typeof row?.end_at === 'string' && row.end_at) range.end_at = row.end_at
+  if (typeof row?.end_exclusive === 'boolean') range.end_exclusive = row.end_exclusive
+  if (typeof row?.kind === 'string' && row.kind) range.kind = row.kind as AnalyticsPeriodKind
+  return range
 }
 
 function clubTotals(raw: unknown): ClubTotals {
@@ -3947,6 +4227,23 @@ function normalizeClubAnalytics(raw: unknown): ClubAnalytics {
       cancellations: num(d?.cancellations),
       commission: num(d?.commission),
     })),
+    ...(Array.isArray(row.by_hour)
+      ? {
+          by_hour: looseList(row.by_hour).map((h) => ({
+            hour_start: String(h?.hour_start ?? ''),
+            hour_end: String(h?.hour_end ?? ''),
+            charges: num(h?.charges),
+            bookings: num(h?.bookings),
+            hours: num(h?.hours),
+            new_members: num(h?.new_members),
+            cancellations: num(h?.cancellations),
+            commission: num(h?.commission),
+          })),
+        }
+      : {}),
+    ...(Array.isArray(row.incomplete_notes) && row.incomplete_notes.length
+      ? { incomplete_notes: row.incomplete_notes.map((n) => String(n)).filter(Boolean) }
+      : {}),
     charges_by_type: looseList(row.charges_by_type).map((d) => ({ type: d?.type as TxType, amount: num(d?.amount) })),
     charges_by_venue: looseList(row.charges_by_venue).map((d) => ({
       venue_id: typeof d?.venue_id === 'string' ? d.venue_id : null,
@@ -3993,6 +4290,19 @@ function normalizePlatformAnalytics(raw: unknown): PlatformAnalytics {
       new_clubs: num(d?.new_clubs),
       requests: num(d?.requests),
     })),
+    ...(Array.isArray(row.by_hour)
+      ? {
+          by_hour: looseList(row.by_hour).map((h) => ({
+            hour_start: String(h?.hour_start ?? ''),
+            hour_end: String(h?.hour_end ?? ''),
+            gross: num(h?.gross),
+            commission: num(h?.commission),
+            lines: num(h?.lines),
+            new_clubs: num(h?.new_clubs),
+            requests: num(h?.requests),
+          })),
+        }
+      : {}),
     top_clubs: looseList(row.top_clubs).map((d) => ({
       club_id: String(d?.club_id ?? ''),
       name: String(d?.name ?? ''),
@@ -4004,6 +4314,9 @@ function normalizePlatformAnalytics(raw: unknown): PlatformAnalytics {
     requests_by_status: looseList(row.requests_by_status).map((d) => ({ status: d?.status as OwnerCallStatus, count: num(d?.count) })),
     requests_by_city: looseList(row.requests_by_city).map((d) => ({ city: String(d?.city ?? ''), count: num(d?.count) })),
     ledger_capped: row.ledger_capped === true,
+    ...(Array.isArray(row.incomplete_notes) && row.incomplete_notes.length
+      ? { incomplete_notes: row.incomplete_notes.map((n) => String(n)).filter(Boolean) }
+      : {}),
     source: 'server',
   }
 }
@@ -4065,12 +4378,37 @@ function databaseError(error: unknown): Error {
   return Object.assign(new Error(text || 'Something went wrong. Please try again.'), typeof code === 'string' ? { code } : {})
 }
 
-/** Turns Postgres numeric strings on a booking row into numbers. */
-function normalizeBooking(row: Booking): Booking {
+/** Normalizes booking_addons relation rows or transaction addon_items jsonb arrays. */
+function normalizeAddonItems(raw: unknown): BookingAddonItem[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => ({
+      ...(typeof entry.id === 'string' ? { id: entry.id } : {}),
+      addon_id: typeof entry.addon_id === 'string' ? entry.addon_id : null,
+      name: String(entry.addon_name ?? entry.name ?? 'Add-on'),
+      unit: (entry.unit as BookingAddonItem['unit']) ?? 'per_item',
+      unit_price: Number(entry.unit_price ?? 0),
+      quantity: Number(entry.quantity ?? 1),
+      hours: Number(entry.hours ?? 1),
+      line_total: Number(entry.line_total ?? 0),
+    }))
+    .filter((item) => item.quantity > 0)
+}
+
+/** Turns Postgres numeric strings on a booking row into numbers and normalizes booking_addons. */
+function normalizeBooking(row: Booking & { booking_addons?: unknown }): Booking {
+  const rawAddons = Array.isArray(row.booking_addons) ? row.booking_addons : row.addons
+  const normalizedAddons = Array.isArray(rawAddons) ? normalizeAddonItems(rawAddons) : undefined
+  const rest = { ...row }
+  delete (rest as { booking_addons?: unknown }).booking_addons
   return {
-    ...row,
+    ...rest,
     amount: Number(row.amount),
+    ...(row.court_amount != null ? { court_amount: Number(row.court_amount) } : {}),
+    ...(row.addons_amount != null ? { addons_amount: Number(row.addons_amount) } : {}),
     ...(row.service_fee != null ? { service_fee: Number(row.service_fee) } : {}),
+    ...(normalizedAddons && normalizedAddons.length > 0 ? { addons: normalizedAddons } : {}),
   }
 }
 
@@ -4164,11 +4502,61 @@ function normalizeTournamentEntry(entry: TournamentEntry): TournamentEntry {
   }
 }
 
+function normalizeOpenPlayRegistration(raw: OpenPlayRegistration): OpenPlayRegistration {
+  return {
+    ...raw,
+    fee_amount: Number(raw.fee_amount ?? 0),
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
+    waitlist_position: raw.waitlist_position == null ? null : Number(raw.waitlist_position),
+  }
+}
+
+function normalizeOpenPlaySession(raw: OpenPlaySession): OpenPlaySession {
+  return {
+    ...raw,
+    fee: Number(raw.fee ?? 0),
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
+    total_fee: raw.total_fee == null ? Number(raw.fee ?? 0) + Number(raw.platform_fee_php ?? 0) : Number(raw.total_fee),
+    capacity: Number(raw.capacity ?? 0),
+    is_published: raw.is_published ?? true,
+    eligibility: raw.eligibility ?? 'everyone',
+    waitlist_offer_minutes: raw.waitlist_offer_minutes == null ? 120 : Number(raw.waitlist_offer_minutes),
+    seats_taken: Number(raw.seats_taken ?? raw.occupied_seats ?? 0),
+    confirmed_seats: Number(raw.confirmed_seats ?? 0),
+    occupied_seats: Number(raw.occupied_seats ?? raw.seats_taken ?? 0),
+    spots_left: raw.spots_left == null ? Math.max(Number(raw.capacity ?? 0) - Number(raw.occupied_seats ?? raw.seats_taken ?? 0), 0) : Number(raw.spots_left),
+    waitlist_count: Number(raw.waitlist_count ?? 0),
+    pending_payment_count: Number(raw.pending_payment_count ?? 0),
+    my_registration: raw.my_registration ? normalizeOpenPlayRegistration(raw.my_registration) : null,
+    registrations: raw.registrations ? raw.registrations.map(normalizeOpenPlayRegistration) : undefined,
+  }
+}
+
+function normalizePublicOpenPlayDetail(raw: PublicOpenPlayDetail): PublicOpenPlayDetail {
+  return {
+    club: raw.club,
+    venue: raw.venue ?? null,
+    session: normalizeOpenPlaySession(raw.session),
+    my_registration: raw.my_registration ? normalizeOpenPlayRegistration(raw.my_registration) : null,
+    payment_methods: (raw.payment_methods ?? []).map((pm) => {
+      const row = pm as CheckoutPaymentMethod & { qr_path?: string | null }
+      return {
+        id: row.id,
+        label: row.label,
+        account_name: row.account_name ?? null,
+        account_number: row.account_number ?? null,
+        qr_url: row.qr_url ?? (row.qr_path ? photoUrl(row.qr_path) : null),
+      }
+    }),
+  }
+}
+
 function normalizeTournamentRegistration(raw: TournamentRegistration): TournamentRegistration {
   return {
     ...raw,
     is_free_agent: Boolean(raw.is_free_agent),
     fee_amount: Number(raw.fee_amount ?? 0),
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
     waitlist_position: raw.waitlist_position == null ? null : Number(raw.waitlist_position),
   }
 }
@@ -4183,6 +4571,10 @@ function normalizeTournamentSummary(raw: TournamentSummary): TournamentSummary {
     has_third_place: Boolean(raw.has_third_place),
     swiss_rounds: raw.swiss_rounds == null ? null : Number(raw.swiss_rounds),
     kotc_win_streak_cap: raw.kotc_win_streak_cap == null ? null : Number(raw.kotc_win_streak_cap),
+    is_published: raw.is_published ?? true,
+    eligibility: raw.eligibility ?? 'everyone',
+    platform_fee_php: Number(raw.platform_fee_php ?? 0),
+    waitlist_offer_minutes: raw.waitlist_offer_minutes == null ? 120 : Number(raw.waitlist_offer_minutes),
     registration_open: Boolean(raw.registration_open),
     max_entries: raw.max_entries == null ? null : Number(raw.max_entries),
     entry_fee_php: Number(raw.entry_fee_php ?? 0),
@@ -4190,6 +4582,8 @@ function normalizeTournamentSummary(raw: TournamentSummary): TournamentSummary {
     waitlist_enabled: raw.waitlist_enabled !== false,
     allow_free_agents: raw.allow_free_agents !== false,
     confirmed_slots: Number(raw.confirmed_slots ?? 0),
+    occupied_slots: raw.occupied_slots == null ? Number(raw.confirmed_slots ?? 0) : Number(raw.occupied_slots),
+    spots_left: raw.spots_left == null ? (raw.max_entries == null ? null : Math.max(Number(raw.max_entries) - Number(raw.occupied_slots ?? raw.confirmed_slots ?? 0), 0)) : Number(raw.spots_left),
     waitlist_count: Number(raw.waitlist_count ?? 0),
     pending_payment_count: Number(raw.pending_payment_count ?? 0),
     free_agent_count: Number(raw.free_agent_count ?? 0),

@@ -97,4 +97,8 @@ export const releaseApprovals = Object.freeze({
   // local build matches 66ac107a5cd65ee51f4058d8d1cb6f35) and this manifest was shown, keeping the
   // superadmin tournament reads and the open-play writer: "yes".
   'tournament-events-20261218': '4405e268be39ccb65e7906cc48601b769b51de228b4177985ac555cbb6d61fb9',
+  // PRs #99, #101, #105 and #108. Owner, 2026-12-24 PH: "yes", to applying this release and this exact manifest to
+  // staging, after the capture, restore check and dry run passed. An earlier approved attempt (7d195a43...7702) stopped
+  // on a DNS failure before reaching staging.
+  'analytics-addons-events-20261223': 'cfc9d8bb9ef3e5badc15913e7f3e723f0a60e999cd45449e3e38b39f029f4bb9',
 })

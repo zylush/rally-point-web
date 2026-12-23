@@ -1,10 +1,12 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { Landmark, ReceiptText } from 'lucide-react'
 import { BillLoadNotice, PayToLoadNotice } from '../components/FeeLoadNotice'
+import { FeeProof } from '../components/FeeProof'
+import { FeeQrEditor } from '../components/FeeQrEditor'
 import { Section } from '../components/dashboard'
 import { platformFeeApi } from '../lib/platformFeeApi'
 import { errorText, useFeeLoad } from '../lib/useFeeLoad'
-import type { PlatformFeeBillStatus, PlatformFeePayToInput } from '../types'
+import type { PlatformFeeBillRow, PlatformFeeBillStatus, PlatformFeePayToInput } from '../types'
 import { PLATFORM_FEE_STATUS_LABEL, feeDueLabel, feeWeekLabel, fmtDateTime, peso } from '../types'
 
 type Notice = { tone: 'ok' | 'error'; text: string } | null
@@ -24,9 +26,12 @@ async function readPaymentDetails(): Promise<PlatformFeePayToInput> {
   const details = await platformFeeApi.payTo()
   return {
     pay_to_method: details?.pay_to_method ?? '', pay_to_name: details?.pay_to_name ?? '',
-    pay_to_account: details?.pay_to_account ?? '', qr_image_url: details?.qr_image_url ?? '', instructions: details?.instructions ?? '',
+    pay_to_account: details?.pay_to_account ?? '', qr_image_url: details?.qr_image_url ?? null, instructions: details?.instructions ?? '',
   }
 }
+
+const readEveryBill = () => platformFeeApi.allBills(null)
+const readNothing = async (): Promise<PlatformFeeBillRow[]> => []
 
 /**
  * The superadmin's weekly platform fee bills: payments to approve or reject, closing or
@@ -41,9 +46,14 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
   const saved = lastSaved ?? details.data
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const [filter, setFilter] = useState<Filter>('')
-  const readBills = useCallback(() => platformFeeApi.allBills(filter || null), [filter])
-  const billLoad = useFeeLoad(readBills, refreshKey)
+  // Read whatever the filter is, so the count of waiting payments never hides behind it.
+  const everyBill = useFeeLoad(readEveryBill, refreshKey)
+  const readFiltered = useCallback(() => platformFeeApi.allBills(filter || null), [filter])
+  const filteredBills = useFeeLoad(filter ? readFiltered : readNothing, refreshKey)
+  const billLoad = filter ? filteredBills : everyBill
   const rows = billLoad.data
+  const qr = useFeeLoad(platformFeeApi.qr, refreshKey)
+  const proofIds = useFeeLoad(platformFeeApi.proofIds, refreshKey)
   const [notice, setNotice] = useState<Notice>(null)
 
   async function run(action: () => Promise<void>, success: string) {
@@ -51,7 +61,9 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
     try {
       await action()
       setNotice({ tone: 'ok', text: success })
-      billLoad.retry()
+      everyBill.retry()
+      filteredBills.retry()
+      proofIds.retry()
       return true
     } catch (error) {
       setNotice({ tone: 'error', text: errorText(error, 'That did not work. Please try again.') })
@@ -67,11 +79,32 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
   async function savePayTo(event: FormEvent) {
     event.preventDefault()
     if (!details.data || !payTo) return
-    if (await run(() => platformFeeApi.setPayTo(payTo), 'Brinely’s payment details saved.')) setLastSaved(payTo)
+    await run(async () => {
+      // Another tab may have uploaded a QR since this page loaded, which clears the older link.
+      const { qr_image_url } = await platformFeeApi.payTo()
+      const input = { ...payTo, qr_image_url }
+      await platformFeeApi.setPayTo(input)
+      setDraft((current) => current && { ...current, qr_image_url })
+      setLastSaved(input)
+    }, 'Brinely’s payment details saved.')
   }
 
-  const notSetUp = Boolean(saved && !saved.pay_to_account && !saved.qr_image_url)
+  const notSetUp = Boolean(saved && !saved.pay_to_account && !saved.qr_image_url && qr.data === null)
   const unsaved = Boolean(draft && saved && (Object.keys(saved) as (keyof PlatformFeePayToInput)[]).some((key) => draft[key] !== saved[key]))
+
+  // The database clears the older link whenever the QR is set or removed.
+  function afterQrChange() {
+    setDraft((current) => current && { ...current, qr_image_url: null })
+    setLastSaved((current) => current && { ...current, qr_image_url: null })
+    details.retry()
+    qr.retry()
+  }
+
+  function changeFilter(next: Filter) {
+    setFilter(next)
+    everyBill.retry()
+    proofIds.retry()
+  }
 
   function openDetails() {
     if (!detailsRef.current) return
@@ -79,7 +112,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
     detailsRef.current.querySelector<HTMLInputElement>('input')?.focus()
   }
 
-  const waiting = rows?.filter((row) => row.status === 'payment_sent').length
+  const waiting = everyBill.data?.filter((row) => row.status === 'payment_sent').length
 
   return (
     <div className="space-y-4">
@@ -103,7 +136,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
         actions={
           <label className="label flex items-center gap-2">
             <span className="sr-only">Show</span>
-            <select className="input" value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
+            <select className="input" value={filter} onChange={(event) => changeFilter(event.target.value as Filter)}>
               {filters.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
@@ -158,6 +191,19 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
                       </button>
                     </>
                   ) : null}
+                  {row.payment_id ? (
+                    <FeeProof
+                      proofIds={proofIds}
+                      paymentId={row.payment_id}
+                      label="View proof"
+                      forLabel={`${row.club_name}, ${feeWeekLabel(row.week_start, row.week_end)}`}
+                      noneText={row.status === 'payment_sent' ? 'No screenshot sent' : undefined}
+                    >
+                      <p className="text-body wrap-anywhere text-slate-600">
+                        {row.club_name} · <b>{peso(row.amount)}</b> · Reference <b>{row.payment_reference}</b>
+                      </p>
+                    </FeeProof>
+                  ) : null}
                   {row.is_closed ? (
                     <button
                       type="button"
@@ -194,7 +240,7 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
         {saved && !notSetUp ? (
           <p className="text-body text-slate-700 wrap-anywhere">
             {[saved.pay_to_method, saved.pay_to_name, saved.pay_to_account].filter(Boolean).join(' · ') || 'QR picture only'}
-            {saved.qr_image_url ? '' : ' · No QR picture yet'}
+            {qr.data === null && !saved.qr_image_url ? ' · No QR picture yet' : ''}
           </p>
         ) : null}
         <details ref={detailsRef}>
@@ -208,7 +254,6 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
               ['pay_to_method', 'Online payment method', 60],
               ['pay_to_name', 'Account name', 120],
               ['pay_to_account', 'Account number', 80],
-              ['qr_image_url', 'QR picture link (https://)', 2048],
             ] as const).map(([key, label, max]) => (
               <label key={key} className="label mb-0">
                 {label}
@@ -219,11 +264,11 @@ export function SuperadminFeeBills({ refreshKey = 0 }: { refreshKey?: number }) 
               Instructions (optional)
               <input className="input mt-1" disabled={!details.data} value={payTo?.instructions ?? ''} maxLength={500} onChange={(event) => payTo && setDraft({ ...payTo, instructions: event.target.value })} />
             </label>
-            <p className="col-span-full text-body text-muted">Leave the QR link empty until you have the picture.</p>
             <div className="col-span-full">
               <button type="submit" className="btn-primary max-sm:w-full" disabled={!details.data}>Save payment details</button>
             </div>
           </form>
+          <FeeQrEditor qr={qr} hasOlderLink={Boolean(saved?.qr_image_url)} hasAccount={Boolean(saved?.pay_to_account)} onChanged={afterQrChange} />
         </details>
       </Section>
     </div>

@@ -296,4 +296,13 @@ describe('OwnersPage', () => {
     expect(screen.getByLabelText('Your name')).toHaveValue('Ana Reyes')
     expect(chosenDay()).toHaveAccessibleName('Tuesday, November 17, today')
   })
+
+  it('explains the flat PHP 15 weekly platform fee and Saturday QR payment schedule', () => {
+    renderPage()
+    const feeSection = screen.getByRole('heading', { level: 2, name: 'Simple weekly platform fee' }).closest('section')!
+    expect(within(feeSection).getByText(/PHP 15 platform fee/i)).toBeInTheDocument()
+    expect(within(feeSection).getAllByText(/every Saturday/i).length).toBeGreaterThanOrEqual(1)
+    expect(within(feeSection).getAllByText(/bRineLy’s payment QR/i).length).toBeGreaterThanOrEqual(1)
+    expect(within(feeSection).getByRole('link', { name: 'Terms of use' })).toHaveAttribute('href', '/terms')
+  })
 })

@@ -508,7 +508,7 @@ describe('api live tenant adapter', () => {
     expect((await api.checkInByQr('RP1|RP-LIVE', 'staff-live', live.venueId)).member.id).toBe(live.member.id)
     expect((await api.ensureMemberQr(live.member.id)).qr_token).toBe('q_live')
     expect(live.calls.filter((call) => call.table === 'rpc').map((call) => call.op)).toEqual(expect.arrayContaining([
-      'create_open_play_session', 'join_open_play_session', 'leave_open_play_session', 'check_in_qr', 'ensure_member_qr',
+      'club_manage_save_open_play', 'join_open_play_session', 'leave_open_play_session', 'check_in_qr', 'ensure_member_qr',
     ]))
   })
 
@@ -627,7 +627,7 @@ describe('api live tenant adapter', () => {
   it('surfaces safe-view and RPC failures', async () => {
     live.setFailure('member_admin', new Error('members unavailable'))
     await expect(api.listMembers()).rejects.toThrow('members unavailable')
-    live.setRpcFailure('create_open_play_session', new Error('Cannot create'))
+    live.setRpcFailure('club_manage_save_open_play', new Error('Cannot create'))
     await expect(api.createOpenPlay({ title: 'Open floor', venue_id: live.venueId, start_at: live.openPlay.start_at, end_at: live.openPlay.end_at, capacity: 8, fee: 0, skill_level: 'all' })).rejects.toThrow('Cannot create')
   })
 })

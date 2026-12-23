@@ -11,6 +11,7 @@ import { BackButton } from '../components/BackButton'
 import { CreateTournamentModal } from '../components/CreateTournamentModal'
 import { LiveScorekeeperModal } from '../components/LiveScorekeeperModal'
 import { PublicFrame } from '../components/PublicFrame'
+import { ShareLinkButton } from '../components/ShareLinkButton'
 import { AppHeader, AppShell, LoadingBlock, SignOutButton, Toast } from '../components/Shell'
 import { SkeletonCard, SkeletonLine } from '../components/Skeleton'
 import { TournamentAdminControls } from '../components/TournamentAdminControls'
@@ -35,6 +36,7 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { setPlatformScopeClubId } from '../lib/clubContext'
 import { useClubLiveRefresh } from '../lib/livePulse'
+import { tournamentShareUrl } from '../lib/shareLink'
 import { DEFAULT_CLUB_SLUG } from '../lib/tenant'
 import { fmtDateTime } from '../types'
 import type {
@@ -398,7 +400,7 @@ export function PublicTournamentDetailPage() {
 
   useEffect(() => {
     void load(false)
-  }, [load])
+  }, [load, user?.id])
 
   useClubLiveRefresh([club?.id, slug], () => {
     void load(true)
@@ -424,6 +426,14 @@ export function PublicTournamentDetailPage() {
           >
             <span>Part of {detail.event.title} · View all divisions</span>
           </Link>
+        ) : null}
+        {detail && detail.tournament.is_published !== false ? (
+          <ShareLinkButton
+            compact
+            url={tournamentShareUrl(slug, detail.tournament.id)}
+            title={detail.tournament.title}
+            text={`Join ${detail.tournament.title} at ${club?.name ?? 'our club'}`}
+          />
         ) : null}
         {detail ? (
           <TournamentRegistrationBanner
@@ -921,6 +931,15 @@ function ClubTournamentDetailScreen({
           </Link>
         ) : null}
 
+        {detail && clubSlug && detail.tournament.is_published !== false ? (
+          <ShareLinkButton
+            compact
+            url={tournamentShareUrl(clubSlug, detail.tournament.id)}
+            title={detail.tournament.title}
+            text={`Join ${detail.tournament.title}`}
+          />
+        ) : null}
+
         {canManage && detail ? (
           <TournamentAdminControls
             detail={detail}
@@ -1144,7 +1163,7 @@ export function PublicTournamentEventDetailPage() {
 
   useEffect(() => {
     void loadDivision(false)
-  }, [loadDivision])
+  }, [loadDivision, user?.id])
 
   useClubLiveRefresh([club?.id, slug], () => {
     void loadEvent(true)
@@ -1634,6 +1653,15 @@ function ClubTournamentEventDetailScreen({
                   </button>
                 </div>
               </section>
+            ) : null}
+
+            {detail && clubSlug && detail.tournament.is_published !== false ? (
+              <ShareLinkButton
+                compact
+                url={tournamentShareUrl(clubSlug, detail.tournament.id)}
+                title={detail.tournament.title}
+                text={`Join ${detail.tournament.title}`}
+              />
             ) : null}
 
             {canManage && detail ? (

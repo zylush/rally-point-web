@@ -29,9 +29,14 @@ import { api } from '../lib/api'
 import { homeFor } from '../lib/roleHome'
 import { directionsUrl, placeLine } from '../lib/maps'
 import LoginPage from './LoginPage'
+import { addonPriceLabel } from '../lib/clubProfile'
 import type {
+  AddonUnit,
   Booking,
+  BookingAddonItem,
+  BookingAddonSelection,
   CheckoutPaymentMethod,
+  ClubAddonAvailability,
   CourtDayAvailability,
   CourtType,
   Member,
@@ -40,9 +45,11 @@ import type {
   Venue,
 } from '../types'
 import {
+  addonLineTotal,
   APP_TIME_ZONE,
   BOOKING_HOLD_MINUTES,
   bookingFeeBreakdown,
+  formatBookingAddonLabel,
   CLUB_CLOSE_HOUR,
   CLUB_OPEN_HOUR,
   clubConfirmDeadline,
@@ -84,6 +91,14 @@ function courtsOfType(rows: CourtDayAvailability[], type: '' | CourtType) {
  */
 const BOOKING_INTENT_KEY = 'brinely_booking_intent'
 
+interface SavedAddonChoice {
+  addonId: string
+  quantity: number
+  expectedPrice: number
+  name: string
+  unit: AddonUnit
+}
+
 interface BookingIntent {
   clubSlug: string
   venueId: string
@@ -92,6 +107,7 @@ interface BookingIntent {
   startHour: number
   hours: number
   autoCheckout: boolean
+  addons?: SavedAddonChoice[]
 }
 
 function readBookingIntent(slug?: string): BookingIntent | null {
@@ -266,6 +282,7 @@ function hoursWord(hours: number) {
 /** Itemized court booking fee, service fee (when non-zero), and highlighted total. */
 function FeeBreakdownList({
   courtFee,
+  addons = [],
   serviceFee,
   total,
   courtDetail,
@@ -273,15 +290,17 @@ function FeeBreakdownList({
   totalClassName = 'text-subtitle font-extrabold text-ok',
 }: {
   courtFee: number
+  addons?: BookingAddonItem[]
   serviceFee: number
   total: number
   courtDetail?: string
   totalLabel: string
   totalClassName?: string
 }) {
+  const showLines = serviceFee > 0 || addons.length > 0
   return (
     <dl className="space-y-1.5 text-body">
-      {serviceFee > 0 ? (
+      {showLines ? (
         <>
           <div className="flex justify-between gap-3">
             <dt className="min-w-0 text-muted">
@@ -289,14 +308,22 @@ function FeeBreakdownList({
             </dt>
             <dd className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums text-ink">{peso(courtFee)}</dd>
           </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-muted">Service fee</dt>
-            <dd className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums text-ink">{peso(serviceFee)}</dd>
-          </div>
+          {addons.map((item, idx) => (
+            <div key={item.id ?? `${item.addon_id ?? item.name}-${idx}`} className="flex justify-between gap-3">
+              <dt className="min-w-0 text-muted">{formatBookingAddonLabel(item)}</dt>
+              <dd className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums text-ink">{peso(item.line_total)}</dd>
+            </div>
+          ))}
+          {serviceFee > 0 ? (
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted">Platform fee</dt>
+              <dd className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums text-ink">{peso(serviceFee)}</dd>
+            </div>
+          ) : null}
         </>
       ) : null}
       {/* A large total drops to its own line rather than breaking. */}
-      <div className={`flex flex-wrap items-baseline justify-between gap-x-3 ${serviceFee > 0 ? 'border-t border-line pt-2' : ''}`}>
+      <div className={`flex flex-wrap items-baseline justify-between gap-x-3 ${showLines ? 'border-t border-line pt-2' : ''}`}>
         <dt className="font-semibold text-ink">{totalLabel}</dt>
         <dd className={`ml-auto text-right whitespace-nowrap tabular-nums ${totalClassName}`}>{peso(total)}</dd>
       </div>
@@ -620,6 +647,22 @@ export function MemberBook() {
     return typeof requested === 'string' ? requested : null
   })
   const [startHour, setStartHour] = useState<number | null>(() => savedIntent?.startHour ?? null)
+  const [availableAddons, setAvailableAddons] = useState<ClubAddonAvailability[]>([])
+  const [selectedAddonQty, setSelectedAddonQty] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {}
+    for (const item of savedIntent?.addons ?? []) {
+      if (item.addonId && item.quantity > 0) initial[item.addonId] = item.quantity
+    }
+    return initial
+  })
+  const [expectedAddonMeta, setExpectedAddonMeta] = useState<Record<string, { price: number; name: string; unit: AddonUnit }>>(() => {
+    const initial: Record<string, { price: number; name: string; unit: AddonUnit }> = {}
+    for (const item of savedIntent?.addons ?? []) {
+      if (item.addonId) initial[item.addonId] = { price: item.expectedPrice, name: item.name, unit: item.unit }
+    }
+    return initial
+  })
+  const [addonChangeNotice, setAddonChangeNotice] = useState<string[] | null>(null)
   const [avail, setAvail] = useState<CourtDayAvailability[]>([])
   const [member, setMember] = useState<Member | null>(null)
   // All of the player's bookings at this club, whichever location the form is on.
@@ -1376,7 +1419,24 @@ export function MemberBook() {
   // Members with an active membership pay the court's member rate; players pay the regular rate.
   const rate = selectedCourt ? courtRateFor(selectedCourt.court, member) : 0
   const isMember = hasActiveMembership(member)
-  const quote = quoteBookingFees(rate * hours, selectedCourt ? clubBookingFee : 0)
+  const selectedAddonItems: BookingAddonItem[] = useMemo(() => {
+    const items: BookingAddonItem[] = []
+    for (const addon of availableAddons) {
+      const qty = selectedAddonQty[addon.addon_id] ?? 0
+      if (qty <= 0) continue
+      items.push({
+        addon_id: addon.addon_id,
+        name: addon.name,
+        unit: addon.unit,
+        unit_price: addon.price,
+        quantity: qty,
+        hours: addon.unit === 'per_hour' ? hours : 1,
+        line_total: addonLineTotal(addon, qty, hours),
+      })
+    }
+    return items
+  }, [availableAddons, selectedAddonQty, hours])
+  const quote = quoteBookingFees(rate * hours, selectedCourt ? clubBookingFee : 0, selectedAddonItems)
   const total = quote.total
 
   // The player's own booked or held hours on the chosen court and day, so the grid says they are theirs.
@@ -1411,6 +1471,40 @@ export function MemberBook() {
   }
   // A start time stops counting once its hours are taken (say, after a reload).
   const selectionOk = startHour != null && freeHoursFrom(startHour) === hours
+  const resolvedClubId = activeClub?.club_id ?? selectedCourt?.court.club_id ?? venues[0]?.club_id ?? undefined
+  const resolvedVenueId = venueId || selectedCourt?.court.venue_id || ''
+
+  // Fetch online-bookable add-ons with current prices and rental stock for the chosen time window.
+  useEffect(() => {
+    if (step !== 'pick' || !selectionOk || !resolvedVenueId || startHour == null || typeof api.clubAddonAvailability !== 'function') {
+      return
+    }
+    let active = true
+    void api.clubAddonAvailability({
+      clubId: resolvedClubId,
+      venueId: resolvedVenueId,
+      dateYmd,
+      startHour,
+      hours,
+    }).then((list) => {
+      if (!active) return
+      setAvailableAddons(list)
+      setExpectedAddonMeta((prev) => {
+        const next = { ...prev }
+        for (const item of list) {
+          // Keep any pre-signin expected price until startCheckout compares it.
+          if (!next[item.addon_id] || !(selectedAddonQty[item.addon_id] > 0)) {
+            next[item.addon_id] = { price: item.price, name: item.name, unit: item.unit }
+          }
+        }
+        return next
+      })
+    }).catch(() => {
+      // Non-fatal: court booking still works if add-ons cannot be loaded.
+    })
+    return () => { active = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, selectionOk, resolvedClubId, resolvedVenueId, dateYmd, startHour, hours])
   const selectionLabel = selectionOk
     ? `${hourLabel(startHour)} – ${hourLabel(startHour + hours)} · ${hoursWord(hours)}`
     : 'Tap the hours you want'
@@ -1486,12 +1580,88 @@ export function MemberBook() {
   // Visitors can tap Continue: they sign in first, and the hold starts only after that.
   const continueBlocked = isPlayerUser && !publicBrowsingMode && (!member || !payMethods)
 
+  function setAddonQty(addon: ClubAddonAvailability, nextQty: number) {
+    const cap = addon.available_stock != null ? addon.available_stock : 20
+    const clamped = Math.max(0, Math.min(cap, Math.floor(nextQty)))
+    setAddonChangeNotice(null)
+    setSelectedAddonQty((prev) => {
+      if (clamped === 0) {
+        const copy = { ...prev }
+        delete copy[addon.addon_id]
+        return copy
+      }
+      return { ...prev, [addon.addon_id]: clamped }
+    })
+    setExpectedAddonMeta((prev) => ({
+      ...prev,
+      [addon.addon_id]: { price: addon.price, name: addon.name, unit: addon.unit },
+    }))
+  }
+
+  function skipAddons() {
+    setSelectedAddonQty({})
+    setAddonChangeNotice(null)
+  }
+
   /** Holds the picked hours for BOOKING_HOLD_MINUTES and opens the pay step. */
   async function startCheckout(activeUser: Profile, activeMember: Member) {
     if (!courtId || startHour == null || !payMethods?.length) return
     setBusy(true)
     setError(null)
+    setAddonChangeNotice(null)
     try {
+      const chosenEntries = Object.entries(selectedAddonQty).filter(([, qty]) => qty > 0)
+      let chosenSelections: BookingAddonSelection[] = chosenEntries.map(([addon_id, quantity]) => ({ addon_id, quantity }))
+
+      // Re-check prices and rental stock right before starting the 15-minute hold.
+      if (chosenEntries.length > 0 && typeof api.clubAddonAvailability === 'function' && resolvedVenueId) {
+        const freshList = await api.clubAddonAvailability({
+          clubId: resolvedClubId,
+          venueId: resolvedVenueId,
+          dateYmd,
+          startHour,
+          hours,
+        })
+        const freshById = new Map(freshList.map((item) => [item.addon_id, item]))
+        const changes: string[] = []
+        const updatedQty: Record<string, number> = {}
+        const updatedMeta: Record<string, { price: number; name: string; unit: AddonUnit }> = {}
+        for (const item of freshList) {
+          updatedMeta[item.addon_id] = { price: item.price, name: item.name, unit: item.unit }
+        }
+        for (const [addonId, qty] of chosenEntries) {
+          const fresh = freshById.get(addonId)
+          const prior = expectedAddonMeta[addonId]
+          const priorName = prior?.name ?? 'Selected add-on'
+          if (!fresh) {
+            changes.push(`${priorName} is no longer available online and was removed.`)
+            continue
+          }
+          if (prior != null && fresh.price !== prior.price) {
+            changes.push(`${fresh.name} price changed from ${peso(prior.price)} to ${peso(fresh.price)}.`)
+          }
+          if (fresh.available_stock != null && qty > fresh.available_stock) {
+            if (fresh.available_stock === 0) {
+              changes.push(`${fresh.name} is now out of stock for this time and was removed.`)
+            } else {
+              changes.push(`Only ${fresh.available_stock} ${fresh.name} left for this time (adjusted from ${qty}).`)
+              updatedQty[addonId] = fresh.available_stock
+            }
+          } else {
+            updatedQty[addonId] = qty
+          }
+        }
+        setAvailableAddons(freshList)
+        setExpectedAddonMeta(updatedMeta)
+        if (changes.length > 0) {
+          setSelectedAddonQty(updatedQty)
+          setAddonChangeNotice(changes)
+          clearBookingIntent()
+          return
+        }
+        chosenSelections = Object.entries(updatedQty).map(([addon_id, quantity]) => ({ addon_id, quantity }))
+      }
+
       const booking = await api.createBooking({
         court_id: courtId,
         venue_id: venueId || undefined,
@@ -1500,6 +1670,7 @@ export function MemberBook() {
         startHour,
         hours,
         user_id: activeUser.id,
+        ...(chosenSelections.length > 0 ? { addons: chosenSelections } : {}),
       })
       clearBookingIntent()
       setBookingsFirst(false)
@@ -1529,8 +1700,21 @@ export function MemberBook() {
     setError(null)
 
     if (!user) {
-      // Visitors sign in first. The pick is kept, and the 15-minute hold starts once they are signed in.
+      // Visitors sign in first. The pick (including add-ons) is kept, and prices/stock are re-checked before holding.
       if (routeClubSlug) {
+        const savedAddons: SavedAddonChoice[] = Object.entries(selectedAddonQty)
+          .filter(([, quantity]) => quantity > 0)
+          .map(([addonId, quantity]) => {
+            const live = availableAddons.find((a) => a.addon_id === addonId)
+            const meta = expectedAddonMeta[addonId]
+            return {
+              addonId,
+              quantity,
+              expectedPrice: live?.price ?? meta?.price ?? 0,
+              name: live?.name ?? meta?.name ?? 'Add-on',
+              unit: live?.unit ?? meta?.unit ?? 'per_item',
+            }
+          })
         saveBookingIntent({
           clubSlug: routeClubSlug,
           venueId,
@@ -1539,6 +1723,7 @@ export function MemberBook() {
           startHour,
           hours,
           autoCheckout: true,
+          ...(savedAddons.length > 0 ? { addons: savedAddons } : {}),
         })
       }
       setAuthDialogOpen(true)
@@ -1808,9 +1993,11 @@ export function MemberBook() {
             <span className="font-bold whitespace-nowrap tabular-nums">{peso(b.amount)}</span> · {hoursWord(b.hours)}
           </p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted">
-            {rowFees.serviceFee > 0 ? (
+            {rowFees.addons.length > 0 || rowFees.serviceFee > 0 ? (
               <span className="tabular-nums">
-                Court {peso(rowFees.courtFee)} + {peso(rowFees.serviceFee)} service fee
+                Court {peso(rowFees.courtFee)}
+                {rowFees.addons.map((item) => ` + ${formatBookingAddonLabel(item)} ${peso(item.line_total)}`).join('')}
+                {rowFees.serviceFee > 0 ? ` + ${peso(rowFees.serviceFee)} Platform fee` : ''}
               </span>
             ) : null}
             {isBooked ? <span className="font-semibold text-amber-900">No refund</span> : null}
@@ -1963,10 +2150,11 @@ export function MemberBook() {
           <p className="text-sm text-muted">
             {courtNameOf(confirmed)} · {fmtDateTime(confirmed.start_at)} – {fmtTime(confirmed.end_at)}
           </p>
-          {confirmedFees.serviceFee > 0 ? (
+          {confirmedFees.serviceFee > 0 || confirmedFees.addons.length > 0 ? (
             <div className="rounded-xl border border-line bg-canvas p-3">
               <FeeBreakdownList
                 courtFee={confirmedFees.courtFee}
+                addons={confirmedFees.addons}
                 serviceFee={confirmedFees.serviceFee}
                 total={confirmedFees.total}
                 courtDetail={hoursWord(confirmed.hours)}
@@ -2104,6 +2292,7 @@ export function MemberBook() {
           <div className="border-t border-line pt-3">
             <FeeBreakdownList
               courtFee={pendingFees.courtFee}
+              addons={pendingFees.addons}
               serviceFee={pendingFees.serviceFee}
               total={pendingFees.total}
               courtDetail={hoursWord(pending.hours)}
@@ -2218,6 +2407,7 @@ export function MemberBook() {
             {venueOf(pending) ? <VenueWhere venue={venueOf(pending)!} directions /> : null}
             <FeeBreakdownList
               courtFee={waitingFees.courtFee}
+              addons={waitingFees.addons}
               serviceFee={waitingFees.serviceFee}
               total={waitingFees.total}
               courtDetail={hoursWord(pending.hours)}
@@ -2520,6 +2710,85 @@ export function MemberBook() {
                         )
                       })}
                     </section>
+                    {selectionOk && (availableAddons.length > 0 || (addonChangeNotice && addonChangeNotice.length > 0)) ? (
+                      <section aria-labelledby="booking-addons-title" className="enter-fade card p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h2 id="booking-addons-title" className="text-title font-semibold text-ink">Add-ons (optional)</h2>
+                            <p className="text-body text-muted">Choose extras for your booking, or skip to pay for the court only.</p>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={skipAddons}
+                          >
+                            Skip
+                          </button>
+                        </div>
+                        {addonChangeNotice && addonChangeNotice.length > 0 ? (
+                          <div role="alert" className="notice notice-warn space-y-1">
+                            <p className="font-semibold">Add-on prices or stock changed before your hold started:</p>
+                            <ul className="list-disc pl-5 text-body space-y-0.5">
+                              {addonChangeNotice.map((msg, i) => <li key={i}>{msg}</li>)}
+                            </ul>
+                            <p className="text-body font-semibold">Review your updated total below, then tap Continue to hold your slot.</p>
+                          </div>
+                        ) : null}
+                        {availableAddons.length > 0 ? (
+                          <ul className="divide-y divide-line border-y border-line">
+                            {availableAddons.map((addon) => {
+                              const qty = selectedAddonQty[addon.addon_id] ?? 0
+                              const outOfStock = addon.available_stock != null && addon.available_stock <= 0
+                              const maxQty = addon.available_stock != null ? addon.available_stock : 20
+                              const lineTotal = qty > 0 ? addonLineTotal(addon, qty, hours) : 0
+                              return (
+                                <li key={addon.addon_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p className="text-subtitle font-semibold text-ink">{addon.name}</p>
+                                    <p className="text-body text-muted">
+                                      {addonPriceLabel(addon.price, addon.unit)}
+                                      {addon.unit === 'per_hour' ? ` · charged for ${hoursWord(hours)}` : ''}
+                                    </p>
+                                    {addon.description ? <p className="text-caption text-muted">{addon.description}</p> : null}
+                                    {addon.stock_limit != null ? (
+                                      <p className={`text-caption font-semibold ${outOfStock ? 'text-red-700' : 'text-brand-800'}`}>
+                                        {outOfStock ? 'Out of stock for this time' : `${addon.available_stock} available for this time`}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {qty > 0 ? (
+                                      <span className="mr-1 text-body font-semibold tabular-nums text-ink">{peso(lineTotal)}</span>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      className="btn-secondary min-h-10 min-w-10 px-3!"
+                                      aria-label={`Decrease ${addon.name}`}
+                                      disabled={qty <= 0 || busy}
+                                      onClick={() => setAddonQty(addon, qty - 1)}
+                                    >
+                                      −
+                                    </button>
+                                    <span className="min-w-[2ch] text-center text-subtitle font-semibold tabular-nums text-ink" aria-live="polite">
+                                      {qty}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="btn-secondary min-h-10 min-w-10 px-3!"
+                                      aria-label={`Increase ${addon.name}`}
+                                      disabled={outOfStock || qty >= maxQty || busy}
+                                      onClick={() => setAddonQty(addon, qty + 1)}
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        ) : null}
+                      </section>
+                    ) : null}
                   </>
                 )}
               </div>
@@ -2562,6 +2831,7 @@ export function MemberBook() {
                     {selectionOk ? (
                       <FeeBreakdownList
                         courtFee={quote.courtFee}
+                        addons={quote.addons}
                         serviceFee={quote.serviceFee}
                         total={quote.total}
                         courtDetail={selectedCourt ? `${peso(rate)} × ${hoursWord(hours)}` : undefined}

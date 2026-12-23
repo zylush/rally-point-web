@@ -26,33 +26,33 @@ select extensions.ok(
 
 -- 3-4: the hold function no longer caps the length, and still requires at least 1 hour and ending by midnight.
 select extensions.ok(
-  (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)'))
+  (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)'))
     !~ 'between 1 and 3',
   'hold_court_booking has no 3-hour cap'
 );
 select extensions.ok(
   (select p.prosrc ~ 'p_hours < 1' and p.prosrc ~ 'p_start_hour \+ p_hours > 24'
-   from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)')),
+   from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)')),
   'hold_court_booking still needs at least 1 hour, ending by midnight'
 );
 
 -- 5-6: it keeps its security settings and owner.
 select extensions.ok(
   (select p.prosecdef and 'search_path=""' = any(coalesce(p.proconfig, '{}'))
-   from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)')),
+   from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)')),
   'hold_court_booking stays security definer with an empty search_path'
 );
 select extensions.is(
   (select pg_get_userbyid(p.proowner)::text
-   from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)')),
+   from pg_proc p where p.oid = to_regprocedure('public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)')),
   'postgres',
   'hold_court_booking is owned by postgres'
 );
 
 -- 7: only signed-in people may call it, as before.
 select extensions.ok(
-  has_function_privilege('authenticated', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)', 'EXECUTE'),
+  has_function_privilege('authenticated', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)', 'EXECUTE'),
   'hold_court_booking is still for signed-in people only'
 );
 

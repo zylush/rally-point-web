@@ -31,6 +31,7 @@ const sectionTitles = [
   'Your account',
   'Public information',
   'Clubs listed on bRineLy',
+  'Platform fee for clubs',
   'Changes to these terms',
   'Contact',
 ]
@@ -67,12 +68,15 @@ describe('TermsPage', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Terms of use' })).toBeInTheDocument()
     expect(screen.getByText('For bRineLy booking portal users')).toBeInTheDocument()
-    expect(screen.getByText('Last updated: December 7, 2026')).toBeInTheDocument()
+    expect(screen.getByText('Last updated: December 21, 2026')).toBeInTheDocument()
     for (const title of sectionTitles) {
       expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument()
     }
     expect(screen.getByText(/never receives, holds or forwards your money/)).toBeInTheDocument()
     expect(screen.getByText(/cannot cancel or refund a confirmed booking/)).toBeInTheDocument()
+    expect(screen.getByText(/PHP 15 platform fee/)).toBeInTheDocument()
+    expect(screen.getByText(/every Saturday/)).toBeInTheDocument()
+    expect(screen.getByText(/bRineLy's payment QR/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'admin@brinely.info' })).toHaveAttribute('href', 'mailto:admin@brinely.info')
     expect(screen.getByRole('link', { name: 'Privacy Notice' })).toHaveAttribute('href', '/privacy')
     expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/')

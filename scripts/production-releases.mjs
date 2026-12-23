@@ -23,6 +23,9 @@ export const project = 'tuttbvwnlndcstmmxybb'
  *   beforeMarker, afterMarker, beforeCount   staging's schema before and after it, and its migration count before
  *   backup         optional: name -> SELECT of rows the release rewrites, saved locally before it runs;
  *                  without it the run says so and saves an empty backup
+ *   catchUp        optional: migrations staging already had outside any release, applied first here.
+ *                  stagingHistory is the captured staging ledger holding their exact SQL, stagingMarker
+ *                  staging's schema with them, and base the staging apply that ended at beforeMarker
  */
 export const releases = Object.freeze({
   'flat-booking-fee-20261128': Object.freeze({
@@ -105,6 +108,30 @@ export const releases = Object.freeze({
       club_tournament_matches: 'select * from public.club_tournament_matches order by id',
     }),
   }),
+  // PRs #99 and #101 reached staging outside a release on 2026-12-23; PRs #105 and #108 followed in this one.
+  'analytics-addons-events-20261223': Object.freeze({
+    catchUp: Object.freeze({
+      migrations: Object.freeze(['20261223151404_analytics_periods_and_custom_range.sql', '20261223151411_booking_addons_breakdown.sql']),
+      stagingHistory: 'docs/release-private/staging-backup-20261223-events-r3/history_data.sql',
+      stagingMarker: '54ed342d1f744a84202d8c7fbe05975a',
+      base: 'docs/release-private/tournament-events-staging-apply-20261218-r1',
+    }),
+    migrations: Object.freeze(['20261224070000_event_share_links_payments.sql', '20261224080000_addon_moves_and_draft_events.sql',
+      '20261224090000_platform_fee_qr_and_proof.sql']),
+    ownPostflight: 'analytics_addons_events_postflight.sql',
+    stagingApply: 'docs/release-private/analytics-addons-events-staging-apply-20261223-r2',
+    beforeMarker: '66ac107a5cd65ee51f4058d8d1cb6f35',
+    afterMarker: '4591de5d01fb2475de5ed5f8d25d0557',
+    beforeCount: 67,
+    // Two backfills write the new court_amount; the other three tables gain columns, checks or unique indexes.
+    backup: Object.freeze({
+      bookings: 'select * from public.bookings order by id',
+      transactions: 'select * from public.transactions order by id',
+      club_addons: 'select * from public.club_addons order by id',
+      club_tournament_registrations: 'select * from public.club_tournament_registrations order by id',
+      platform_fee_payments: 'select * from public.platform_fee_payments order by id',
+    }),
+  }),
 })
 
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -158,6 +185,25 @@ export function releaseMigrations(release) {
   return names
 }
 
+/** Migrations staging already had when the release ran there and production still lacks; usually none. */
+export function catchUpMigrations(release, names) {
+  if (release.catchUp === undefined) return []
+  const { migrations, stagingHistory, stagingMarker, base } = release.catchUp
+  assert.ok(release.migrations !== undefined, 'A release with catchUp lists migrations')
+  const earlier = releaseMigrations({ migrations })
+  assert.ok(earlier.at(-1).slice(0, 14) < names[0].slice(0, 14), 'catchUp migrations come before the release\'s own')
+  assert.ok(/^[0-9a-f]{32}$/.test(stagingMarker ?? ''), 'catchUp.stagingMarker must be a schema fingerprint')
+  assert.ok(/^docs\/release-private\/[a-z0-9.-]+\/history_data\.sql$/.test(stagingHistory ?? ''), 'catchUp.stagingHistory must be a capture\'s history_data.sql')
+  assert.ok(/^docs\/release-private\/[a-z0-9.-]+$/.test(base ?? ''), 'catchUp.base must be a folder in docs/release-private')
+  return earlier
+}
+
+/** One migration's ledger row as pg_dump writes it: tab-separated, the SQL a one-element array literal. */
+export function historyStatement(sql) {
+  const element = sql.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+  return `{"${element}"}`.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('\r', '\\r').replaceAll('\t', '\\t')
+}
+
 /** The postflight that checks the release itself; it must come back clean on production. */
 export function ownPostflight(release) {
   if (release.migrations !== undefined) {
@@ -187,7 +233,7 @@ export function stagingEvidence(releaseId, release, names, root) {
   assert.equal(result.result, 'PASS', 'The staging apply did not pass')
   assert.equal(result.release, releaseId, 'The staging evidence is for a different release')
   assert.equal(result.target, 'staging', 'The evidence is not from the staging apply itself')
-  assert.equal(result.preReleaseMarker, release.beforeMarker, 'beforeMarker is not the schema staging had before this release')
+  assert.equal(result.preReleaseMarker, release.catchUp?.stagingMarker ?? release.beforeMarker, 'beforeMarker is not the schema staging had before this release')
   assert.equal(result.postReleaseMarker, release.afterMarker, 'afterMarker is not the schema staging ended at')
   assert.ok(existsSync(join(dir, 'release-manifest.json')), `Staging evidence missing: ${release.stagingApply}/release-manifest.json`)
   const manifest = readJson(join(dir, 'release-manifest.json'))
@@ -202,8 +248,10 @@ export function stagingEvidence(releaseId, release, names, root) {
 const lf = (bytes) => bytes.toString('utf8').replaceAll('\r\n', '\n')
 
 /** Each migration as staging applied it; refused unless the repo still holds the very same bytes. */
-export function releaseSql(names, evidence, root) {
-  return names.map((name, index) => {
+export function releaseSql(names, evidence, root, { catchUp = [], stagingHistory } = {}) {
+  const history = catchUp.length ? readFileSync(join(root, stagingHistory), 'utf8').split('\n').map((line) => line.replace(/\r$/, '').split('\t')) : []
+  return [...catchUp, ...names].map((name, position) => {
+    const index = position - catchUp.length
     const copy = join(evidence.dir, `release-${name}`)
     assert.ok(existsSync(copy), `Staging evidence has no copy of ${name}`)
     const repoFile = join(root, 'supabase/migrations', name)
@@ -217,7 +265,12 @@ export function releaseSql(names, evidence, root) {
     }
     const sql = sqlText(appliedBytes)
     assert.ok(!/^\s*(begin|commit|rollback|start transaction)\s*;/im.test(sql), `${name} has its own transaction control`)
-    assert.equal(evidence.applied[index].sha256, sha(sql), `${name}: staging recorded different SQL for this migration`)
+    if (index >= 0) {
+      assert.equal(evidence.applied[index].sha256, sha(sql), `${name}: staging recorded different SQL for this migration`)
+    } else {
+      const row = history.filter((columns) => columns.includes(name.slice(0, 14)))
+      assert.ok(row.length === 1 && row[0].includes(historyStatement(sql)), `${name}: not the SQL in staging's own migration history`)
+    }
     const pinned = (evidence.manifest.files ?? []).find((file) => file.path === `supabase/migrations/${name}`)
     assert.equal(pinned?.sha256, sha(appliedBytes), `${name}: the staging manifest pinned different bytes`)
     const [, version, label] = migrationName.exec(name)
@@ -238,7 +291,8 @@ export function expectedVersions(release, migrations, evidence, root) {
   assert.equal(before.length, release.beforeCount, `Expected ${release.beforeCount} earlier migrations in the repo`)
   assert.ok(sameList(repo.filter((v) => v >= first && v <= last), migrations.map((m) => m.version)),
     'The repo has other migrations between the release\'s first and last; a release takes them all, in order')
-  assert.ok(sameList(before, evidence.manifest.definition?.baseVersions), 'The earlier migrations are not the history staging had before this release')
+  const caughtUp = catchUpMigrations(release, releaseMigrations(release)).map((name) => name.slice(0, 14))
+  assert.ok(sameList([...before, ...caughtUp], evidence.manifest.definition?.baseVersions), 'The earlier migrations are not the history staging had before this release')
   return before
 }
 
@@ -252,7 +306,8 @@ export function productionManifest(releaseId, release, migrations, beforeVersion
     ? { release: releaseId, project, migration: release.migration, sha256: migrations[0].sha256, beforeMarker, afterMarker, beforeVersions }
     : { kind: 'production-release-manifest-v2', release: releaseId, project, stagingApply: release.stagingApply,
       migrations: migrations.map(({ name, sha256 }) => ({ name, sha256 })), ownPostflight: release.ownPostflight,
-      beforeMarker, afterMarker, beforeVersions, backup: Object.fromEntries(backupPlan(release)) }
+      beforeMarker, afterMarker, beforeVersions, backup: Object.fromEntries(backupPlan(release)),
+      ...(release.catchUp ? { catchUp: release.catchUp } : {}) }
   return { manifest, sha256: sha(JSON.stringify(manifest)) }
 }
 
@@ -299,15 +354,21 @@ export function planRelease(releaseId, { root, table = releases }) {
   const own = ownPostflight(release)
   const backup = backupPlan(release)
   const evidence = stagingEvidence(releaseId, release, names, root)
-  const migrations = releaseSql(names, evidence, root)
+  const catchUp = catchUpMigrations(release, names)
+  const migrations = releaseSql(names, evidence, root, { catchUp, stagingHistory: release.catchUp?.stagingHistory })
   const beforeVersions = expectedVersions(release, migrations, evidence, root)
   const { manifest, sha256 } = productionManifest(releaseId, release, migrations, beforeVersions)
   const postflights = stagingPostflights(evidence, own)
   const judged = new Set(postflights.map((p) => p.file))
   const stagingCopy = (file) => join(evidence.dir, `release-${file}`)
   assert.ok(existsSync(stagingCopy('schema_fingerprint.sql')), 'Staging evidence has no copy of schema_fingerprint.sql')
-  const stagingFingerprints = { before: join(evidence.dir, 'before-fingerprint.json'), after: join(evidence.dir, 'after-fingerprint.json') }
+  const beforeFingerprint = release.catchUp ? join(root, release.catchUp.base, 'after-fingerprint.json') : join(evidence.dir, 'before-fingerprint.json')
+  const stagingFingerprints = { before: beforeFingerprint, after: join(evidence.dir, 'after-fingerprint.json') }
   assert.ok(existsSync(stagingFingerprints.before) && existsSync(stagingFingerprints.after), 'Staging evidence has no before and after fingerprints')
+  if (release.catchUp) {
+    assert.equal(readJson(beforeFingerprint).find((r) => r.category === '!fingerprint')?.details, release.beforeMarker,
+      'catchUp.base did not end at beforeMarker')
+  }
   // Information only: checks always run from staging's copies, so a later edit in the repo cannot change the comparison.
   const checksDifferFromRepo = ['schema_fingerprint.sql', ...judged].filter((file) => {
     const repoFile = join(root, 'supabase/verification', file)

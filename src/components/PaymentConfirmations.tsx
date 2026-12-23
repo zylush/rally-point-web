@@ -4,7 +4,7 @@ import { QueueHeader } from './QueueHeader'
 import { api } from '../lib/api'
 import { byPaymentDeadline, paymentDeadline } from '../lib/paymentDeadline'
 import type { Booking } from '../types'
-import { bookingFeeBreakdown, CONFIRM_PAYMENT_HOURS, fmtDate, fmtDateTime, fmtTime, peso, timeLeftLabel } from '../types'
+import { bookingFeeBreakdown, formatBookingAddonLabel, CONFIRM_PAYMENT_HOURS, fmtDate, fmtDateTime, fmtTime, peso, timeLeftLabel } from '../types'
 
 /** How often the list asks for new payments while it is open. */
 const REFRESH_MS = 20000
@@ -263,16 +263,24 @@ export function PaymentConfirmations({ venueId, onDecided }: { venueId?: string;
                       <dd className="break-all text-heading-2 font-bold tabular-nums text-slate-900">{b.payment_reference ?? 'None given'}</dd>
                     </div>
                   </dl>
-                  {fees.serviceFee > 0 ? (
-                    <dl className="mt-3 max-w-[280px] border-t border-slate-200 pt-2 text-body text-slate-700">
+                  {fees.serviceFee > 0 || fees.addons.length > 0 ? (
+                    <dl className="mt-3 max-w-[340px] space-y-1 border-t border-slate-200 pt-2 text-body text-slate-700">
                       <div className="flex justify-between gap-3">
                         <dt>Court fee</dt>
                         <dd className="tabular-nums">{peso(fees.courtFee)}</dd>
                       </div>
-                      <div className="flex justify-between gap-3">
-                        <dt>Service fee</dt>
-                        <dd className="tabular-nums">{peso(fees.serviceFee)}</dd>
-                      </div>
+                      {fees.addons.map((item, idx) => (
+                        <div key={item.id ?? `${item.addon_id ?? item.name}-${idx}`} className="flex justify-between gap-3">
+                          <dt>{formatBookingAddonLabel(item)}</dt>
+                          <dd className="tabular-nums">{peso(item.line_total)}</dd>
+                        </div>
+                      ))}
+                      {fees.serviceFee > 0 ? (
+                        <div className="flex justify-between gap-3">
+                          <dt>Platform fee</dt>
+                          <dd className="tabular-nums">{peso(fees.serviceFee)}</dd>
+                        </div>
+                      ) : null}
                     </dl>
                   ) : null}
                   {b.payment_submitted_at ? (

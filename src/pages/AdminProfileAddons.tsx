@@ -11,7 +11,10 @@ export function AddonsCard({ index, addons, busy, run }: { index: number; addons
   const { editing, open, close } = useInlineForm()
   return (
     <section className="enter-rise card p-4 space-y-3" style={stagger(index)} aria-labelledby="profile-addons">
-      <SectionTitle id="profile-addons" hint="Paddle rental, balls, towels and other extras. Players see them on your club page and pay for them at the club.">
+      <SectionTitle
+        id="profile-addons"
+        hint="Paddle rental, balls, towels and other extras. Mark which ones players can order online during court booking and set an optional rental stock limit."
+      >
         Add-ons
       </SectionTitle>
       {addons.length === 0 ? <p className="text-body text-slate-600">No add-ons yet.</p> : null}
@@ -28,7 +31,16 @@ export function AddonsCard({ index, addons, busy, run }: { index: number; addons
                 }}
               />
             ) : (
-              <ManageRow title={addon.name} shown={addon.is_active} meta={[addonPriceLabel(addon.price, addon.unit), addon.description]}>
+              <ManageRow
+                title={addon.name}
+                shown={addon.is_active}
+                meta={[
+                  addonPriceLabel(addon.price, addon.unit),
+                  addon.online_bookable ? 'Orderable online' : 'Club desk only',
+                  addon.stock_limit != null ? `Stock limit: ${addon.stock_limit}` : null,
+                  addon.description,
+                ]}
+              >
                 <button type="button" id={`addon-${addon.id}-edit`} className={linkStyle}
                   onClick={() => open(addon.id, `addon-${addon.id}-edit`, 'profile-addons')} aria-label={`Edit ${addon.name}`}>
                   Edit
@@ -81,6 +93,8 @@ function AddonForm({
   const [price, setPrice] = useState<string | null>(addon ? String(addon.price) : '')
   const [unit, setUnit] = useState<AddonUnit>(addon?.unit ?? 'per_hour')
   const [active, setActive] = useState(addon?.is_active ?? true)
+  const [onlineBookable, setOnlineBookable] = useState(Boolean(addon?.online_bookable))
+  const [stockLimit, setStockLimit] = useState<string | null>(addon?.stock_limit != null ? String(addon.stock_limit) : '')
   const [problem, setProblem] = useState<string | null>(null)
   const prefix = addon ? `addon-${addon.id}` : 'addon-new'
   const formRef = useRef<HTMLFormElement>(null)
@@ -88,6 +102,8 @@ function AddonForm({
 
   function submit(event: FormEvent) {
     event.preventDefault()
+    const rawStock = (stockLimit ?? '').trim()
+    const parsedStock = rawStock === '' ? null : Number(rawStock)
     const input: ClubAddonInput = {
       id: addon?.id,
       name: name ?? '',
@@ -95,6 +111,8 @@ function AddonForm({
       price: asNumber(price) ?? Number.NaN,
       unit,
       is_active: active,
+      online_bookable: onlineBookable,
+      stock_limit: parsedStock,
     }
     const found = addonProblem(input)
     setProblem(found)
@@ -114,6 +132,31 @@ function AddonForm({
         </div>
       </div>
       <TextField id={`${prefix}-description`} label="Short description (optional)" value={description} onChange={setDescription} placeholder="Two paddles, ask at the desk" max={200} />
+      <div className="space-y-1">
+        <TextField
+          id={`${prefix}-stock`}
+          label="Rental stock limit (optional)"
+          value={stockLimit}
+          onChange={setStockLimit}
+          type="number"
+          inputMode="decimal"
+          placeholder="Leave blank for unlimited"
+        />
+        <p className="text-caption text-muted">Maximum quantity bookable at the same time (e.g. 6 paddles).</p>
+      </div>
+      <div className="space-y-1">
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 text-body font-semibold text-ink">
+          <input
+            id={`${prefix}-online`}
+            type="checkbox"
+            className="h-5 w-5 accent-brand-700"
+            checked={onlineBookable}
+            onChange={(event) => setOnlineBookable(event.target.checked)}
+          />
+          <span>Can be ordered online</span>
+        </label>
+        <p className="pl-8 text-caption text-muted">Players can choose this while booking a court and pay for it together with their court.</p>
+      </div>
       <ActiveToggle id={`${prefix}-active`} checked={active} onChange={setActive} hint="Turn off when it is not available, without deleting it." />
       {problem ? <p className="text-body font-semibold text-red-700" role="alert">{problem}</p> : null}
       <FormButtons saving={saving} onCancel={onCancel} label={addon ? 'Save' : 'Add'} />

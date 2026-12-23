@@ -1,13 +1,15 @@
 import type {
-  PlatformFeeBill, PlatformFeeBillRow, PlatformFeeBillStatus, PlatformFeePaymentStatus, PlatformFeePayTo,
-  PlatformFeePayToInput, PlatformFeeReminder, PlatformFeeWeek,
+  FeePicture, PlatformFeeBill, PlatformFeeBillRow, PlatformFeeBillStatus, PlatformFeePaymentStatus, PlatformFeePayTo,
+  PlatformFeePayToInput, PlatformFeeQr, PlatformFeeReminder, PlatformFeeWeek,
 } from '../../types'
+import { FEE_PROOF_MAX_BYTES, FEE_QR_MAX_BYTES, base64Bytes, feePictureType } from '../feePictures'
 import { activeClubId, clubRoleFor } from './access'
 import { todayISO, uid } from './common'
 import { round2 } from './commissions'
 import type { DemoDB } from './model'
 import { load, save } from './persistence'
 import { audit, requirePlatform } from './platform'
+import { SAMPLE_FEE_QR_BASE64 } from './sampleFeeQr'
 
 /*
  * Mirrors 20261211090000_platform_fee_weekly_bills.sql in the browser demo: weekly bills of the
@@ -42,6 +44,11 @@ export interface DemoFeePayment {
   decision_reason: string | null
 }
 
+export interface DemoFeeProof extends FeePicture {
+  payment_id: string
+  club_id: string
+}
+
 export interface DemoFeeReminder extends PlatformFeeReminder {
   club_id: string
   last_sent_week: string | null
@@ -50,6 +57,31 @@ export interface DemoFeeReminder extends PlatformFeeReminder {
 const PH_OFFSET_MS = 8 * 3600000
 const DAY_MS = 86400000
 const REFERENCE = /^[A-Za-z0-9][A-Za-z0-9 -]{2,58}[A-Za-z0-9]$/
+
+const SAMPLE_FEE_QR: PlatformFeeQr = {
+  id: 'feeqr_sample', mime_type: 'image/png', image_base64: SAMPLE_FEE_QR_BASE64, updated_at: '2026-12-24T00:00:00.000Z',
+}
+
+/** Browser storage is small; a full demo gets a clear message instead of a browser error. */
+function saveFees(db: DemoDB) {
+  try {
+    save(db)
+  } catch {
+    throw new Error('The demo has no room left in this browser for more pictures. Remove some demo photos and try again.')
+  }
+}
+
+function checkPicture(base64: string, maxBytes: number, tooLarge: string): FeePicture {
+  const mime_type = feePictureType(base64)
+  if (!mime_type) throw new Error('The picture must be a PNG, JPEG or WebP')
+  if (base64Bytes(base64) > maxBytes) throw new Error(tooLarge)
+  return { mime_type, image_base64: base64 }
+}
+
+function sameReference(a: string, b: string) {
+  const plain = (value: string) => value.toLowerCase().replace(/[\s-]/g, '')
+  return plain(a) === plain(b)
+}
 
 /** The Philippine calendar day of an instant, as YYYY-MM-DD. */
 function phDate(at: number) {
@@ -82,7 +114,11 @@ function tables(db: DemoDB) {
   db.feeBills ??= []
   db.feePayments ??= []
   db.feeReminders ??= []
-  db.feePayTo ??= { pay_to_method: null, pay_to_name: null, pay_to_account: null, qr_image_url: null, instructions: null, updated_at: null }
+  db.feeProofs ??= []
+  db.feePayTo ??= {
+    pay_to_method: 'Online payment', pay_to_name: 'Sample account', pay_to_account: '0000 000 0000', qr_image_url: null,
+    instructions: 'This is a demo. Do not send real money.', updated_at: null,
+  }
   return { bills: db.feeBills, payments: db.feePayments, reminders: db.feeReminders }
 }
 
@@ -192,19 +228,43 @@ function findBill(db: DemoDB, billId: string) {
   return bill
 }
 
+/** The superadmin sees every club (null); a club admin only the active one. */
+function feeReaderClub(db: DemoDB) {
+  return db.platformRoles.some((row) => row.user_id === db.sessionUserId) ? null : requireFeeAdmin(db)
+}
+
 export const platformFeeOperations = {
   feePayTo(): PlatformFeePayTo {
     const db = load()
-    if (!db.platformRoles.some((row) => row.user_id === db.sessionUserId)) requireFeeAdmin(db)
+    feeReaderClub(db)
     tables(db)
     return { ...db.feePayTo! }
+  },
+
+  feeQr(): PlatformFeeQr | null {
+    const db = load()
+    feeReaderClub(db)
+    return db.feeQr === undefined ? SAMPLE_FEE_QR : db.feeQr
+  },
+
+  feeProofIds(): string[] {
+    const db = load()
+    const clubId = feeReaderClub(db)
+    return (db.feeProofs ?? []).filter((row) => !clubId || row.club_id === clubId).map((row) => row.payment_id)
+  },
+
+  feeProof(paymentId: string): FeePicture | null {
+    const db = load()
+    const clubId = feeReaderClub(db)
+    const row = (db.feeProofs ?? []).find((proof) => proof.payment_id === paymentId && (!clubId || proof.club_id === clubId))
+    return row ? { mime_type: row.mime_type, image_base64: row.image_base64 } : null
   },
 
   adminFeeBills(): PlatformFeeBill[] {
     const db = load()
     const clubId = requireFeeAdmin(db)
     runFeeBilling(db, clubId)
-    save(db)
+    saveFees(db)
     return tables(db).bills.filter((bill) => bill.club_id === clubId)
       .sort((a, b) => b.week_start.localeCompare(a.week_start))
       .map((bill) => billView(db, bill))
@@ -221,7 +281,7 @@ export const platformFeeOperations = {
     }
   },
 
-  submitFeePayment(billId: string, reference: string, note?: string | null): string {
+  submitFeePayment(billId: string, reference: string, note?: string | null, proofBase64?: string | null): string {
     const db = load()
     const clubId = requireFeeAdmin(db)
     const bill = tables(db).bills.find((row) => row.id === billId && row.club_id === clubId)
@@ -232,13 +292,20 @@ export const platformFeeOperations = {
     if (!REFERENCE.test(ref)) throw new Error('Enter the payment reference number (4 to 60 letters or numbers)')
     const text = note?.trim() || null
     if (text && text.length > 300) throw new Error('Keep the note to 300 characters')
+    if (db.feePayments!.some((row) => (row.status === 'pending' || row.status === 'approved') && sameReference(row.reference, ref))) {
+      throw Object.assign(new Error('This reference number was already used for another payment. Check it and try again.'), { code: '23505' })
+    }
     const id = uid('feepay')
+    if (proofBase64) {
+      const picture = checkPicture(proofBase64, FEE_PROOF_MAX_BYTES, 'The screenshot is too large')
+      db.feeProofs!.push({ payment_id: id, club_id: clubId, ...picture })
+    }
     db.feePayments!.push({
       id, bill_id: bill.id, club_id: clubId, amount: bill.amount, reference: ref, note: text,
       submitted_at: todayISO(), status: 'pending', decision_reason: null,
     })
     bill.status = 'payment_sent'
-    save(db)
+    saveFees(db)
     return id
   },
 
@@ -256,7 +323,7 @@ export const platformFeeOperations = {
     const index = reminders.findIndex((row) => row.club_id === clubId)
     if (weekday === null) {
       if (index >= 0) reminders.splice(index, 1)
-      save(db)
+      saveFees(db)
       return
     }
     if (!Number.isInteger(weekday) || weekday < 1 || weekday > 6) throw new Error('Pick a day from Monday to Saturday (bills are due on Saturday)')
@@ -266,7 +333,7 @@ export const platformFeeOperations = {
     const row: DemoFeeReminder = { club_id: clubId, weekday, hour, note: text, last_sent_week: index >= 0 ? reminders[index].last_sent_week : null }
     if (index >= 0) reminders[index] = row
     else reminders.push(row)
-    save(db)
+    saveFees(db)
   },
 
   platformSetFeePayTo(input: PlatformFeePayToInput) {
@@ -276,20 +343,40 @@ export const platformFeeOperations = {
     const qr = clean(input.qr_image_url)
     if (qr && !/^https:\/\//.test(qr)) throw new Error('The QR picture must be an https:// link')
     tables(db)
+    const before = db.feePayTo!
     db.feePayTo = {
       pay_to_method: clean(input.pay_to_method), pay_to_name: clean(input.pay_to_name),
-      pay_to_account: clean(input.pay_to_account), qr_image_url: qr, instructions: clean(input.instructions),
+      // As in the database, the older link is ignored once a QR has been uploaded.
+      pay_to_account: clean(input.pay_to_account), qr_image_url: db.feeQr === undefined ? qr : null, instructions: clean(input.instructions),
       updated_at: todayISO(),
     }
-    audit(db, actor, 'platform_fee.pay_to', null, { method: db.feePayTo.pay_to_method, has_qr: qr !== null })
-    save(db)
+    audit(db, actor, 'platform_fee.pay_to', null, {
+      method: db.feePayTo.pay_to_method, has_qr: db.feePayTo.qr_image_url !== null,
+      old_name: before.pay_to_name, new_name: db.feePayTo.pay_to_name,
+      old_account: before.pay_to_account, new_account: db.feePayTo.pay_to_account,
+    })
+    saveFees(db)
+  },
+
+  /** The database keeps old pictures; the demo keeps only the current one, to save browser storage. */
+  platformSetFeeQr(base64: string | null) {
+    const db = load()
+    const actor = requirePlatform(db)
+    const before = db.feeQr === undefined ? SAMPLE_FEE_QR : db.feeQr
+    db.feeQr = base64 === null
+      ? null
+      : { id: uid('feeqr'), ...checkPicture(base64, FEE_QR_MAX_BYTES, 'The QR picture is too large (1 MB at most)'), updated_at: todayISO() }
+    tables(db)
+    db.feePayTo!.qr_image_url = null
+    audit(db, actor, 'platform_fee.qr', null, { old_qr: before?.id ?? null, new_qr: db.feeQr?.id ?? null })
+    saveFees(db)
   },
 
   platformFeeBills(status?: PlatformFeeBillStatus | null): PlatformFeeBillRow[] {
     const db = load()
     requirePlatform(db)
     runFeeBilling(db, null)
-    save(db)
+    saveFees(db)
     return tables(db).bills
       .filter((bill) => !status || bill.status === status)
       .map((bill): PlatformFeeBillRow => {
@@ -326,7 +413,7 @@ export const platformFeeOperations = {
       notifyAdmins(db, bill.club_id, 'Oops! Platform fee payment not approved',
         `Brinely could not confirm your payment for ${weekLabel(bill.week_start)}: ${text}. Please check it and send the reference again.`)
     }
-    save(db)
+    saveFees(db)
   },
 
   platformCloseFeeWeek(billId: string, reason: string) {
@@ -341,7 +428,7 @@ export const platformFeeOperations = {
     const from = bill.status
     Object.assign(bill, { status: 'waived', is_closed: true, closed_at: todayISO(), close_reason: text })
     audit(db, actor, 'platform_fee.week_closed', bill.club_id, { bill_id: bill.id, from, reason: text })
-    save(db)
+    saveFees(db)
   },
 
   platformReopenFeeWeek(billId: string, reason: string) {
@@ -356,6 +443,6 @@ export const platformFeeOperations = {
     const from = bill.status
     Object.assign(bill, { status: 'unpaid', is_closed: false, closed_at: null, close_reason: null, overdue_notified: false })
     audit(db, actor, 'platform_fee.week_reopened', bill.club_id, { bill_id: bill.id, from, reason: text })
-    save(db)
+    saveFees(db)
   },
 }

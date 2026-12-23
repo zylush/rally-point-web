@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoStore, type DemoDB } from './demoStore'
 import { feeWeekStart, runFeeBilling } from './demo/platformFees'
+import { SAMPLE_FEE_QR_BASE64 } from './demo/sampleFeeQr'
+import { FEE_PROOF_MAX_BYTES } from './feePictures'
 import { setActiveClubId } from './clubContext'
 import { DEMO_CLUB_ID, DEMO_DAVAO_CLUB_ID, DEMO_VENUE_ID } from './tenant'
 
@@ -67,9 +69,9 @@ describe('demo platform fee weekly bills', () => {
     expect(titles).toEqual(['Oops! Your platform fee is overdue', 'Your weekly platform fee is ready'])
   })
 
-  it('keeps the pay-to details empty until the superadmin sets them', () => {
+  it('shows only sample pay-to details until the superadmin sets them', () => {
     asAdmin()
-    expect(demoStore.feePayTo().qr_image_url).toBeNull()
+    expect(demoStore.feePayTo()).toMatchObject({ pay_to_name: 'Sample account', pay_to_account: '0000 000 0000', qr_image_url: null })
     expect(() => demoStore.platformSetFeePayTo({ pay_to_method: 'GCash', pay_to_name: null, pay_to_account: null, qr_image_url: null, instructions: null }))
       .toThrow('Platform access required')
   })
@@ -132,5 +134,118 @@ describe('demo platform fee weekly bills', () => {
     expect(demoStore.notifications('user_admin').filter((n) => n.title === 'Reminder: pay your platform fee')).toHaveLength(1)
     demoStore.setFeeReminder(null, 0)
     expect(demoStore.feeReminder()).toBeNull()
+  })
+})
+
+describe('demo platform fee QR and proof of payment', () => {
+  const picture = SAMPLE_FEE_QR_BASE64
+
+  function asSuperadmin() {
+    demoStore.login('superadmin@brinely.info', 'superadmin123')
+    setActiveClubId(null)
+  }
+
+  beforeEach(() => {
+    resetAll()
+    seedCharges()
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('starts with the sample QR, also for demo data saved before QR pictures existed', () => {
+    updateDb((db) => {
+      delete db.feeQr
+      delete db.feeProofs
+    })
+    asAdmin()
+    expect(demoStore.feeQr()).toMatchObject({ id: 'feeqr_sample', mime_type: 'image/png' })
+    expect(demoStore.feeProofIds()).toEqual([])
+    expect(demoStore.adminFeeBills()).toHaveLength(1)
+  })
+
+  it('lets only the superadmin set or remove the QR, and audits both', () => {
+    asAdmin()
+    expect(() => demoStore.platformSetFeeQr(picture)).toThrow('Platform access required')
+    asSuperadmin()
+    expect(() => demoStore.platformSetFeeQr(btoa('<svg></svg>'))).toThrow('PNG, JPEG or WebP')
+    demoStore.platformSetFeeQr(picture)
+    const saved = demoStore.feeQr()!
+    demoStore.platformSetFeePayTo({ pay_to_method: null, pay_to_name: 'New name', pay_to_account: '1', qr_image_url: null, instructions: null })
+    expect(demoStore.feeQr()).toEqual(saved)
+    demoStore.platformSetFeeQr(null)
+    expect(demoStore.feeQr()).toBeNull()
+    const entries = demoStore.get().auditLog.filter((row) => row.action.startsWith('platform_fee.'))
+    expect(entries.map((row) => row.details)).toEqual([
+      { old_qr: saved.id, new_qr: null },
+      expect.objectContaining({ old_name: 'Sample account', new_name: 'New name', old_account: '0000 000 0000', new_account: '1' }),
+      { old_qr: 'feeqr_sample', new_qr: saved.id },
+    ])
+    demoStore.login('staff@brinely.info', 'staff123')
+    setActiveClubId(DEMO_CLUB_ID)
+    expect(() => demoStore.feeQr()).toThrow('Only this club’s admins')
+  })
+
+  it('drops the older link when the QR is set or removed, and ignores links after that', () => {
+    const input = { pay_to_method: null, pay_to_name: 'Name', pay_to_account: '1', qr_image_url: 'https://example.test/old.png', instructions: null }
+    asSuperadmin()
+    demoStore.platformSetFeePayTo(input)
+    expect(demoStore.feePayTo().qr_image_url).toBe('https://example.test/old.png')
+    demoStore.platformSetFeeQr(picture)
+    expect(demoStore.feePayTo().qr_image_url).toBeNull()
+    demoStore.platformSetFeeQr(null)
+    demoStore.platformSetFeePayTo(input)
+    expect(demoStore.feePayTo()).toMatchObject({ pay_to_account: '1', qr_image_url: null })
+  })
+
+  it('saves a payment with its screenshot for that club and the superadmin only', () => {
+    asAdmin()
+    const [bill] = demoStore.adminFeeBills()
+    const tooLarge = btoa('\x89PNG\r\n\x1a\n' + 'x'.repeat(FEE_PROOF_MAX_BYTES))
+    expect(() => demoStore.submitFeePayment(bill.id, 'OP12345678', null, tooLarge)).toThrow('too large')
+    expect(demoStore.adminFeeBills()[0].status).toBe('unpaid')
+    const id = demoStore.submitFeePayment(bill.id, 'OP12345678', null, picture)
+    expect(demoStore.feeProofIds()).toEqual([id])
+    expect(demoStore.feeProof(id)).toEqual({ mime_type: 'image/png', image_base64: picture })
+    expect(demoStore.feeProof('other')).toBeNull()
+
+    asSuperadmin()
+    expect(demoStore.feeProofIds()).toEqual([id])
+    expect(demoStore.feeProof(id)).not.toBeNull()
+
+    updateDb((db) => {
+      const role = db.clubRoles.find((row) => row.user_id === 'user_admin' && row.club_id === DEMO_CLUB_ID)!
+      db.clubRoles.push({ ...role, club_id: DEMO_DAVAO_CLUB_ID })
+    })
+    asAdmin()
+    setActiveClubId(DEMO_DAVAO_CLUB_ID)
+    expect(demoStore.feeProofIds()).toEqual([])
+    expect(demoStore.feeProof(id)).toBeNull()
+  })
+
+  it('refuses a live reference again across clubs, ignoring case, spaces and hyphens', () => {
+    updateDb((db) => {
+      const role = db.clubRoles.find((row) => row.user_id === 'user_admin' && row.club_id === DEMO_CLUB_ID)!
+      db.clubRoles.push({ ...role, club_id: DEMO_DAVAO_CLUB_ID })
+    })
+    asAdmin()
+    demoStore.submitFeePayment(demoStore.adminFeeBills()[0].id, 'OP 1234-abc')
+    setActiveClubId(DEMO_DAVAO_CLUB_ID)
+    const [davao] = demoStore.adminFeeBills()
+    expect(() => demoStore.submitFeePayment(davao.id, 'op1234 ABC')).toThrow('This reference number was already used for another payment. Check it and try again.')
+
+    asSuperadmin()
+    demoStore.platformDecideFeePayment(demoStore.platformFeeBills('payment_sent')[0].payment_id!, false, 'Not found')
+    asAdmin()
+    setActiveClubId(DEMO_DAVAO_CLUB_ID)
+    expect(demoStore.submitFeePayment(davao.id, 'op1234 ABC')).toBeTruthy()
+  })
+
+  it('gives a plain message and saves nothing when the browser storage is full', () => {
+    asAdmin()
+    const [bill] = demoStore.adminFeeBills()
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    expect(() => demoStore.submitFeePayment(bill.id, 'OP12345678', null, picture)).toThrow('no room left in this browser')
+    vi.restoreAllMocks()
+    expect(demoStore.adminFeeBills()[0].status).toBe('unpaid')
+    expect(demoStore.feeProofIds()).toEqual([])
   })
 })

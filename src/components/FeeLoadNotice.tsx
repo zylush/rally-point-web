@@ -23,3 +23,8 @@ export function PayToLoadNotice({ load }: { load: FeeLoad }) {
   if (load.error) return <RetryAlert message="Could not load Brinely’s payment details." retry={load.retry} />
   return load.loading ? <p role="status" className="p-4 text-body">Loading payment details…</p> : null
 }
+
+export function QrLoadNotice({ load }: { load: FeeLoad }) {
+  if (load.error) return <RetryAlert message="Could not load Brinely’s QR picture." retry={load.retry} />
+  return load.loading ? <p role="status" className="p-4 text-body">Loading the QR picture…</p> : null
+}

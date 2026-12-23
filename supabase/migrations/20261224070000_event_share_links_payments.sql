@@ -35,7 +35,7 @@ begin
      or to_regprocedure('private.tournament_platform_audit(text, uuid, jsonb)') is null
      or to_regprocedure('private.live_match_fields_json(public.club_tournament_matches)') is null
      or to_regprocedure('private.can_operate_venue(uuid, uuid)') is null then
-    raise exception 'Required prerequisites missing before 20261221090000_event_share_links_payments.sql';
+    raise exception 'Required prerequisites missing before 20261224070000_event_share_links_payments.sql';
   end if;
 end;
 $$;
@@ -141,7 +141,7 @@ create unique index if not exists open_play_registrations_club_ref_uniq
   where payment_reference is not null and status in ('awaiting_confirmation', 'confirmed');
 
 alter table public.open_play_registrations enable row level security;
-revoke all on table public.open_play_registrations from public, anon, authenticated;
+revoke all on table public.open_play_registrations from public, anon, authenticated, service_role;
 drop policy if exists no_direct_api_access on public.open_play_registrations;
 create policy no_direct_api_access on public.open_play_registrations
   as restrictive for all to anon, authenticated using (false) with check (false);
@@ -190,7 +190,7 @@ create unique index club_tournament_registrations_active_partner_uniq
   where partner_member_id is not null and status not in ('rejected', 'expired', 'cancelled');
 
 drop index if exists public.club_tournament_registrations_active_payment_ref_uniq;
-create unique index club_tournament_registrations_club_ref_uniq
+create unique index club_tournament_registrations_active_payment_ref_uniq
   on public.club_tournament_registrations (club_id, upper(payment_reference))
   where payment_reference is not null and status in ('awaiting_confirmation', 'confirmed');
 
@@ -676,7 +676,7 @@ as $$
        and r.tournament_id = p_t.id
        and (
          r.status = 'awaiting_confirmation'
-         or (r.status = 'pending_payment' and (r.hold_expires_at is null or r.hold_expires_at > now()))
+         or (r.status = 'pending_payment' and r.hold_expires_at > now())
          or (r.status = 'offered' and (r.offer_expires_at is null or r.offer_expires_at > now()))
        ))
   )::integer;
@@ -871,6 +871,12 @@ begin
   if p_start_at is null or p_end_at is null or p_end_at <= p_start_at then
     raise exception 'End time must be after start time' using errcode = '22023';
   end if;
+  if p_start_at < now() - interval '5 minutes' then
+    raise exception 'Pick a start time that has not passed' using errcode = '22023';
+  end if;
+  if p_end_at > p_start_at + interval '24 hours' then
+    raise exception 'An open play session can last up to 24 hours' using errcode = '22023';
+  end if;
   if p_capacity is null or p_capacity < 2 or p_capacity > 64 then
     raise exception 'Capacity must be between 2 and 64' using errcode = '22023';
   end if;
@@ -997,6 +1003,9 @@ begin
   if p_start_at is null or p_end_at is null or p_end_at <= p_start_at then
     raise exception 'End time must be after start time' using errcode = '22023';
   end if;
+  if p_end_at > p_start_at + interval '24 hours' then
+    raise exception 'An open play session can last up to 24 hours' using errcode = '22023';
+  end if;
   if p_capacity is null or p_capacity < 2 or p_capacity > 64 then
     raise exception 'Capacity must be between 2 and 64' using errcode = '22023';
   end if;
@@ -1048,6 +1057,9 @@ begin
   perform private.release_lapsed_holds(p_club_id);
 
   if p_open_play_id is null then
+    if p_start_at < now() - interval '5 minutes' then
+      raise exception 'Pick a start time that has not passed' using errcode = '22023';
+    end if;
     insert into public.open_plays (
       club_id, venue_id, title, court_id, start_at, end_at,
       capacity, fee, skill_level, notes, created_by,
@@ -1097,6 +1109,13 @@ begin
 
     if not found then
       raise exception 'Open play session not found' using errcode = 'P0002';
+    end if;
+
+    if v_op.status not in ('open'::public.open_play_status, 'full'::public.open_play_status) then
+      raise exception 'Only an upcoming session can be changed' using errcode = '22023';
+    end if;
+    if p_start_at is distinct from v_op.start_at and p_start_at < now() - interval '5 minutes' then
+      raise exception 'Pick a start time that has not passed' using errcode = '22023';
     end if;
 
     perform private.sweep_open_play_registrations(v_op.id);
@@ -1257,12 +1276,12 @@ begin
           'club_id', c.club_id,
           'venue_id', c.venue_id,
           'name', c.name,
-          'type', c.type,
-          'surface', c.surface,
+          'type', c.court_type,
+          'surface', null,
           'status', c.status,
           'hourly_rate', c.hourly_rate,
           'member_rate', c.member_rate,
-          'notes', c.notes
+          'notes', null
         ) else null end,
         'registrations', coalesce((
           select jsonb_agg(
@@ -1825,11 +1844,8 @@ begin
   else
     v_club := private.current_club_id();
     v_role := private.current_club_role(v_club);
-    if v_club is null or v_reg.club_id <> v_club or v_role not in ('staff'::public.user_role, 'admin'::public.user_role) then
+    if v_club is null or v_reg.club_id <> v_club or v_role is null or v_role not in ('staff'::public.user_role, 'admin'::public.user_role) then
       raise exception 'Club staff or admin access required' using errcode = '42501';
-    end if;
-    if v_role = 'staff'::public.user_role and private.can_operate_venue(v_club, v_reg.venue_id) is not true then
-      raise exception 'Only staff assigned to this location can decide payments' using errcode = '42501';
     end if;
   end if;
 
@@ -1847,6 +1863,9 @@ begin
 
   if v_op.id is null then
     raise exception 'Open play session not found' using errcode = 'P0002';
+  end if;
+  if v_role = 'staff'::public.user_role and private.can_operate_venue(v_club, v_op.venue_id) is not true then
+    raise exception 'Only staff assigned to this location can decide payments' using errcode = '42501';
   end if;
 
   select * into v_reg
@@ -1955,7 +1974,7 @@ begin
     raise exception 'Club staff or admin access required' using errcode = '42501';
   end if;
   v_role := private.current_club_role(v_club);
-  if v_club is null or v_role not in ('staff'::public.user_role, 'admin'::public.user_role) then
+  if v_club is null or v_role is null or v_role not in ('staff'::public.user_role, 'admin'::public.user_role) then
     raise exception 'Club staff or admin access required' using errcode = '42501';
   end if;
 
@@ -2804,6 +2823,24 @@ begin
 end;
 $$;
 
+create or replace function private.published_event_counts(p_event_id uuid)
+returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_build_object(
+    'division_count', (
+      select count(*)::integer from public.club_tournaments t
+      where t.event_id = p_event_id and t.status <> 'cancelled' and t.is_published
+    ),
+    'total_players', (
+      select count(*)::integer
+      from public.club_tournament_entries en
+      join public.club_tournaments t on t.id = en.tournament_id and t.club_id = en.club_id
+      where t.event_id = p_event_id and t.status <> 'cancelled' and t.is_published
+    )
+  );
+$$;
+
 create or replace function public.list_public_tournament_events(
   p_status text default null,
   p_limit integer default 30
@@ -2822,6 +2859,7 @@ begin
   return coalesce((
     select jsonb_agg(
       private.event_summary_json(ev.id)
+        || private.published_event_counts(ev.id)
         || jsonb_build_object(
           'club', jsonb_build_object('slug', ev.slug, 'name', ev.club_name, 'city', ev.city),
           'divisions', coalesce((
@@ -2891,6 +2929,7 @@ begin
   end if;
 
   return v_payload || jsonb_build_object(
+    'event', (v_payload -> 'event') || private.published_event_counts(p_event_id),
     'divisions', v_published_divisions,
     'can_manage', false
   );
@@ -2950,6 +2989,10 @@ begin
      or (v_payload -> 'tournament' ->> 'status') = 'cancelled'
      or coalesce((v_payload -> 'tournament' ->> 'is_published')::boolean, true) = false then
     return null;
+  end if;
+  if jsonb_typeof(v_payload -> 'event') = 'object' then
+    v_payload := jsonb_set(v_payload, '{event}',
+      (v_payload -> 'event') || private.published_event_counts((v_payload -> 'event' ->> 'id')::uuid));
   end if;
   return v_payload || jsonb_build_object('can_score', false, 'can_manage', false);
 end;
@@ -3745,6 +3788,7 @@ declare
   v_decision text := lower(btrim(coalesce(p_decision, '')));
   v_reason text := nullif(private.tidy_name(p_reason), '');
   v_reg public.club_tournament_registrations;
+  v_was_waitlisted boolean;
   v_t public.club_tournaments;
   v_confirmed integer;
   v_occupied integer;
@@ -3792,6 +3836,13 @@ begin
     raise exception 'Only staff assigned to this location can decide payments' using errcode = '42501';
   end if;
 
+  -- Re-read under the division lock, then remember it: the sweep below may itself give a free place
+  -- to this waitlisted entry, and that is what staff asked for, not an error.
+  select r.status = 'waitlisted' into v_was_waitlisted
+  from public.club_tournament_registrations r
+  where r.id = p_registration_id and r.club_id = v_club
+  for update;
+
   perform private.sweep_tournament_registrations(v_t.id);
 
   select * into v_reg
@@ -3799,12 +3850,16 @@ begin
   where r.id = p_registration_id and r.club_id = v_club
   for update;
 
-  if v_decision = 'confirm' then
-    if v_reg.status not in ('awaiting_confirmation', 'pending_payment', 'waitlisted') then
+  if v_was_waitlisted and v_reg.status = 'confirmed' and v_decision in ('confirm', 'promote') then
+    null;
+  elsif v_decision = 'confirm' then
+    if v_reg.status not in ('awaiting_confirmation', 'pending_payment', 'waitlisted')
+       and not (v_was_waitlisted and v_reg.status = 'offered') then
       raise exception 'This registration cannot be confirmed in its current state' using errcode = '22023';
     end if;
-    if v_reg.status = 'waitlisted' then
-      v_occupied := private.tournament_occupied_slot_count(v_t);
+    if v_reg.status in ('waitlisted', 'offered') then
+      v_occupied := private.tournament_occupied_slot_count(v_t)
+        - case when v_reg.status = 'offered' then 1 else 0 end;
       if v_t.max_entries is not null and v_occupied >= v_t.max_entries then
         raise exception 'Division is already at capacity' using errcode = '22023';
       end if;
@@ -4158,6 +4213,7 @@ alter function private.open_play_registration_json(uuid) owner to postgres;
 alter function private.open_play_staff_registration_json(uuid) owner to postgres;
 alter function private.open_play_public_payload(uuid, uuid, uuid) owner to postgres;
 alter function private.tournament_occupied_slot_count(public.club_tournaments) owner to postgres;
+alter function private.published_event_counts(uuid) owner to postgres;
 alter function private.renumber_tournament_waitlist(uuid) owner to postgres;
 alter function private.sweep_tournament_registrations(uuid) owner to postgres;
 alter function private.tournament_registration_json(uuid) owner to postgres;
@@ -4175,6 +4231,7 @@ revoke all on function private.open_play_registration_json(uuid) from public, an
 revoke all on function private.open_play_staff_registration_json(uuid) from public, anon, authenticated, service_role;
 revoke all on function private.open_play_public_payload(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.tournament_occupied_slot_count(public.club_tournaments) from public, anon, authenticated, service_role;
+revoke all on function private.published_event_counts(uuid) from public, anon, authenticated, service_role;
 revoke all on function private.renumber_tournament_waitlist(uuid) from public, anon, authenticated, service_role;
 revoke all on function private.sweep_tournament_registrations(uuid) from public, anon, authenticated, service_role;
 revoke all on function private.tournament_registration_json(uuid) from public, anon, authenticated, service_role;

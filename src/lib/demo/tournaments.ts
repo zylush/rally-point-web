@@ -1082,13 +1082,18 @@ function buildSummary(db: DemoDB, tournament: DemoTournament): TournamentSummary
   }
 }
 
-function buildEventSummary(db: DemoDB, event: DemoTournamentEvent): TournamentEventSummary {
+function buildEventSummary(
+  db: DemoDB,
+  event: DemoTournamentEvent,
+  { publishedOnly = false }: { publishedOnly?: boolean } = {},
+): TournamentEventSummary {
   ensureTournamentEntriesMigrated(db)
   const venue = event.venue_id
     ? db.venues.find((v) => v.id === event.venue_id && v.club_id === event.club_id)
     : undefined
   const divisions = (db.clubTournaments ?? []).filter(
-    (t) => t.club_id === event.club_id && t.event_id === event.id && t.status !== 'cancelled',
+    (t) => t.club_id === event.club_id && t.event_id === event.id && t.status !== 'cancelled'
+      && (!publishedOnly || (t.is_published ?? true)),
   )
   const divIds = new Set(divisions.map((d) => d.id))
   const totalPlayers = (db.clubTournamentEntries ?? []).filter(
@@ -1114,7 +1119,7 @@ function buildDetail(
   db: DemoDB,
   club: Club,
   tournament: DemoTournament,
-  opts: { myMemberId: string | null; canScore: boolean; canManage: boolean; includeAdmin: boolean },
+  opts: { myMemberId: string | null; canScore: boolean; canManage: boolean; includeAdmin: boolean; publishedOnly?: boolean },
 ): TournamentDetail {
   ensureTournamentEntriesMigrated(db)
   const entryRows = (db.clubTournamentEntries ?? [])
@@ -1303,7 +1308,7 @@ function buildDetail(
 
   return {
     club: { id: club.id, slug: club.slug, name: club.name },
-    event: parentEvent ? buildEventSummary(db, parentEvent) : null,
+    event: parentEvent ? buildEventSummary(db, parentEvent, opts) : null,
     tournament: buildSummary(db, tournament),
     players,
     entries,
@@ -2471,7 +2476,7 @@ function buildEventDetail(
 
   return {
     club: { id: club.id, slug: club.slug, name: club.name },
-    event: buildEventSummary(db, event),
+    event: buildEventSummary(db, event, opts),
     divisions,
     can_manage: opts.canManage,
   }
@@ -2837,6 +2842,7 @@ export const tournamentOperations = {
       canScore: false,
       canManage: false,
       includeAdmin: false,
+      publishedOnly: true,
     })
   },
 
@@ -2865,7 +2871,7 @@ export const tournamentOperations = {
       )
       .slice(0, max)
       .map(({ event, club }) => ({
-        ...buildEventSummary(db, event),
+        ...buildEventSummary(db, event, { publishedOnly: true }),
         divisions: (db.clubTournaments ?? [])
           .filter((t) => t.club_id === club.id && t.event_id === event.id && t.status !== 'cancelled' && (t.is_published ?? true))
           .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1))
@@ -2884,7 +2890,10 @@ export const tournamentOperations = {
     if (!club) return null
     const max = clampLimit(limit, 20, 50)
     return (db.clubTournamentEvents ?? [])
-      .filter((e) => e.club_id === club.id && e.status !== 'cancelled')
+      .filter((e) => e.club_id === club.id && e.status !== 'cancelled'
+        && (db.clubTournaments ?? []).some(
+          (t) => t.club_id === e.club_id && t.event_id === e.id && t.status !== 'cancelled' && (t.is_published ?? true),
+        ))
       .slice()
       .sort((a, b) =>
         STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
@@ -2893,9 +2902,9 @@ export const tournamentOperations = {
       )
       .slice(0, max)
       .map((event) => ({
-        ...buildEventSummary(db, event),
+        ...buildEventSummary(db, event, { publishedOnly: true }),
         divisions: (db.clubTournaments ?? [])
-          .filter((t) => t.club_id === club.id && t.event_id === event.id && t.status !== 'cancelled')
+          .filter((t) => t.club_id === club.id && t.event_id === event.id && t.status !== 'cancelled' && (t.is_published ?? true))
           .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1))
           .map((t) => buildSummary(db, t)),
       }))

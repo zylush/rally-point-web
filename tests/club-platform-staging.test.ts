@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -1003,6 +1003,58 @@ describe('staging releases', () => {
     const postflight = contents.get('supabase/verification/tournament_events_postflight.sql')?.toString('utf8') ?? ''
     expect([...postflight.matchAll(/select \d+, '([a-z_]+)'/g)].map(match => match[1])).toEqual([...tournamentEventsChecks])
     expect(postflight).toContain('= 67')
+  })
+
+  it('builds the analytics, add-ons and events release on the 69-migration state and re-runs every earlier check', async () => {
+    const { addonsPostflightCopies, analyticsAddonsEventsRelease, integrityCheckFile, releaseManifest, releases, tournamentEventsRelease,
+      verifyApplyGate } = await load()
+    const { analyticsAddonsEventsChecks, platformFeeQrAndProofChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = analyticsAddonsEventsRelease
+    expect(release.baseVersions).toEqual([...tournamentEventsRelease.baseVersions,
+      '20261217090000', '20261217100000', '20261217110000', '20261218090000', '20261223151404', '20261223151411'])
+    expect(release.baseVersions).toHaveLength(69)
+    expect(release.migrations).toEqual(['20261224070000_event_share_links_payments.sql',
+      '20261224080000_addon_moves_and_draft_events.sql', '20261224090000_platform_fee_qr_and_proof.sql'])
+    expect(release.stateCheck).toEqual({ file: 'tournament_events_addons_state_check.sql', kind: 'tournamentEvents' })
+    expect(release.postChecks.slice(0, 3)).toEqual([
+      { file: 'analytics_addons_events_postflight.sql', kind: 'analyticsAddonsEvents', ignore: [] },
+      { file: 'platform_fee_qr_and_proof_postflight.sql', kind: 'platformFeeQrAndProof', ignore: [] },
+      { file: 'tournament_events_postflight.sql', kind: 'tournamentEvents', ignore: ['ledger_has_tournament_events'] },
+    ])
+    const original = (file: string) => file.replace(/_addons_postflight\.sql$/, '_postflight.sql')
+    const rerun = release.postChecks.slice(3) as { file: string }[]
+    expect(rerun.map(check => ({ ...check, file: original(check.file) }))).toEqual(tournamentEventsRelease.postChecks.slice(1))
+    expect(rerun.filter(check => check.file !== original(check.file)).map(check => check.file).sort())
+      .toEqual(addonsPostflightCopies.map((name: string) => `${name}_addons_postflight.sql`).sort())
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    const rows = (sql: string) => [...sql.matchAll(/select \d+, '([a-z_]+)', (true|false)/g)].map(match => `${match[1]} ${match[2]}`)
+    for (const name of addonsPostflightCopies) {
+      const copy = contents.get(`supabase/verification/${name}_addons_postflight.sql`)?.toString('utf8') ?? ''
+      expect(rows(copy).length, name).toBeGreaterThan(0)
+      expect(rows(copy), name).toEqual(rows(readFileSync(join('supabase/verification', `${name}_postflight.sql`), 'utf8')))
+    }
+    expect(integrityCheckFile(tournamentEventsRelease)).toBe('staging_privacy_readonly_preflight.sql')
+    expect(integrityCheckFile(release)).toBe('staging_integrity_early_end_preflight.sql')
+    const integrityLines = (sql: string) => sql.slice(sql.indexOf('with checks as (')).split('\n')
+    const strict = integrityLines(readFileSync('supabase/verification/staging_privacy_readonly_preflight.sql', 'utf8').replace(/\r/g, ''))
+    const relaxed = integrityLines(contents.get('supabase/verification/staging_integrity_early_end_preflight.sql')?.toString('utf8') ?? '')
+    expect(strict.filter(line => !relaxed.includes(line)).map(line => line.trim()))
+      .toEqual(["or a.interval is distinct from tstzrange(s.start_at, s.end_at, '[)')))"])
+    expect(relaxed.filter(line => !strict.includes(line)).map(line => line.trim())).toEqual([
+      "or (a.interval is distinct from tstzrange(s.start_at, s.end_at, '[)')",
+      "and not (a.status = 'completed' and s.status = 'completed'",
+      'and lower(a.interval) = s.start_at and upper(a.interval) > s.end_at))))'])
+    const names = (file: string) => rows(contents.get(`supabase/verification/${file}`)?.toString('utf8') ?? '').map(row => row.split(' ')[0])
+    expect(names('analytics_addons_events_postflight.sql')).toEqual([...analyticsAddonsEventsChecks])
+    expect(names('platform_fee_qr_and_proof_postflight.sql')).toEqual([...platformFeeQrAndProofChecks])
+    expect(contents.get('supabase/verification/analytics_addons_events_postflight.sql')?.toString('utf8')).toContain('= 72')
   })
 
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {

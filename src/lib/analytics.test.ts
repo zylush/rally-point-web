@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  analyticsWindowForSelection,
+  formatPhFilenameStamp,
+  formatPhTimestamp,
+  parseAnalyticsSelection,
+  selectionToSearchParams,
+  validateCustomRange,
   addDays,
   analyticsWindow,
   buildClubAnalytics,
@@ -35,7 +41,7 @@ describe('days and windows', () => {
       for (const tz of ['UTC', 'Europe/Amsterdam', 'America/Los_Angeles']) {
         env.TZ = tz
         expect(phDay('2026-11-24T15:59:00.000Z')).toBe('2026-11-24')
-        expect(analyticsWindow(7, NOW).current).toEqual({ from: '2026-11-18', to: '2026-11-24', days: 7 })
+        expect(analyticsWindow(7, NOW).current).toMatchObject({ from: '2026-11-18', to: '2026-11-24', days: 7 })
       }
     } finally {
       env.TZ = original
@@ -44,8 +50,8 @@ describe('days and windows', () => {
 
   it('makes a period ending today and the same-length period before it', () => {
     const window = analyticsWindow(30, NOW)
-    expect(window.current).toEqual({ from: '2026-10-26', to: '2026-11-24', days: 30 })
-    expect(window.previous).toEqual({ from: '2026-09-26', to: '2026-10-25', days: 30 })
+    expect(window.current).toMatchObject({ from: '2026-10-26', to: '2026-11-24', days: 30 })
+    expect(window.previous).toMatchObject({ from: '2026-09-26', to: '2026-10-25', days: 30 })
     expect(daysIn(window.current)).toHaveLength(30)
     expect(daysIn(window.current).at(-1)).toBe('2026-11-24')
   })
@@ -247,5 +253,138 @@ describe('buildPlatformAnalytics', () => {
   it('says when the ledger read was cut off', () => {
     expect(result.ledger_capped).toBe(true)
     expect(buildPlatformAnalytics({ window, clubs: [], ledger: [], requests: null }).ledger_capped).toBe(false)
+  })
+})
+
+describe('analyticsWindowForSelection (PH timezone, midnight, month-end, custom)', () => {
+  it('computes rolling 24h window in PH time across midnight', () => {
+    // 2026-12-16 00:30 PHT === 2026-12-15T16:30:00.000Z (previous UTC day!)
+    const now = new Date('2026-12-15T16:30:00.000Z')
+    const w = analyticsWindowForSelection({ kind: '24h' }, now)
+    expect(w.current.kind).toBe('24h')
+    expect(w.current.from).toBe('2026-12-15')
+    expect(w.current.to).toBe('2026-12-16')
+    expect(w.current.start_at).toBe('2026-12-14T16:30:00.000Z')
+    expect(w.current.end_at).toBe('2026-12-15T16:30:00.000Z')
+    expect(w.previous.start_at).toBe('2026-12-13T16:30:00.000Z')
+    expect(w.previous.end_at).toBe('2026-12-14T16:30:00.000Z')
+    expect(rangeLabel(w.current)).toBe('Dec 15, 12:30 AM – Dec 16, 2026, 12:30 AM PHT')
+    expect(formatPhTimestamp(now)).toBe('2026-12-16 00:30 PHT')
+    expect(formatPhFilenameStamp(now)).toBe('2026-12-16-0030')
+  })
+
+  it('computes Month to date from the 1st at 00:00 PHT and compares against the same elapsed span last month', () => {
+    // 2026-12-16 10:30 PHT === 2026-12-16T02:30:00.000Z
+    const now = new Date('2026-12-16T02:30:00.000Z')
+    const w = analyticsWindowForSelection({ kind: 'mtd' }, now)
+    expect(w.current.from).toBe('2026-12-01')
+    expect(w.current.to).toBe('2026-12-16')
+    expect(w.current.days).toBe(16)
+    expect(w.current.start_at).toBe('2026-11-30T16:00:00.000Z') // Dec 1 00:00 PHT
+    expect(w.current.end_at).toBe('2026-12-16T02:30:00.000Z')
+    expect(w.previous.from).toBe('2026-11-01')
+    expect(w.previous.to).toBe('2026-11-16')
+    expect(w.previous.days).toBe(16)
+    expect(w.previous.start_at).toBe('2026-10-31T16:00:00.000Z') // Nov 1 00:00 PHT
+    expect(w.previous.end_at).toBe('2026-11-16T02:30:00.000Z')   // Nov 16 10:30 PHT
+  })
+
+  it('clamps Month to date comparison at month-end when last month has fewer days (Mar 31 vs Feb 28)', () => {
+    // 2026-03-31 15:00 PHT === 2026-03-31T07:00:00.000Z (2026 is not a leap year -> Feb has 28 days)
+    const now = new Date('2026-03-31T07:00:00.000Z')
+    const w = analyticsWindowForSelection({ kind: 'mtd' }, now)
+    expect(w.current.from).toBe('2026-03-01')
+    expect(w.current.to).toBe('2026-03-31')
+    expect(w.current.days).toBe(31)
+    expect(w.previous.from).toBe('2026-02-01')
+    expect(w.previous.to).toBe('2026-02-28')
+    expect(w.previous.days).toBe(28)
+    expect(w.previous.end_exclusive).toBe(true)
+    expect(w.previous.end_at).toBe(w.current.start_at)
+  })
+
+  it('handles January Month to date comparing against December of the previous year', () => {
+    // 2026-01-10 09:00 PHT === 2026-01-10T01:00:00.000Z
+    const now = new Date('2026-01-10T01:00:00.000Z')
+    const w = analyticsWindowForSelection({ kind: 'mtd' }, now)
+    expect(w.current.from).toBe('2026-01-01')
+    expect(w.previous.from).toBe('2025-12-01')
+    expect(w.previous.to).toBe('2025-12-10')
+  })
+
+  it('validates custom date ranges cleanly', () => {
+    expect(validateCustomRange('2026-11-01', '2026-11-30')).toBeNull()
+    expect(validateCustomRange('2026-11-15', '2026-11-15')).toBeNull() // 1 day
+    expect(validateCustomRange('2025-01-01', '2026-01-01')).toBeNull() // 366 days inclusive
+    expect(validateCustomRange('2025-01-01', '2026-01-02')).toMatch(/366 days/)
+    expect(validateCustomRange('2026-11-20', '2026-11-10')).toMatch(/on or before/)
+    expect(validateCustomRange('2026-02-30', '2026-03-01')).toMatch(/valid dates/)
+    expect(validateCustomRange('', '2026-11-10')).toMatch(/both/)
+  })
+
+  it('builds 24 hourly rows for Last 24 hours whose sums match current totals (club + platform)', () => {
+    const now = new Date('2026-12-16T02:30:00.000Z') // 2026-12-16 10:30 PHT
+    const window = analyticsWindowForSelection({ kind: '24h' }, now)
+    const club = buildClubAnalytics({
+      window,
+      now,
+      venues: [{ id: 'v1', name: 'Main', open_hour: 6, close_hour: 22, is_active: true }],
+      courts: [{ id: 'c1', name: 'Court 1', status: 'available', venue_id: 'v1' }],
+      transactions: [
+        { amount: 400, type: 'booking', venue_id: 'v1', created_at: '2026-12-15T16:45:00.000Z' }, // Dec 16 00:45 PHT
+        { amount: 600, type: 'booking', venue_id: 'v1', created_at: '2026-12-16T02:15:00.000Z' }, // Dec 16 10:15 PHT
+        { amount: 999, type: 'booking', venue_id: 'v1', created_at: '2026-12-14T20:00:00.000Z' }, // previous 24h
+      ],
+      bookings: [
+        { court_id: 'c1', start_at: '2026-12-15T17:00:00.000Z', hours: 2, amount: 400, status: 'confirmed', payment_reference: 'GC-1', created_at: '2026-12-15T16:45:00.000Z' },
+      ],
+      members: [
+        { membership_type: 'basic', status: 'active', join_date: '2026-12-16', expiry_date: null, created_at: '2026-12-16T01:00:00.000Z' },
+      ],
+      commissions: [
+        { commission_amount: 15, created_at: '2026-12-15T16:45:00.000Z' },
+        { commission_amount: 15, created_at: '2026-12-16T02:15:00.000Z' },
+      ],
+    })
+    expect(club.by_hour).toHaveLength(24)
+    expect(club.by_hour!.reduce((s, h) => s + h.charges, 0)).toBe(club.current.charges)
+    expect(club.by_hour!.reduce((s, h) => s + h.bookings, 0)).toBe(club.current.bookings)
+    expect(club.by_hour!.reduce((s, h) => s + h.hours, 0)).toBe(club.current.hours)
+    expect(club.by_hour!.reduce((s, h) => s + h.commission, 0)).toBe(club.current.commission)
+    expect(club.by_hour!.reduce((s, h) => s + h.new_members, 0)).toBe(club.current.new_members + club.current.new_players)
+    expect(club.current.charges).toBe(1000)
+    expect(club.previous.charges).toBe(999)
+
+    const platform = buildPlatformAnalytics({
+      window,
+      clubs: [{ club_id: 'c1', name: 'Alpha', status: 'active', created_at: '2026-12-16T01:00:00.000Z' }],
+      ledger: [
+        { club_id: 'c1', club_name: 'Alpha', gross_amount: 500, commission_amount: 15, created_at: '2026-12-15T16:45:00.000Z' },
+        { club_id: 'c1', club_name: 'Alpha', gross_amount: 700, commission_amount: 20, created_at: '2026-12-16T02:20:00.000Z' },
+      ],
+      requests: [{ city: 'Manila', status: 'new', created_at: '2026-12-16T00:00:00.000Z' }],
+    })
+    expect(platform.by_hour).toHaveLength(24)
+    expect(platform.by_hour!.reduce((s, h) => s + h.gross, 0)).toBe(platform.current.gross)
+    expect(platform.by_hour!.reduce((s, h) => s + h.commission, 0)).toBe(platform.current.commission)
+    expect(platform.by_hour!.reduce((s, h) => s + h.lines, 0)).toBe(platform.current.lines)
+    expect(platform.by_hour!.reduce((s, h) => s + h.new_clubs, 0)).toBe(platform.current.new_clubs)
+    expect(platform.by_hour!.reduce((s, h) => s + h.requests, 0)).toBe(platform.current.requests)
+  })
+
+  it('parses and serializes URL search params including legacy numeric values', () => {
+    expect(parseAnalyticsSelection(new URLSearchParams('period=24h'))).toEqual({ kind: '24h' })
+    expect(parseAnalyticsSelection(new URLSearchParams('period=7'))).toEqual({ kind: '7d' })
+    expect(parseAnalyticsSelection(new URLSearchParams('period=mtd'))).toEqual({ kind: 'mtd' })
+    expect(parseAnalyticsSelection(new URLSearchParams('period=90'))).toEqual({ kind: '90d' })
+    expect(parseAnalyticsSelection(new URLSearchParams('period=custom&from=2026-11-01&to=2026-11-15'))).toEqual({
+      kind: 'custom',
+      from: '2026-11-01',
+      to: '2026-11-15',
+    })
+    const params = selectionToSearchParams({ kind: 'custom', from: '2026-11-01', to: '2026-11-15' }, new URLSearchParams('tab=a'))
+    expect(params.toString()).toBe('tab=a&period=custom&from=2026-11-01&to=2026-11-15')
+    const back = selectionToSearchParams({ kind: '24h' }, params)
+    expect(back.toString()).toBe('tab=a&period=24h')
   })
 })

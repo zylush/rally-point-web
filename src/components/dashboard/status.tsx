@@ -15,12 +15,21 @@ export function UpdatedStamp({ at, stale = false }: { at: Date | null; stale?: b
 }
 
 /** Says that a period's figures did not load, or that the ones on screen could not be refreshed. */
-export function PeriodNotice({ load, days }: { load: { data?: unknown; error?: string; retry: () => void }; days: number }) {
+export function PeriodNotice({
+  load,
+  days,
+  periodLabel,
+}: {
+  load: { data?: unknown; error?: string; retry: () => void }
+  days?: number
+  periodLabel?: string
+}) {
   if (!load.error) return null
+  const subject = periodLabel ? periodLabel : `the last ${days ?? 30} days`
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-800">
       <p className="min-w-0 flex-1 basis-60">
-        {load.data ? 'These figures may be out of date. The refresh failed:' : `Could not load the last ${days} days.`} {load.error}
+        {load.data ? 'These figures may be out of date. The refresh failed:' : `Could not load ${subject}.`} {load.error}
       </p>
       <button type="button" className="btn-secondary" onClick={load.retry}>
         Try again

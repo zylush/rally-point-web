@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, PhoneCall, QrCode, Smartphone, Store, Sun, Sunrise, Sunset, Tv } from 'lucide-react'
+import { Check, Landmark, PhoneCall, QrCode, Smartphone, Store, Sun, Sunrise, Sunset, Tv } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { CallDayPicker } from '../components/CallDayPicker'
 import { Photo } from '../components/Photo'
@@ -58,7 +58,7 @@ const benefits: { title: string; body: string; Icon: LucideIcon }[] = [
 
 const steps: { title: string; body: string }[] = [
   { title: 'Ask us for a call', body: 'Tell us about your courts and pick a day and time that suits you.' },
-  { title: 'We set up your club with you', body: 'On the call we agree the terms, then create your club page and courts.' },
+  { title: 'We set up your club with you', body: 'On the call we go over the flat PHP 15 per online booking fee and weekly Saturday schedule, then create your club page and courts.' },
   {
     title: 'Start taking bookings',
     body: 'Create your owner account with the email you gave us. You manage courts, rates, photos and opening hours yourself.',
@@ -276,6 +276,45 @@ export function OwnersPage() {
         </ol>
       </section>
 
+
+      <section aria-labelledby="owners-fee" className="enter-rise card space-y-4 p-4 sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[10px] bg-brand-50 text-brand-700">
+            <Landmark aria-hidden="true" className="h-[20px] w-[20px]" />
+          </span>
+          <div className="min-w-0 space-y-1">
+            <h2 id="owners-fee" className={sectionHeading}>Simple weekly platform fee</h2>
+            <p className="max-w-[60ch] text-subtitle text-muted">
+              bRineLy charges a flat <strong className="font-semibold text-ink">PHP 15 platform fee</strong> per online court booking, billed weekly and paid every Saturday via bRineLy’s payment QR. Desk walk-ins carry no fee.
+            </p>
+          </div>
+        </div>
+        <dl className="grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-3">
+          <div className="rounded-[12px] bg-slate-50 p-3">
+            <dt className="text-body font-semibold text-muted">Fee per online booking</dt>
+            <dd className="mt-1 text-title font-semibold text-ink">PHP 15 flat</dd>
+            <dd className="mt-0.5 text-body text-muted">Online court bookings only. Walk-ins at your desk are free.</dd>
+          </div>
+          <div className="rounded-[12px] bg-slate-50 p-3">
+            <dt className="text-body font-semibold text-muted">Billing schedule</dt>
+            <dd className="mt-1 text-title font-semibold text-ink">Weekly, due Saturday</dd>
+            <dd className="mt-0.5 text-body text-muted">Covers Monday to Sunday (Philippine time) and is settled every Saturday.</dd>
+          </div>
+          <div className="rounded-[12px] bg-slate-50 p-3">
+            <dt className="text-body font-semibold text-muted">How you pay</dt>
+            <dd className="mt-1 text-title font-semibold text-ink">bRineLy’s payment QR</dd>
+            <dd className="mt-0.5 text-body text-muted">Transfer the weekly total and enter your reference number in your admin Platform fee page.</dd>
+          </div>
+        </dl>
+        <p className="text-body text-muted">
+          See the{' '}
+          <Link to="/terms" className="text-link inline-flex min-h-12 items-center font-semibold">
+            Terms of use
+          </Link>{' '}
+          for full details.
+        </p>
+      </section>
+
       <div ref={callRef} className="grid scroll-mt-24 grid-cols-1 gap-4 pt-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)] lg:items-start lg:gap-8 lg:pt-6">
         <div className="min-w-0">
           {sent ? (
@@ -404,6 +443,9 @@ export function OwnersPage() {
             <h2 id="owners-account" className="text-title font-semibold text-ink">Already set up with us?</h2>
             <p className="text-subtitle text-muted">
               If we have set up your club, create your owner account with the email you gave us. You become your club’s admin, and you can log in as soon as your club is open.
+            </p>
+            <p className="text-body text-muted">
+              Reminder: bRineLy charges a flat PHP 15 platform fee per online court booking, billed weekly and paid every Saturday via bRineLy’s payment QR.
             </p>
             <Link to="/login" state={ownerAccountState} className="btn-secondary">
               Create my owner account

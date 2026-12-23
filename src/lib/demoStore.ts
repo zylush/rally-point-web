@@ -13,6 +13,9 @@ import { checkInOperations } from './demo/checkIn'
 import { ledgerOperations } from './demo/ledger'
 import { memberOperations, nextMemberCode } from './demo/member'
 import { openPlayOperations } from './demo/openPlay'
+import { openPlayExtrasOperations } from './demo/openPlayExtras'
+import { rallyOperations } from './demo/rally'
+import { playerStatsOperations } from './demo/playerStats'
 import { scheduleOperations } from './demo/schedule'
 import { staffOperations } from './demo/staff'
 import { chooseVenueId, demoClub } from './tenant'
@@ -490,6 +493,9 @@ export const demoStore = {
   ...bookingOperations,
   ...checkInOperations,
   ...openPlayOperations,
+  ...openPlayExtrasOperations,
+  ...rallyOperations,
+  ...playerStatsOperations,
   ...scheduleOperations,
   ...ledgerOperations,
   ...inquiryOperations,

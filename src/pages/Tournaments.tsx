@@ -107,6 +107,9 @@ const PUBLIC_SECTIONS: { status: TournamentSummary['status'], heading: string }[
 /** Tournaments from every club, each card naming the club it is played at. Open to visitors. */
 export function PublicTournamentsPage() {
   const [filter, setFilter] = useState<PublicTournamentFilter>(null)
+  const [cityFilter, setCityFilter] = useState('')
+  const [formatFilter, setFormatFilter] = useState('')
+  const [priceFilter, setPriceFilter] = useState('')
   const [tournaments, setTournaments] = useState<PublicTournamentSummary[]>([])
   const [events, setEvents] = useState<PublicTournamentEventSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -144,16 +147,35 @@ export function PublicTournamentsPage() {
     void load(true)
   }, 30000)
 
+  const cities = useMemo(() => {
+    const set = new Set<string>()
+    for (const t of tournaments) if (t.club.city) set.add(t.club.city)
+    for (const e of events) if (e.club.city) set.add(e.club.city)
+    return [...set].sort()
+  }, [tournaments, events])
+
   const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events])
   const standaloneTournaments = useMemo(
-    () => tournaments.filter((t) => !t.event_id || !eventIds.has(t.event_id)),
-    [tournaments, eventIds],
+    () => tournaments.filter((t) => {
+      if (t.event_id && eventIds.has(t.event_id)) return false
+      if (cityFilter && (t.club.city ?? '').toLowerCase() !== cityFilter.toLowerCase()) return false
+      if (formatFilter && t.format !== formatFilter) return false
+      const fee = Number(t.entry_fee_php ?? 0) + Number(t.platform_fee_php ?? 0)
+      if (priceFilter === 'free' && fee > 0) return false
+      if (priceFilter && priceFilter !== 'free' && fee > Number(priceFilter)) return false
+      return true
+    }),
+    [tournaments, eventIds, cityFilter, formatFilter, priceFilter],
+  )
+  const filteredEvents = useMemo(
+    () => events.filter((e) => !cityFilter || (e.club.city ?? '').toLowerCase() === cityFilter.toLowerCase()),
+    [events, cityFilter],
   )
 
   const sections = PUBLIC_SECTIONS
     .map((section) => ({
       ...section,
-      events: events.filter((e) => e.status === section.status),
+      events: formatFilter || priceFilter ? [] : filteredEvents.filter((e) => e.status === section.status),
       rows: standaloneTournaments.filter((t) => t.status === section.status),
     }))
     .filter((section) => section.events.length > 0 || section.rows.length > 0)
@@ -179,6 +201,26 @@ export function PublicTournamentsPage() {
               {option.label}
             </button>
           ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <select aria-label="Filter tournaments by city" className="input" value={cityFilter} onChange={(e) => setCityFilter(e.target.value)}>
+            <option value="">All cities</option>
+            {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <select aria-label="Filter tournaments by format" className="input" value={formatFilter} onChange={(e) => setFormatFilter(e.target.value)}>
+            <option value="">All formats</option>
+            {Object.entries(TOURNAMENT_FORMAT_LABEL).map(([val, label]) => (
+              <option key={val} value={val}>{label}</option>
+            ))}
+          </select>
+          <select aria-label="Filter tournaments by entry fee" className="input" value={priceFilter} onChange={(e) => setPriceFilter(e.target.value)}>
+            <option value="">Any entry fee</option>
+            <option value="free">Free only</option>
+            <option value="300">Up to ₱300</option>
+            <option value="500">Up to ₱500</option>
+            <option value="1000">Up to ₱1,000</option>
+          </select>
         </div>
 
         {loading && tournaments.length === 0 && events.length === 0 ? (

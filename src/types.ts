@@ -62,6 +62,10 @@ export interface TenantContext {
   role?: Role | null
 }
 
+export type OpenPlayRosterVisibility = 'display_name' | 'hidden'
+export type DoorPaymentMethod = 'cash' | 'gcash' | 'maya' | 'comped'
+export type SelfSkillLevel = 'beginner' | 'intermediate' | 'advanced'
+
 export interface Profile {
   id: string
   email: string
@@ -73,6 +77,13 @@ export interface Profile {
   nickname?: string | null
   /** Their profile photo in the public member-photos bucket: `<user id>/<uuid>.<ext>`. */
   photo_path?: string | null
+  /** Controls whether the player appears on public Open Play "Who's in" rosters. */
+  open_play_roster_visibility?: OpenPlayRosterVisibility
+  self_skill_level?: SelfSkillLevel | null
+  skill_rating_label?: string | null
+  bio?: string | null
+  show_rating_publicly?: boolean
+  show_match_history_publicly?: boolean
   created_at: string
   venue_ids?: string[]
 }
@@ -1033,7 +1044,12 @@ export interface OpenPlayRegistration {
   club_id: string
   venue_id?: string | null
   open_play_id: string
-  member_id: string
+  member_id: string | null
+  guest_name?: string | null
+  is_walk_in?: boolean
+  is_over_capacity?: boolean
+  door_payment_method?: DoorPaymentMethod | null
+  checked_in_at?: string | null
   /** Populated only on staff/admin/superadmin management views. Never returned publicly. */
   member_name?: string
   member_code?: string
@@ -1044,6 +1060,8 @@ export interface OpenPlayRegistration {
   offer_expires_at?: string | null
   payment_method_id?: string | null
   payment_reference?: string | null
+  payment_proof_path?: string | null
+  payment_proof_url?: string | null
   payment_submitted_at?: string | null
   confirm_by?: string | null
   confirmed_at?: string | null
@@ -1087,6 +1105,216 @@ export interface OpenPlaySession {
   spots_left?: number
   waitlist_count?: number
   pending_payment_count?: number
+  series_id?: string | null
+  checked_in_count?: number
+  walk_in_count?: number
+  can_confirm_payments?: boolean
+}
+
+export interface AddOpenPlayWalkInInput {
+  open_play_id: string
+  member_id?: string | null
+  guest_name?: string | null
+  payment_method: DoorPaymentMethod
+  amount?: number | null
+  allow_over_capacity?: boolean
+}
+
+export interface CreateOpenPlaySeriesInput extends SaveOpenPlayInput {
+  repeat_weeks: number
+}
+
+export interface CreateOpenPlaySeriesResult {
+  series_id: string
+  created_count: number
+  session_ids: string[]
+}
+
+export interface OpenPlayManager {
+  club_id: string
+  open_play_id: string
+  user_id: string
+  full_name: string
+  nickname?: string | null
+  photo_path?: string | null
+  photo_url?: string | null
+  can_confirm_payments: boolean
+  created_at: string
+}
+
+export interface OpenPlayMessage {
+  id: string
+  open_play_id: string
+  sender_user_id: string
+  sender_name: string
+  sender_photo_path?: string | null
+  sender_photo_url?: string | null
+  is_host: boolean
+  body: string
+  is_announcement: boolean
+  is_pinned: boolean
+  is_deleted: boolean
+  created_at: string
+}
+
+export interface OpenPlayChatSnapshot {
+  can_moderate: boolean
+  messages: OpenPlayMessage[]
+}
+
+export type RallyMode = 'fair_rotation' | 'king_of_the_court'
+export type RallyScoringTarget = 11 | 15 | 21
+
+export interface RallySession {
+  id: string
+  club_id: string
+  open_play_id: string
+  mode: RallyMode
+  team_size: 1 | 2
+  scoring_target: RallyScoringTarget
+  kotc_streak_cap: number
+  skill_balanced: boolean
+  court_ids: string[]
+  status: 'setup' | 'live' | 'completed'
+  counts_for_rating: boolean
+  started_at: string
+  ended_at?: string | null
+}
+
+export interface RallyPlayer {
+  id: string
+  rally_session_id: string
+  registration_id?: string | null
+  member_id?: string | null
+  user_id?: string | null
+  display_name: string
+  public_display_name: string
+  photo_path?: string | null
+  photo_url?: string | null
+  skill_rating: number
+  is_active: boolean
+  games_played: number
+  wins: number
+  losses: number
+  points_for: number
+  points_against: number
+  score_diff: number
+  win_streak: number
+  last_played_round: number
+}
+
+export interface RallyMatch {
+  id: string
+  rally_session_id: string
+  round_number: number
+  court_id?: string | null
+  court_name: string
+  status: 'playing' | 'completed' | 'voided'
+  team_a_player_ids: string[]
+  team_b_player_ids: string[]
+  score_a?: number | null
+  score_b?: number | null
+  winner_side?: 'a' | 'b' | null
+  started_at: string
+  completed_at?: string | null
+}
+
+export interface RallyCourtOption {
+  id: string
+  name: string
+  status: string
+}
+
+export interface RallySnapshot {
+  club: PublicClub
+  open_play_id: string
+  open_play_title: string
+  start_at: string
+  end_at: string
+  session: RallySession | null
+  available_courts: RallyCourtOption[]
+  players: RallyPlayer[]
+  matches: RallyMatch[]
+}
+
+export interface RallyConfigInput {
+  mode: RallyMode
+  team_size: 1 | 2
+  scoring_target: RallyScoringTarget
+  kotc_streak_cap: number
+  skill_balanced: boolean
+  counts_for_rating: boolean
+  court_ids: string[]
+}
+
+export interface CreateRallyMatchDraft {
+  round_number?: number
+  court_id?: string | null
+  court_name: string
+  team_a_player_ids: string[]
+  team_b_player_ids: string[]
+}
+
+export interface PlayerSeasonRating {
+  user_id: string
+  season_key: string
+  rating: number
+  games_played: number
+  wins: number
+  losses: number
+  is_rated: boolean
+  current_win_streak: number
+  best_win_streak: number
+  weekly_play_streak: number
+  best_weekly_streak: number
+  last_played_week?: string | null
+  updated_at: string
+}
+
+export interface PlayerBadge {
+  badge_code: string
+  label: string
+  description: string
+  earned_at: string
+}
+
+export interface PlayerRecentMatch {
+  match_id: string
+  club_name: string
+  event_title: string
+  score_a: number | null
+  score_b: number | null
+  won: boolean
+  played_at: string
+}
+
+export interface PlayerStatsSnapshot {
+  current_season: PlayerSeasonRating | null
+  past_seasons: PlayerSeasonRating[]
+  badges: PlayerBadge[]
+  recent_matches: PlayerRecentMatch[]
+}
+
+export interface PublicPlayerProfile {
+  user_id: string
+  display_name: string
+  photo_path?: string | null
+  photo_url?: string | null
+  is_anonymous: boolean
+  self_skill_level?: SelfSkillLevel | null
+  skill_rating_label?: string | null
+  bio?: string | null
+  show_rating_publicly: boolean
+  show_match_history_publicly: boolean
+  stats: PlayerStatsSnapshot
+}
+
+export interface UpdatePlayerProfileInput {
+  self_skill_level?: SelfSkillLevel | null
+  skill_rating_label?: string | null
+  bio?: string | null
+  show_rating_publicly: boolean
+  show_match_history_publicly: boolean
 }
 
 export interface PublicOpenPlayVenue {
@@ -1098,12 +1326,40 @@ export interface PublicOpenPlayVenue {
   longitude?: number | null
 }
 
+export interface PublicOpenPlayRosterPlayer {
+  id: string
+  display_name: string
+  photo_path?: string | null
+  photo_url?: string | null
+  is_anonymous: boolean
+  joined_at: string
+}
+
+export interface PublicOpenPlayListing {
+  club: PublicClub & { logo_path?: string | null }
+  venue: PublicOpenPlayVenue | null
+  session: OpenPlaySession
+  roster_preview: PublicOpenPlayRosterPlayer[]
+}
+
+export interface PublicOpenPlayFilter {
+  city?: string | null
+  skill_level?: SkillLevel | null
+  date_from?: string | null
+  date_to?: string | null
+  max_fee?: number | null
+  open_only?: boolean
+  club_slug?: string | null
+  limit?: number
+}
+
 export interface PublicOpenPlayDetail {
   club: PublicClub
   venue: PublicOpenPlayVenue | null
   session: OpenPlaySession
   my_registration: OpenPlayRegistration | null
   payment_methods: CheckoutPaymentMethod[]
+  roster?: PublicOpenPlayRosterPlayer[]
 }
 
 export interface SaveOpenPlayInput {
@@ -1138,6 +1394,8 @@ export interface PendingEventPayment {
   fee_amount: number
   platform_fee_php: number
   payment_reference: string | null
+  payment_proof_path?: string | null
+  payment_proof_url?: string | null
   payment_submitted_at: string | null
   confirm_by: string | null
 }
@@ -1333,6 +1591,8 @@ export interface TournamentRegistration {
   confirm_by?: string | null
   payment_method_id?: string | null
   payment_reference?: string | null
+  payment_proof_path?: string | null
+  payment_proof_url?: string | null
   payment_submitted_at?: string | null
   confirmed_at?: string | null
   decision_reason?: string | null

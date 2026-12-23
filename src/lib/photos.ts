@@ -9,6 +9,12 @@ export const PHOTO_BUCKET = 'court-photos'
  */
 export const MEMBER_PHOTO_BUCKET = 'member-photos'
 
+/**
+ * The PRIVATE Storage bucket for optional Open Play & Tournament payment receipt screenshots.
+ * Path format: `<club id>/<user id>/<uuid>.<webp|jpg>`.
+ */
+export const PAYMENT_PROOF_BUCKET = 'event-payment-proofs'
+
 /** Public link to a member's profile photo, or the data link itself in the demo. */
 export function memberPhotoUrl(path: string): string {
   if (!supabase || path.startsWith('data:')) return path
@@ -101,4 +107,38 @@ export async function shrinkPhotoToDataUrl(file: File): Promise<string> {
 export function photoUrl(path: string): string {
   if (!supabase || path.startsWith('data:')) return path
   return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl
+}
+
+/**
+ * Shrinks and uploads an optional payment receipt screenshot to the private
+ * `event-payment-proofs` bucket under `<clubId>/<userId>/<uuid>.<ext>`.
+ */
+export async function uploadPaymentProof(clubId: string, userId: string, file: File): Promise<string> {
+  if (!supabase) throw new Error('Supabase client is not configured.')
+  const prepared = await shrinkPhoto(file, 1400, 0.82)
+  const path = `${clubId}/${userId}/${crypto.randomUUID()}.${prepared.ext}`
+  const { error } = await supabase.storage.from(PAYMENT_PROOF_BUCKET).upload(path, prepared.blob, {
+    contentType: prepared.type,
+    cacheControl: '3600',
+    upsert: false,
+  })
+  if (error) {
+    if (/row-level security/i.test(error.message)) {
+      throw new Error('Could not upload receipt screenshot. Please try a different image or submit your reference number only.')
+    }
+    throw new Error(`The receipt screenshot could not be uploaded: ${error.message}`)
+  }
+  return path
+}
+
+/**
+ * Resolves a viewable URL for a stored payment receipt screenshot.
+ * Demo proofs are already data links; live proofs use a 1-hour signed URL.
+ */
+export async function resolvePaymentProofUrl(path: string | null | undefined): Promise<string | null> {
+  if (!path) return null
+  if (!supabase || path.startsWith('data:')) return path
+  const { data, error } = await supabase.storage.from(PAYMENT_PROOF_BUCKET).createSignedUrl(path, 3600)
+  if (error || !data?.signedUrl) return null
+  return data.signedUrl
 }

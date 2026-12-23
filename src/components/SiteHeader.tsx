@@ -6,6 +6,7 @@ import { BrinelyLogo } from './BrinelyLogo'
 
 const mainLinks = [
   { to: '/clubs', label: 'Find a court' },
+  { to: '/open-play', label: 'Open play' },
   { to: '/coaches', label: 'Book a coach' },
   { to: '/tournaments', label: 'Tournaments' },
   { to: '/owners', label: 'For court owners' },

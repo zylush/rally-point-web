@@ -14,7 +14,11 @@ import { MemberCoaches } from './pages/MemberCoaches'
 import { CoachPortal } from './pages/CoachPortal'
 import { MemberPass } from './pages/MemberPass'
 import { AdminOpenPlay, MemberOpenPlay, StaffOpenPlay } from './pages/OpenPlay'
+import { OpenPlayDirectoryPage } from './pages/OpenPlayDirectory'
+import { PlayerProfilePage } from './pages/PlayerProfile'
 import { PublicOpenPlayPage } from './pages/PublicOpenPlay'
+import { RallyRunnerPage } from './pages/RallyRunner'
+import { RallyWatchPage } from './pages/RallyWatch'
 import { AdminBoard, StaffBoard, TvBoard } from './pages/ScheduleBoard'
 import { StaffCheckIn, StaffCourts, StaffHome, StaffMembers } from './pages/staff'
 import {
@@ -119,11 +123,15 @@ function AppRoutes() {
         <Route path="/clubs/:slug/tournaments" element={<PublicClubTournamentsPage />} />
         {/* Coaches from every active club, open to visitors; requesting a time asks them to sign in. */}
         <Route path="/coaches" element={<PublicCoachesPage />} />
+        {/* Open play sessions across all clubs, open to visitors. */}
+        <Route path="/open-play" element={<OpenPlayDirectoryPage />} />
         {/* Tournaments from every club, each naming its club. Open to visitors. */}
         <Route path="/tournaments" element={<PublicTournamentsPage />} />
         <Route path="/clubs/:slug/events/:eventId" element={<PublicTournamentEventDetailPage />} />
         <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
         <Route path="/clubs/:slug/open-play/:openPlayId" element={<PublicOpenPlayPage />} />
+        <Route path="/clubs/:slug/open-play/:openPlayId/watch" element={<RallyWatchPage />} />
+        <Route path="/players/:userId" element={<PlayerProfilePage />} />
         <Route path="/clubs/:slug/book" element={<MemberBook />} />
         {/* Court owners: how listing works, and a request for a call. Open to visitors. */}
         <Route path="/owners" element={<OwnersPage />} />
@@ -158,6 +166,10 @@ function AppRoutes() {
 
         <Route element={<Protected roles={['member', 'staff', 'admin']} />}>
           <Route path="/coach" element={<CoachPortal />} />
+        </Route>
+
+        <Route element={<Protected roles={['member', 'staff', 'admin', 'superadmin']} />}>
+          <Route path="/open-play/:openPlayId/rally" element={<RallyRunnerPage />} />
         </Route>
 
         <Route element={<Protected roles={['staff', 'admin']} />}>

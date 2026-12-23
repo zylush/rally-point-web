@@ -1,6 +1,6 @@
 import type {
   CheckIn, ClubAccount, ClubCoach, ClubStaffRole, CoachBookingSlot, Court, CourtSession, Member, MembershipType,
-  Notification, OpenPlaySession, OpenPlaySignup, Profile, Reminder, Transaction,
+  Notification, OpenPlayRegistration, OpenPlaySession, OpenPlaySignup, Profile, Reminder, Transaction,
 } from '../../types'
 import { ymdLocal } from '../../types'
 import { daysFromNow, todayISO } from './common'
@@ -297,7 +297,59 @@ export function seed(): DemoDB {
       created_at: todayISO(),
     },
   ]
+  const davaoOpenPlayStart = new Date()
+  davaoOpenPlayStart.setDate(davaoOpenPlayStart.getDate() + 2)
+  davaoOpenPlayStart.setHours(9, 0, 0, 0)
+  const davaoOpenPlayEnd = new Date(davaoOpenPlayStart.getTime() + 2 * 3600000)
+  const davaoOpenPlay: OpenPlaySession = {
+    id: 'op_davao_1',
+    club_id: DEMO_DAVAO_CLUB_ID,
+    venue_id: DEMO_DAVAO_VENUE_ID,
+    title: 'Weekend Free Drop-In',
+    court_id: 'court_davao_1',
+    start_at: davaoOpenPlayStart.toISOString(),
+    end_at: davaoOpenPlayEnd.toISOString(),
+    capacity: 12,
+    fee: 0,
+    platform_fee_php: 0,
+    skill_level: 'intermediate',
+    status: 'open',
+    notes: 'Free community open play — all paddles welcome',
+    is_published: true,
+    eligibility: 'everyone',
+    waitlist_offer_minutes: 120,
+    created_by: davaoAdminId,
+    created_at: todayISO(),
+  }
   const openPlaySignups: OpenPlaySignup[] = []
+  const openPlayRegistrations: OpenPlayRegistration[] = [
+    {
+      id: 'opr_seed_1',
+      club_id: DEMO_CLUB_ID,
+      venue_id: DEMO_VENUE_ID,
+      open_play_id: 'op_1',
+      member_id: 'mem_002',
+      status: 'confirmed',
+      fee_amount: 250,
+      platform_fee_php: 0,
+      confirmed_at: todayISO(),
+      created_at: todayISO(),
+      updated_at: todayISO(),
+    },
+    {
+      id: 'opr_seed_2',
+      club_id: DEMO_DAVAO_CLUB_ID,
+      venue_id: DEMO_DAVAO_VENUE_ID,
+      open_play_id: 'op_davao_1',
+      member_id: 'mem_davao_002',
+      status: 'confirmed',
+      fee_amount: 0,
+      platform_fee_php: 0,
+      confirmed_at: todayISO(),
+      created_at: todayISO(),
+      updated_at: todayISO(),
+    },
+  ]
   const reminders: Reminder[] = []
 
   const club_id = DEMO_CLUB_ID
@@ -1036,8 +1088,12 @@ export function seed(): DemoDB {
       venue_id: session.court_id === 'court_3' ? secondVenue.id : DEMO_VENUE_ID,
     })),
     bookings: [],
-    openPlays: openPlays.map((openPlay) => ({ ...openPlay, club_id, venue_id: openPlay.court_id === 'court_4' ? secondVenue.id : DEMO_VENUE_ID })),
+    openPlays: [
+      ...openPlays.map((openPlay) => ({ ...openPlay, club_id, venue_id: openPlay.court_id === 'court_4' ? secondVenue.id : DEMO_VENUE_ID })),
+      davaoOpenPlay,
+    ],
     openPlaySignups,
+    openPlayRegistrations,
     reminders: reminders.map((reminder) => ({ ...reminder, club_id })),
     checkins: checkins.map((checkin) => ({ ...checkin, club_id, venue_id: checkin.member_id === 'mem_002' ? secondVenue.id : DEMO_VENUE_ID })),
     transactions: [

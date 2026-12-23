@@ -1,4 +1,4 @@
-import type { AccountInput, MemberPass, MembershipApproval, MembershipRequest, MembershipType, MyMembershipRequest } from '../../types'
+import type { AccountInput, MemberPass, MembershipApproval, MembershipRequest, MembershipType, MyMembershipRequest, OpenPlayRosterVisibility } from '../../types'
 import { hasActiveMembership } from '../../types'
 import { activeClubId, clubRoleFor } from './access'
 import { recordTransaction } from './commissions'
@@ -103,6 +103,18 @@ export const accountOperations = {
     profile.photo_path = dataUrl
     save(db)
     return dataUrl
+  },
+
+  /** Mirrors set_my_open_play_privacy: controls visibility on public Open Play "Who's in" rosters. */
+  setMyOpenPlayPrivacy(userId: string, visibility: OpenPlayRosterVisibility) {
+    const db = load()
+    const profile = db.profiles.find((row) => row.id === userId)
+    if (!profile) throw new Error('Account not found')
+    if (visibility !== 'display_name' && visibility !== 'hidden') {
+      throw new Error('Choose display_name or hidden')
+    }
+    profile.open_play_roster_visibility = visibility
+    save(db)
   },
 
   /** Mirrors list_my_member_passes: one pass per active club the person belongs to, whatever club is active. */

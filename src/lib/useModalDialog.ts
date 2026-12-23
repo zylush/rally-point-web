@@ -63,7 +63,7 @@ export function useModalDialog(open: boolean, options: ModalDialogOptions) {
       if (!dialog?.contains(current)) {
         event.preventDefault()
         ;(event.shiftKey ? last : first).focus()
-      } else if (event.shiftKey && current === first) {
+      } else if (event.shiftKey && (current === first || !Array.from(focusable).includes(current as HTMLElement))) {
         event.preventDefault()
         last.focus()
       } else if (!event.shiftKey && current === last) {

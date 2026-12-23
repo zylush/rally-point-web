@@ -40,3 +40,8 @@ export function useFeeLoad<T>(read: () => Promise<T>, refreshKey = 0): FeeLoad<T
     retry: () => setAttempt((count) => count + 1),
   }
 }
+
+/** Once there is data, a later refresh is silent: it swaps in new data, and a failure keeps the old. */
+export function keepShown<T>(load: FeeLoad<T>): FeeLoad<T> {
+  return load.data === undefined ? load : { ...load, loading: false, error: undefined }
+}

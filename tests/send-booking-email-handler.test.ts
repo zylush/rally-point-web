@@ -392,13 +392,39 @@ describe('send-booking-email: what the email says', () => {
     const { body } = sentEmail()
     expect(body.html).toContain('>Court booking fee</td>')
     expect(body.html).toContain('Php 900.00')
-    expect(body.html).toContain('>Service fee</td>')
+    expect(body.html).toContain('>Platform fee</td>')
     expect(body.html).toContain('Php 15.00')
     expect(body.html).toContain('>Total paid</td>')
     expect(body.html).toContain('Php 915.00')
     expect(body.text).toContain('Court booking fee: Php 900.00')
-    expect(body.text).toContain('Service fee: Php 15.00')
+    expect(body.text).toContain('Platform fee: Php 15.00')
     expect(body.text).toContain('Total paid: Php 915.00')
+  })
+
+  it('includes stored court_amount and snapshotted booking_addons without folding add-ons into court fee', async () => {
+    server.rows[CLUB].bookings = [{
+      ...confirmed,
+      amount: 665,
+      court_amount: 500,
+      addons_amount: 150,
+      service_fee: 15,
+      booking_addons: [{ addon_name: 'Paddle rental', unit: 'per_item', quantity: 1, hours: 1, line_total: 150 }],
+    }]
+    const { handle } = setUp()
+    const res = await handle(post({ bookingId: BOOKING, clubId: CLUB }))
+    expect(res.status).toBe(200)
+    const { body } = sentEmail()
+    expect(body.html).toContain('>Court booking fee</td>')
+    expect(body.html).toContain('Php 500.00')
+    expect(body.html).toContain('>Paddle rental × 1</td>')
+    expect(body.html).toContain('Php 150.00')
+    expect(body.html).toContain('>Platform fee</td>')
+    expect(body.html).toContain('Php 15.00')
+    expect(body.html).toContain('Php 665.00')
+    expect(body.text).toContain('Court booking fee: Php 500.00')
+    expect(body.text).toContain('Paddle rental × 1: Php 150.00')
+    expect(body.text).toContain('Platform fee: Php 15.00')
+    expect(body.text).toContain('Total paid: Php 665.00')
   })
 })
 

@@ -4,7 +4,8 @@
  * (Supabase project tuttbvwnlndcstmmxybb), with the same gates in a smaller form:
  *
  *   node scripts/run-production-release.mjs --release flat-booking-fee-20261128 --check
- *       read-only: project, migration ledger, schema fingerprint; prints the plan and the manifest SHA-256
+ *       read-only: project, migration ledger, schema fingerprint and how many rows the backup would hold;
+ *       prints the plan and the manifest SHA-256
  *   node scripts/run-production-release.mjs --release flat-booking-fee-20261128 --apply --manifest <sha256>
  *       saves a local backup of the rows the release rewrites (an empty one when it rewrites none) and the
  *       before-fingerprint, applies each migration with its ledger row in its own transaction, in the
@@ -138,6 +139,10 @@ try {
   const { ready, reasons } = readiness(state, before.marker, plan)
 
   if (mode === '--check') {
+    for (const [name, sql] of plan.backup) {
+      const [{ n }] = await readOnlyRows(client, `select count(*)::int as n from (${sql}) as saved`)
+      console.log(`  backup would hold ${name}: ${n} rows`)
+    }
     if (!facts.markerMatchesBefore) {
       const differences = fingerprintDifferences(before.all, readJson(plan.stagingFingerprints.before))
       console.log(`fingerprint: ${differences.length} rows differ from staging before the release, e.g. ${differences.slice(0, 5).map((d) => d.key).join('; ')}`)

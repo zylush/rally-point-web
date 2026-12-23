@@ -149,7 +149,8 @@ const live = vi.hoisted(() => {
     if (name === 'set_staff_venue_grant') return { data: { club_id: clubId, user_id: 'staff-live', venue_id: venueId, is_active: true }, error: null }
     if (name === 'mark_notification_read' || name === 'leave_open_play_session') return { data: null, error: null }
     if (name === 'create_desk_walkin') return { data: walkin, error: null }
-    if (name === 'create_open_play_session') return { data: openPlay, error: null }
+    if (name === 'create_open_play_session' || name === 'club_manage_create_open_play_v2') return { data: openPlay, error: null }
+    if (name === 'list_open_play_sessions') return { data: [{ ...openPlay, signups: [signup], seats_taken: 8, status: 'full' }], error: null }
     if (name === 'create_unpaid_desk_booking') return { data: booking, error: null }
     if (name === 'create_desk_rental' || name === 'add_member_to_session' || name === 'extend_desk_session' || name === 'end_desk_session') return { data: session, error: null }
     if (name === 'check_in_member') return { data: checkin, error: null }
@@ -242,10 +243,8 @@ describe('api live tenant adapter', () => {
   it('fails closed when availability or seat-count reads fail', async () => {
     live.setFailure('public_schedule', new Error('availability unavailable'))
     await expect(api.availability('2099-09-20', live.venueId)).rejects.toThrow('availability unavailable')
-    live.setFailure('open_play_seat_counts', new Error('counts unavailable'))
+    live.setRpcFailure('list_open_play_sessions', new Error('counts unavailable'))
     await expect(api.listOpenPlays()).rejects.toThrow('counts unavailable')
-    live.setFailure('open_play_signups', new Error('signups unavailable'))
-    await expect(api.listOpenPlays()).rejects.toThrow('signups unavailable')
   })
 
   it('treats coach slot commands as writes and does not map incomplete RPC rows as full slots', async () => {
@@ -457,15 +456,12 @@ describe('api live tenant adapter', () => {
 
   it('asks for past and cancelled open play only when told to', async () => {
     await api.listOpenPlays(true)
-    const filters = () => live.calls.filter((call) => call.table === 'open_plays' && ['gte', 'neq'].includes(call.op))
-    expect(filters()).toEqual([])
     await api.listOpenPlays(false)
-    expect(filters()).toEqual([
-      { table: 'open_plays', op: 'gte', args: ['end_at', expect.any(String)] },
-      { table: 'open_plays', op: 'neq', args: ['status', 'cancelled'] },
+    const rpcCalls = live.calls.filter((call) => call.table === 'rpc' && call.op === 'list_open_play_sessions')
+    expect(rpcCalls.map((c) => c.args[0])).toEqual([
+      { p_include_past: true, p_venue_id: null },
+      { p_include_past: false, p_venue_id: null },
     ])
-    // The same half hour of grace as the demo.
-    expect(Date.now() - new Date(String(filters()[0].args[1])).getTime()).toBeGreaterThanOrEqual(30 * 60000)
   })
 
   it('reads every page of a player’s bookings, however few rows the server sends at a time', async () => {
@@ -508,7 +504,7 @@ describe('api live tenant adapter', () => {
     expect((await api.checkInByQr('RP1|RP-LIVE', 'staff-live', live.venueId)).member.id).toBe(live.member.id)
     expect((await api.ensureMemberQr(live.member.id)).qr_token).toBe('q_live')
     expect(live.calls.filter((call) => call.table === 'rpc').map((call) => call.op)).toEqual(expect.arrayContaining([
-      'create_open_play_session', 'join_open_play_session', 'leave_open_play_session', 'check_in_qr', 'ensure_member_qr',
+      'club_manage_create_open_play_v2', 'join_open_play_session', 'leave_open_play_session', 'check_in_qr', 'ensure_member_qr',
     ]))
   })
 
@@ -589,7 +585,6 @@ describe('api live tenant adapter', () => {
       ['transactions', 'transactions failed', () => api.transactions()],
       ['notifications', 'notifications failed', () => api.notifications(live.profile.id)],
       ['staff_accounts', 'staff accounts failed', () => api.users()],
-      ['open_plays', 'open plays failed', () => api.listOpenPlays()],
       ['public_schedule', 'public schedule failed', () => api.publicDaySchedule('2099-09-20')],
     ]
 
@@ -627,7 +622,7 @@ describe('api live tenant adapter', () => {
   it('surfaces safe-view and RPC failures', async () => {
     live.setFailure('member_admin', new Error('members unavailable'))
     await expect(api.listMembers()).rejects.toThrow('members unavailable')
-    live.setRpcFailure('create_open_play_session', new Error('Cannot create'))
+    live.setRpcFailure('club_manage_create_open_play_v2', new Error('Cannot create'))
     await expect(api.createOpenPlay({ title: 'Open floor', venue_id: live.venueId, start_at: live.openPlay.start_at, end_at: live.openPlay.end_at, capacity: 8, fee: 0, skill_level: 'all' })).rejects.toThrow('Cannot create')
   })
 })

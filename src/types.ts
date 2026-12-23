@@ -2055,6 +2055,20 @@ export interface PlatformFeePayTo {
 
 export type PlatformFeePayToInput = Omit<PlatformFeePayTo, 'updated_at'>
 
+export type FeePictureType = 'image/png' | 'image/jpeg' | 'image/webp'
+
+/** A platform fee QR or payment screenshot: plain base64 text, without a data: prefix. */
+export interface FeePicture {
+  mime_type: FeePictureType
+  image_base64: string
+}
+
+/** Brinely's uploaded payment QR. */
+export interface PlatformFeeQr extends FeePicture {
+  id: string
+  updated_at: string
+}
+
 /** The club admins' own reminder: Monday (1) to Saturday (6), an hour in Philippine time, and a note. */
 export interface PlatformFeeReminder {
   weekday: number

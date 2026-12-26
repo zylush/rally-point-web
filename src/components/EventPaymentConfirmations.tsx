@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, CheckCircle2, Clock, Loader2, XCircle } from 'lucide-react'
+import { PaymentProofPreview } from './PaymentProofPreview'
 import { QueueHeader } from './QueueHeader'
 import { api } from '../lib/api'
 import type { PendingEventPayment } from '../types'
@@ -229,6 +230,14 @@ export function EventPaymentConfirmations({
                   ) : null}
                   {item.payment_submitted_at ? (
                     <p className="mt-2 text-body text-slate-700">Sent {fmtDateTime(item.payment_submitted_at)}</p>
+                  ) : null}
+                  {item.payment_proof_path ? (
+                    <div className="mt-3">
+                      <PaymentProofPreview
+                        path={item.payment_proof_path}
+                        label={`Receipt from ${item.member_name}`}
+                      />
+                    </div>
                   ) : null}
                 </div>
 

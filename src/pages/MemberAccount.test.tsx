@@ -34,6 +34,7 @@ vi.mock('../lib/api', () => ({
     cancelMembershipRequest: vi.fn(),
     updateMyAccount: vi.fn(),
     setMyPhoto: vi.fn(),
+    setMyOpenPlayPrivacy: vi.fn(),
   },
 }))
 
@@ -88,6 +89,7 @@ beforeEach(() => {
   vi.mocked(api.cancelMembershipRequest).mockReset().mockResolvedValue(undefined)
   vi.mocked(api.updateMyAccount).mockReset().mockResolvedValue(undefined)
   vi.mocked(api.setMyPhoto).mockReset().mockResolvedValue('data:image/webp;base64,AAAA')
+  vi.mocked(api.setMyOpenPlayPrivacy).mockReset().mockResolvedValue(undefined)
 })
 
 function renderAccount() {
@@ -278,5 +280,19 @@ describe('MemberAccount', () => {
     expect(state.signOut).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole('button', { name: 'Log out' }))
     expect(state.signOut).toHaveBeenCalledTimes(1)
+  })
+
+  it('toggles open play roster privacy setting', async () => {
+    const user = userEvent.setup()
+    renderAccount()
+
+    const showBtn = await screen.findByRole('button', { name: /Show my name/i })
+    const hideBtn = screen.getByRole('button', { name: /Stay anonymous/i })
+    expect(showBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(hideBtn).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(hideBtn)
+    expect(api.setMyOpenPlayPrivacy).toHaveBeenCalledWith('u-member', 'hidden')
+    await waitFor(() => expect(state.refresh).toHaveBeenCalled())
   })
 })

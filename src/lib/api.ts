@@ -47,12 +47,27 @@ import type {
   MembershipType,
   MemberStatus,
   Notification,
+  AddOpenPlayWalkInInput,
+  CreateOpenPlaySeriesInput,
+  CreateOpenPlaySeriesResult,
+  CreateRallyMatchDraft,
+  OpenPlayChatSnapshot,
+  OpenPlayManager,
   OpenPlayRegistration,
+  OpenPlayRosterVisibility,
   OpenPlaySession,
   PendingEventPayment,
+  PlayerStatsSnapshot,
   Profile,
   PublicOpenPlayDetail,
+  PublicOpenPlayFilter,
+  PublicOpenPlayListing,
+  PublicOpenPlayRosterPlayer,
+  PublicPlayerProfile,
+  RallyConfigInput,
+  RallySnapshot,
   Role,
+  UpdatePlayerProfileInput,
   SaveOpenPlayInput,
   ScheduleBlock,
   Transaction,
@@ -133,6 +148,7 @@ import {
   requireActiveClubId,
 } from './clubContext'
 import { emitClubLiveUpdate } from './livePulse'
+import { prepareFeeProof } from './feePictures'
 import { MEMBER_PHOTO_BUCKET, PHOTO_BUCKET, memberPhotoUrl, photoUrl, shrinkPhoto, shrinkPhotoToDataUrl } from './photos'
 import { emptyClubProfile, normalizeProfile } from './clubProfile'
 import { DEFAULT_CLUB_SLUG } from './tenant'
@@ -1919,6 +1935,55 @@ export const api = {
     if (error) throw error
   },
 
+  /** Sets whether the signed-in person shows on public Open Play "Who's in" rosters. */
+  async setMyOpenPlayPrivacy(userId: string, visibility: OpenPlayRosterVisibility): Promise<void> {
+    if (isDemoMode) return demoStore.setMyOpenPlayPrivacy(userId, visibility)
+    const { error } = await supabase!.rpc('set_my_open_play_privacy', {
+      p_visibility: visibility,
+    })
+    if (error) throw error
+  },
+
+  /** Updates player skill level, rating label, bio, and rating/history privacy settings. */
+  async updateMyPlayerProfile(userId: string, input: UpdatePlayerProfileInput): Promise<void> {
+    if (isDemoMode) return demoStore.updateMyPlayerProfile(userId, input)
+    const { error } = await supabase!.rpc('update_my_player_profile', {
+      p_self_skill_level: input.self_skill_level ?? null,
+      p_skill_rating_label: input.skill_rating_label?.trim() || null,
+      p_bio: input.bio?.trim() || null,
+      p_show_rating_publicly: input.show_rating_publicly,
+      p_show_match_history_publicly: input.show_match_history_publicly,
+    })
+    if (error) throw error
+  },
+
+  async getMyPlayerStats(): Promise<PlayerStatsSnapshot> {
+    if (isDemoMode) return demoStore.getMyPlayerStats()
+    const { data, error } = await supabase!.rpc('get_my_player_stats')
+    if (error) {
+      if (isMissingFunction(error)) {
+        return { current_season: null, past_seasons: [], badges: [], recent_matches: [] }
+      }
+      throw error
+    }
+    return data as PlayerStatsSnapshot
+  },
+
+  async getPublicPlayerProfile(userId: string): Promise<PublicPlayerProfile | null> {
+    if (isDemoMode) return demoStore.getPublicPlayerProfile(userId)
+    const { data, error } = await supabase!.rpc('get_public_player_profile', { p_user_id: userId })
+    if (error) {
+      if (isMissingFunction(error)) return null
+      throw error
+    }
+    if (!data) return null
+    const raw = data as PublicPlayerProfile
+    return {
+      ...raw,
+      photo_url: raw.is_anonymous ? null : (raw.photo_url ?? (raw.photo_path ? memberPhotoUrl(raw.photo_path) : null)),
+    }
+  },
+
   /**
    * Sets the person's profile photo, or removes it when `file` is null. Uploads into their own
    * folder of the public member-photos bucket, then deletes the photo it replaced.
@@ -2080,6 +2145,25 @@ export const api = {
       return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
     },
 
+    async listPublicOpenPlays(filter: PublicOpenPlayFilter = {}): Promise<PublicOpenPlayListing[]> {
+      if (isDemoMode) return demoStore.listPublicOpenPlays(filter)
+      const { data, error } = await supabase!.rpc('list_public_open_plays', {
+        p_city: filter.city?.trim() || null,
+        p_skill_level: filter.skill_level || null,
+        p_date_from: filter.date_from || null,
+        p_date_to: filter.date_to || null,
+        p_max_fee: filter.max_fee ?? null,
+        p_open_only: Boolean(filter.open_only),
+        p_club_slug: filter.club_slug?.trim() || null,
+        p_limit: filter.limit ?? 60,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as PublicOpenPlayListing[]).map(normalizePublicOpenPlayListing)
+    },
+
     async publicOpenPlay(slug: string, openPlayId: string): Promise<PublicOpenPlayDetail | null> {
       if (isDemoMode) return demoStore.publicOpenPlay(slug, openPlayId)
       const { data, error } = await supabase!.rpc('get_public_open_play', {
@@ -2180,9 +2264,26 @@ export const api = {
       paymentReference: string,
       paymentMethodId?: string | null,
       clubSlug?: string,
+      paymentProofFile?: File | null,
+      _clubId?: string,
+      _userId?: string,
     ): Promise<OpenPlayRegistration> {
       if (isDemoMode) {
-        const reg = demoStore.submitOpenPlayPayment(registrationId, paymentReference, paymentMethodId)
+        const proofDataUrl = paymentProofFile ? await shrinkPhotoToDataUrl(paymentProofFile) : null
+        const reg = demoStore.submitOpenPlayPayment(registrationId, paymentReference, paymentMethodId, proofDataUrl)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      if (paymentProofFile) {
+        const prepared = await prepareFeeProof(paymentProofFile)
+        const { data, error } = await supabase!.rpc('member_submit_open_play_payment_with_proof', {
+          p_registration_id: registrationId,
+          p_payment_reference: paymentReference,
+          p_payment_method_id: paymentMethodId ?? null,
+          p_proof_base64: prepared.image_base64,
+        })
+        if (error) throw error
+        const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
         emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
         return reg
       }
@@ -2337,6 +2438,245 @@ export const api = {
       input: SaveOpenPlayInput,
     ): Promise<OpenPlaySession> {
       return this.saveOpenPlay({ ...input, club_id: clubId })
+    },
+
+    // ---- Phase 2: Door walk-ins, check-ins, and weekly recurring series ----
+    async addOpenPlayWalkIn(input: AddOpenPlayWalkInInput, clubSlug?: string): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.addOpenPlayWalkIn(input)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('staff_add_open_play_walk_in', {
+        p_open_play_id: input.open_play_id,
+        p_member_id: input.member_id ?? null,
+        p_guest_name: input.guest_name ?? null,
+        p_payment_method: input.payment_method,
+        p_amount: input.amount ?? null,
+        p_allow_over_capacity: Boolean(input.allow_over_capacity),
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async toggleOpenPlayCheckIn(registrationId: string, checkedIn: boolean, clubSlug?: string): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.toggleOpenPlayCheckIn(registrationId, checkedIn)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('staff_toggle_open_play_checkin', {
+        p_registration_id: registrationId,
+        p_checked_in: checkedIn,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async removeOpenPlayPlayer(registrationId: string, reason?: string | null, clubSlug?: string): Promise<OpenPlayRegistration> {
+      if (isDemoMode) {
+        const reg = demoStore.removeOpenPlayPlayer(registrationId, reason)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+        return reg
+      }
+      const { data, error } = await supabase!.rpc('staff_remove_open_play_player', {
+        p_registration_id: registrationId,
+        p_reason: reason ?? null,
+      })
+      if (error) throw error
+      const reg = normalizeOpenPlayRegistration(data as OpenPlayRegistration)
+      emitClubLiveUpdate([reg.club_id, getActiveClubId(), clubSlug])
+      return reg
+    },
+
+    async createOpenPlaySeries(input: CreateOpenPlaySeriesInput, clubSlug?: string): Promise<CreateOpenPlaySeriesResult> {
+      if (isDemoMode) {
+        const res = demoStore.createOpenPlaySeries(input)
+        emitClubLiveUpdate([getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('club_manage_create_open_play_series', {
+        p_input: input,
+      })
+      if (error) throw error
+      emitClubLiveUpdate([getActiveClubId(), clubSlug])
+      return data as CreateOpenPlaySeriesResult
+    },
+
+    async cancelOpenPlaySeries(seriesId: string, fromStartAt?: string | null, clubSlug?: string): Promise<{ series_id: string; cancelled_count: number }> {
+      if (isDemoMode) {
+        const res = demoStore.cancelOpenPlaySeries(seriesId, fromStartAt)
+        emitClubLiveUpdate([getActiveClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('club_manage_cancel_open_play_series', {
+        p_series_id: seriesId,
+        p_from_start_at: fromStartAt ?? null,
+      })
+      if (error) throw error
+      emitClubLiveUpdate([getActiveClubId(), clubSlug])
+      return data as { series_id: string; cancelled_count: number }
+    },
+
+    // ---- Phase 3: Session managers & group chat ----
+    async listOpenPlayManagers(openPlayId: string): Promise<OpenPlayManager[]> {
+      if (isDemoMode) return demoStore.listOpenPlayManagers(openPlayId)
+      const { data, error } = await supabase!.rpc('club_list_open_play_managers', { p_open_play_id: openPlayId })
+      if (error) throw error
+      return ((data ?? []) as OpenPlayManager[]).map((m) => ({
+        ...m,
+        photo_url: m.photo_url ?? (m.photo_path ? memberPhotoUrl(m.photo_path) : null),
+      }))
+    },
+
+    async setOpenPlayManager(openPlayId: string, userId: string, enabled: boolean, canConfirmPayments = false): Promise<OpenPlayManager[]> {
+      if (isDemoMode) return demoStore.setOpenPlayManager(openPlayId, userId, enabled, canConfirmPayments)
+      const { data, error } = await supabase!.rpc('club_set_open_play_manager', {
+        p_open_play_id: openPlayId,
+        p_user_id: userId,
+        p_enabled: enabled,
+        p_can_confirm_payments: canConfirmPayments,
+      })
+      if (error) throw error
+      return ((data ?? []) as OpenPlayManager[]).map((m) => ({
+        ...m,
+        photo_url: m.photo_url ?? (m.photo_path ? memberPhotoUrl(m.photo_path) : null),
+      }))
+    },
+
+    async listMyManagedOpenPlays(): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.listMyManagedOpenPlays()
+      const { data, error } = await supabase!.rpc('list_my_managed_open_plays')
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async listOpenPlayMessages(openPlayId: string, limit = 100): Promise<OpenPlayChatSnapshot> {
+      if (isDemoMode) return demoStore.listOpenPlayMessages(openPlayId, limit)
+      const { data, error } = await supabase!.rpc('list_open_play_messages', {
+        p_open_play_id: openPlayId,
+        p_limit: limit,
+      })
+      if (error) throw error
+      const raw = data as OpenPlayChatSnapshot
+      return {
+        can_moderate: Boolean(raw.can_moderate),
+        messages: (raw.messages ?? []).map((m) => ({
+          ...m,
+          sender_photo_url: m.sender_photo_url ?? (m.sender_photo_path ? memberPhotoUrl(m.sender_photo_path) : null),
+        })),
+      }
+    },
+
+    async sendOpenPlayMessage(openPlayId: string, body: string, isAnnouncement = false): Promise<{ id: string }> {
+      if (isDemoMode) return demoStore.sendOpenPlayMessage(openPlayId, body, isAnnouncement)
+      const { data, error } = await supabase!.rpc('send_open_play_message', {
+        p_open_play_id: openPlayId,
+        p_body: body,
+        p_is_announcement: isAnnouncement,
+      })
+      if (error) throw error
+      return data as { id: string }
+    },
+
+    async moderateOpenPlayMessage(messageId: string, action: 'delete' | 'pin' | 'unpin'): Promise<{ id: string; action: string }> {
+      if (isDemoMode) return demoStore.moderateOpenPlayMessage(messageId, action)
+      const { data, error } = await supabase!.rpc('moderate_open_play_message', {
+        p_message_id: messageId,
+        p_action: action,
+      })
+      if (error) throw error
+      return data as { id: string; action: string }
+    },
+
+    // ---- Phase 4: Rally game runner & public watch board ----
+    async getRallyState(openPlayId: string): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.getRallyState(openPlayId)
+      const { data, error } = await supabase!.rpc('rally_get_state', { p_open_play_id: openPlayId })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async startOrUpdateRally(openPlayId: string, config: RallyConfigInput): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.startOrUpdateRally(openPlayId, config)
+      const { data, error } = await supabase!.rpc('rally_start_or_update', {
+        p_open_play_id: openPlayId,
+        p_config: config,
+      })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async syncRallyRoster(openPlayId: string): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.syncRallyRoster(openPlayId)
+      const { data, error } = await supabase!.rpc('rally_sync_roster', { p_open_play_id: openPlayId })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async toggleRallyPlayer(rallyPlayerId: string, isActive: boolean): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.toggleRallyPlayer(rallyPlayerId, isActive)
+      const { data, error } = await supabase!.rpc('rally_toggle_player', {
+        p_rally_player_id: rallyPlayerId,
+        p_is_active: isActive,
+      })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async createRallyMatches(openPlayId: string, drafts: CreateRallyMatchDraft[]): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.createRallyMatches(openPlayId, drafts)
+      const { data, error } = await supabase!.rpc('rally_create_matches', {
+        p_open_play_id: openPlayId,
+        p_matches: drafts,
+      })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async recordRallyScore(matchId: string, scoreA: number, scoreB: number): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.recordRallyScore(matchId, scoreA, scoreB)
+      const { data, error } = await supabase!.rpc('rally_record_score', {
+        p_match_id: matchId,
+        p_score_a: scoreA,
+        p_score_b: scoreB,
+      })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async voidRallyMatch(matchId: string): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.voidRallyMatch(matchId)
+      const { data, error } = await supabase!.rpc('rally_void_match', { p_match_id: matchId })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async endRallySession(openPlayId: string): Promise<RallySnapshot> {
+      if (isDemoMode) return demoStore.endRallySession(openPlayId)
+      const { data, error } = await supabase!.rpc('rally_end_session', { p_open_play_id: openPlayId })
+      if (error) throw error
+      return data as RallySnapshot
+    },
+
+    async publicRallyWatch(clubSlug: string, openPlayId: string): Promise<RallySnapshot | null> {
+      if (isDemoMode) return demoStore.publicRallyWatch(clubSlug, openPlayId)
+      const { data, error } = await supabase!.rpc('get_public_rally_watch', {
+        p_club_slug: clubSlug,
+        p_open_play_id: openPlayId,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return null
+        throw error
+      }
+      return (data as RallySnapshot | null) ?? null
     },
 
     async platformTournamentRoster(clubId: string): Promise<Member[]> {
@@ -3801,9 +4141,26 @@ export const api = {
       paymentReference: string,
       paymentMethodId?: string | null,
       clubSlug?: string,
+      paymentProofFile?: File | null,
+      _clubId?: string,
+      _userId?: string,
     ): Promise<TournamentRegistration> {
       if (isDemoMode) {
-        const reg = demoStore.submitTournamentPayment(registrationId, paymentReference, paymentMethodId)
+        const proofDataUrl = paymentProofFile ? await shrinkPhotoToDataUrl(paymentProofFile) : null
+        const reg = demoStore.submitTournamentPayment(registrationId, paymentReference, paymentMethodId, proofDataUrl)
+        emitClubLiveUpdate([reg.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return reg
+      }
+      if (paymentProofFile) {
+        const prepared = await prepareFeeProof(paymentProofFile)
+        const { data, error } = await supabase!.rpc('member_submit_tournament_payment_with_proof', {
+          p_registration_id: registrationId,
+          p_payment_reference: paymentReference,
+          p_payment_method_id: paymentMethodId ?? null,
+          p_proof_base64: prepared.image_base64,
+        })
+        if (error) throw error
+        const reg = normalizeTournamentRegistration(data as TournamentRegistration)
         emitClubLiveUpdate([reg.club_id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
         return reg
       }
@@ -4532,6 +4889,34 @@ function normalizeOpenPlaySession(raw: OpenPlaySession): OpenPlaySession {
   }
 }
 
+function normalizePublicRosterPlayer(raw: PublicOpenPlayRosterPlayer): PublicOpenPlayRosterPlayer {
+  const path = raw.photo_path ?? null
+  return {
+    id: raw.id,
+    display_name: raw.is_anonymous ? 'Anonymous player' : String(raw.display_name || 'Player'),
+    photo_path: raw.is_anonymous ? null : path,
+    photo_url: raw.is_anonymous ? null : (raw.photo_url ?? (path ? memberPhotoUrl(path) : null)),
+    is_anonymous: Boolean(raw.is_anonymous),
+    joined_at: raw.joined_at,
+  }
+}
+
+function normalizePublicOpenPlayListing(raw: PublicOpenPlayListing): PublicOpenPlayListing {
+  const logoPath = raw.club?.logo_path ?? null
+  return {
+    club: {
+      id: raw.club.id,
+      slug: raw.club.slug,
+      name: raw.club.name,
+      logo_url: raw.club.logo_url ?? (logoPath ? clubLogoUrl(logoPath) : null),
+      logo_path: logoPath,
+    },
+    venue: raw.venue ?? null,
+    session: normalizeOpenPlaySession(raw.session),
+    roster_preview: (raw.roster_preview ?? []).map(normalizePublicRosterPlayer),
+  }
+}
+
 function normalizePublicOpenPlayDetail(raw: PublicOpenPlayDetail): PublicOpenPlayDetail {
   return {
     club: raw.club,
@@ -4548,6 +4933,7 @@ function normalizePublicOpenPlayDetail(raw: PublicOpenPlayDetail): PublicOpenPla
         qr_url: row.qr_url ?? (row.qr_path ? photoUrl(row.qr_path) : null),
       }
     }),
+    roster: (raw.roster ?? []).map(normalizePublicRosterPlayer),
   }
 }
 

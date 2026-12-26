@@ -12,6 +12,7 @@ const groups: { title: string; links: FooterLink[] }[] = [
     title: 'Players',
     links: [
       { label: 'Find a court', to: '/clubs' },
+      { label: 'Open play near you', to: '/open-play' },
       { label: 'Find a coach', to: '/coaches' },
       { label: 'All tournaments', to: '/tournaments' },
     ],

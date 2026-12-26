@@ -1039,6 +1039,49 @@ export const analyticsAddonsEventsRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261223_events_r4_dryrun' }),
 })
 
+// Staging at 72 migrations: analytics, add-ons, event payments and the platform fee QR. This release adds PR #106:
+// the public open play directory, payment receipts, walk-ins, weekly series, session managers and chat, the Rally
+// game runner, and player profiles with season ratings. The apply refuses it until the owner's approval of its
+// manifest SHA-256 is recorded.
+export const openPlayUpgradesMigrations = Object.freeze([
+  '20261224100000_open_play_discovery_privacy_proofs.sql',
+  '20261224110000_open_play_walkins_recurring.sql',
+  '20261224120000_open_play_managers_chat.sql',
+  '20261224130000_open_play_rally_runner.sql',
+  '20261224140000_player_profiles_ratings_tournament_polish.sql',
+])
+
+export const openPlayUpgradesRelease = Object.freeze({
+  id: 'open-play-upgrades-20261226',
+  title: 'Open play directory, receipts, walk-ins, series, managers, chat, Rally and player ratings',
+  baseVersions: Object.freeze([...analyticsAddonsEventsRelease.baseVersions,
+    ...analyticsAddonsEventsMigrations.map(name => name.slice(0, 14))].sort()),
+  migrations: openPlayUpgradesMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...openPlayUpgradesMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/open_play_upgrades_postflight.sql',
+    ...analyticsAddonsEventsRelease.files.filter(path => (path.startsWith('supabase/verification/') || path.startsWith('scripts/'))
+      && path !== 'supabase/verification/tournament_events_addons_state_check.sql')]),
+  integrityCheck: analyticsAddonsEventsRelease.integrityCheck,
+  stateCheck: Object.freeze({ file: 'analytics_addons_events_postflight.sql', kind: 'analyticsAddonsEvents' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'open_play_upgrades_postflight.sql', kind: 'openPlayUpgrades', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 72 migrations; this release brings staging to 77.
+    Object.freeze({ file: 'analytics_addons_events_postflight.sql', kind: 'analyticsAddonsEvents',
+      ignore: Object.freeze(['ledger_has_analytics_addons_events']) }),
+    ...analyticsAddonsEventsRelease.postChecks.slice(1),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261226-open-play-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261226-open-play-r1',
+    dryRun: 'docs/release-private/open-play-upgrades-staging-dryrun-20261226-r1',
+    apply: 'docs/release-private/open-play-upgrades-staging-apply-20261226-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261226_open_play_r1_restore',
+    dryRun: 'rally_staging_backup_20261226_open_play_r1_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -1056,7 +1099,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [lapsedHoldsRelease.id]: lapsedHoldsRelease,
   [featuredClubsRelease.id]: featuredClubsRelease,
   [tournamentEventsRelease.id]: tournamentEventsRelease,
-  [analyticsAddonsEventsRelease.id]: analyticsAddonsEventsRelease })
+  [analyticsAddonsEventsRelease.id]: analyticsAddonsEventsRelease,
+  [openPlayUpgradesRelease.id]: openPlayUpgradesRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)

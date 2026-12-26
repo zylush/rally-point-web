@@ -48,4 +48,32 @@ describe('EventPaymentConfirmations', () => {
     listSpy.mockRestore()
     decideSpy.mockRestore()
   })
+
+  it('shows View receipt button and opens preview when payment_proof_path is present', async () => {
+    const listSpy = vi.spyOn(api, 'listPendingEventPayments').mockResolvedValue([
+      {
+        kind: 'tournament',
+        registration_id: 'tr-1',
+        event_id: 't-1',
+        event_title: 'Summer Open',
+        venue_id: 'v-1',
+        starts_at: new Date(Date.now() + 86400000).toISOString(),
+        member_name: 'Ben Cruz',
+        member_code: 'BR-1002',
+        fee_amount: 500,
+        platform_fee_php: 0,
+        payment_reference: 'MAYA-991122',
+        payment_proof_path: 'data:image/png;base64,iVBORw0KGgo=',
+        payment_submitted_at: new Date().toISOString(),
+        confirm_by: new Date(Date.now() + 3600000).toISOString(),
+      },
+    ])
+
+    render(<EventPaymentConfirmations venueId="v-1" />)
+    const viewBtn = await screen.findByRole('button', { name: /View receipt/i })
+    await userEvent.click(viewBtn)
+    expect(await screen.findByRole('dialog', { name: /Receipt from Ben Cruz/i })).toBeInTheDocument()
+
+    listSpy.mockRestore()
+  })
 })

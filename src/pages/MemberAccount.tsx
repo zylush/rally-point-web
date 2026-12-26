@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, ChevronRight, GraduationCap, MapPin, Pencil, QrCode, Receipt, Shuffle, Trash2, Trophy, UserRoundCog } from 'lucide-react'
+import { Award, Bell, ChevronRight, Flame, GraduationCap, MapPin, Pencil, QrCode, Receipt, Shuffle, Trash2, Trophy, UserRoundCog } from 'lucide-react'
 import { AppHeader, AppShell, SignOutAction } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonCard, SkeletonLine, SkeletonRows } from '../components/Skeleton'
 import { MemberAvatar } from '../components/MemberIdentity'
@@ -11,7 +11,7 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
 import { isDemoMode } from '../lib/supabase'
-import type { MemberPass, Transaction } from '../types'
+import type { MemberPass, OpenPlayRosterVisibility, PlayerStatsSnapshot, SelfSkillLevel, Transaction } from '../types'
 import { fmtDate, peso, ymdLocal } from '../types'
 
 const FULL_NAME_MAX = 80
@@ -124,6 +124,9 @@ export function MemberAccount() {
       <AppHeader title="Account" subtitle={`Hi, ${greetingName}`} />
       <main className="safe-bottom px-4 pt-4 space-y-4">
         {user ? <ProfileCard onSaved={refresh} onToast={setToast} /> : null}
+        {user ? <PlayerStatsCard /> : null}
+        {user ? <PlayerSettingsCard onSaved={refresh} onToast={setToast} /> : null}
+        {user ? <OpenPlayPrivacyCard onSaved={refresh} onToast={setToast} /> : null}
 
         {loading ? (
           <AccountLoading />
@@ -309,6 +312,248 @@ function ProfileCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToa
           ) : null}
         </div>
       )}
+      {error ? <p className="text-body text-red-700" role="alert">{error}</p> : null}
+    </section>
+  )
+}
+
+/** Current quarterly season rating (provisional until 10 games), streaks & earned badges. */
+function PlayerStatsCard() {
+  const { user } = useAuth()
+  const [stats, setStats] = useState<PlayerStatsSnapshot | null>(null)
+
+  useEffect(() => {
+    if (!user || typeof api.getMyPlayerStats !== 'function') return
+    let active = true
+    Promise.resolve(api.getMyPlayerStats())
+      .then((res) => { if (active) setStats(res ?? null) })
+      .catch(() => { if (active) setStats(null) })
+    return () => { active = false }
+  }, [user])
+
+  if (!user || !stats?.current_season) return null
+  const s = stats.current_season
+  const progress = Math.min(100, Math.round((s.games_played / 10) * 100))
+
+  return (
+    <section className="enter-rise card p-4 space-y-3" aria-labelledby="my-season-rating-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="my-season-rating-heading" className="flex items-center gap-2 text-subtitle font-semibold text-ink">
+          <Trophy size={18} className="text-amber-600" aria-hidden />
+          Season {s.season_key} rating
+        </h2>
+        <span className={`pill ${s.is_rated ? 'pill-ok' : 'pill-warn'}`}>
+          {s.is_rated ? `Rated · ${Math.round(s.rating)}` : `Provisional (${s.games_played}/10)`}
+        </span>
+      </div>
+      {!s.is_rated ? (
+        <div className="space-y-1">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+            <div className="h-full bg-brand-700" style={{ width: `${progress}%` }} />
+          </div>
+          <p className="text-body text-muted">
+            Play {Math.max(0, 10 - s.games_played)} more rated game{10 - s.games_played === 1 ? '' : 's'} to unlock your official {s.season_key} rating.
+          </p>
+        </div>
+      ) : null}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-body">
+        <div className="rounded-xl border border-line bg-slate-50/70 p-2.5">
+          <p className="text-muted">Record</p>
+          <p className="font-bold tabular-nums">{s.wins}W–{s.losses}L</p>
+        </div>
+        <div className="rounded-xl border border-line bg-slate-50/70 p-2.5">
+          <p className="text-muted flex items-center gap-1"><Flame size={14} aria-hidden /> Win streak</p>
+          <p className="font-bold tabular-nums">{s.current_win_streak} (best {s.best_win_streak})</p>
+        </div>
+        <div className="rounded-xl border border-line bg-slate-50/70 p-2.5">
+          <p className="text-muted">Weekly streak</p>
+          <p className="font-bold tabular-nums">{s.weekly_play_streak} wk</p>
+        </div>
+        <div className="rounded-xl border border-line bg-slate-50/70 p-2.5">
+          <p className="text-muted">Badges</p>
+          <p className="font-bold tabular-nums">{stats.badges.length}</p>
+        </div>
+      </div>
+      {stats.badges.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {stats.badges.map((b) => (
+            <span key={b.badge_code} className="pill pill-brand inline-flex items-center gap-1" title={b.description}>
+              <Award size={13} aria-hidden /> {b.label}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <Link to={`/players/${user.id}`} className="text-link inline-flex min-h-12 items-center text-body font-semibold">
+        View my public profile <ChevronRight size={16} aria-hidden />
+      </Link>
+    </section>
+  )
+}
+
+/** Skill level, optional self-rating label, short bio, and public stats visibility toggles. */
+function PlayerSettingsCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToast: (message: string) => void }) {
+  const { user } = useAuth()
+  const [skill, setSkill] = useState<'' | SelfSkillLevel>(user?.self_skill_level ?? '')
+  const [label, setLabel] = useState(user?.skill_rating_label ?? '')
+  const [bio, setBio] = useState(user?.bio ?? '')
+  const [showRating, setShowRating] = useState(user?.show_rating_publicly !== false)
+  const [showHistory, setShowHistory] = useState(user?.show_match_history_publicly !== false)
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setSkill(user?.self_skill_level ?? '')
+    setLabel(user?.skill_rating_label ?? '')
+    setBio(user?.bio ?? '')
+    setShowRating(user?.show_rating_publicly !== false)
+    setShowHistory(user?.show_match_history_publicly !== false)
+  }, [user?.self_skill_level, user?.skill_rating_label, user?.bio, user?.show_rating_publicly, user?.show_match_history_publicly])
+
+  if (!user) return null
+
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    if (saving || typeof api.updateMyPlayerProfile !== 'function') return
+    setSaving(true)
+    setError(null)
+    try {
+      await api.updateMyPlayerProfile(user!.id, {
+        self_skill_level: skill || null,
+        skill_rating_label: label.trim() || null,
+        bio: bio.trim() || null,
+        show_rating_publicly: showRating,
+        show_match_history_publicly: showHistory,
+      })
+      await onSaved()
+      setOpen(false)
+      onToast('Player profile saved.')
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="enter-rise card p-4 space-y-3" aria-labelledby="player-settings-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="player-settings-heading" className="text-subtitle font-semibold text-ink">
+            Skill &amp; player profile
+          </h2>
+          <p className="text-body text-muted">
+            {user.self_skill_level ? `Level: ${user.self_skill_level}` : 'Set your skill level'}
+            {user.skill_rating_label ? ` · ${user.skill_rating_label}` : ''}
+          </p>
+        </div>
+        <button type="button" className="btn-secondary min-h-12" onClick={() => setOpen((v) => !v)}>
+          {open ? 'Close' : 'Edit skill'}
+        </button>
+      </div>
+      {open ? (
+        <form onSubmit={(e) => void save(e)} className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="profile-skill-level">Skill level</label>
+              <select id="profile-skill-level" className="input" value={skill} onChange={(e) => setSkill(e.target.value as '' | SelfSkillLevel)}>
+                <option value="">Not set</option>
+                <option value="beginner">Beginner</option>
+                <option value="intermediate">Intermediate</option>
+                <option value="advanced">Advanced</option>
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="profile-rating-label">Tier / DUPR label (optional)</label>
+              <input id="profile-rating-label" className="input" maxLength={20} placeholder="e.g. 3.5" value={label} onChange={(e) => setLabel(e.target.value)} />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="profile-bio">Short bio (optional)</label>
+            <textarea id="profile-bio" rows={2} maxLength={200} className="input" value={bio} onChange={(e) => setBio(e.target.value)} />
+          </div>
+          <label className="flex min-h-12 cursor-pointer items-center gap-2 text-body font-medium text-ink">
+            <input type="checkbox" checked={showRating} onChange={(e) => setShowRating(e.target.checked)} className="h-5 w-5 accent-brand-700" />
+            Show my season rating publicly
+          </label>
+          <label className="flex min-h-12 cursor-pointer items-center gap-2 text-body font-medium text-ink">
+            <input type="checkbox" checked={showHistory} onChange={(e) => setShowHistory(e.target.checked)} className="h-5 w-5 accent-brand-700" />
+            Show my recent games publicly
+          </label>
+          {error ? <p className="text-body text-red-700" role="alert">{error}</p> : null}
+          <button type="submit" disabled={saving} className="btn-primary min-h-12">
+            {saving ? 'Saving…' : 'Save profile'}
+          </button>
+        </form>
+      ) : null}
+    </section>
+  )
+}
+
+/** Controls whether the member appears on public Open Play "Who's in" rosters. */
+function OpenPlayPrivacyCard({ onSaved, onToast }: { onSaved: () => Promise<void>; onToast: (message: string) => void }) {
+  const { user } = useAuth()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!user) return null
+
+  const current: OpenPlayRosterVisibility = user.open_play_roster_visibility ?? 'display_name'
+
+  async function choose(next: OpenPlayRosterVisibility) {
+    if (saving || next === current) return
+    setSaving(true)
+    setError(null)
+    try {
+      await api.setMyOpenPlayPrivacy(user!.id, next)
+      await onSaved()
+      onToast(next === 'hidden' ? 'You now show as Anonymous player on open play rosters.' : 'Your display name is now visible on open play rosters.')
+    } catch (e) {
+      setError(messageOf(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="enter-rise card p-4 space-y-3" aria-labelledby="open-play-privacy-heading">
+      <div>
+        <h2 id="open-play-privacy-heading" className="text-subtitle font-semibold text-ink">
+          Open play privacy
+        </h2>
+        <p className="text-body text-muted">
+          Choose how you appear on public &ldquo;Who&apos;s in&rdquo; lists for open play sessions. Club staff always see your full name for check-in.
+        </p>
+      </div>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Open play roster visibility">
+        <button
+          type="button"
+          disabled={saving}
+          aria-pressed={current === 'display_name'}
+          onClick={() => void choose('display_name')}
+          className={`control-feedback rounded-xl border px-3 py-2 text-left min-h-12 ${
+            current === 'display_name'
+              ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700'
+              : 'border-field bg-white text-ink'
+          }`}
+        >
+          <span className="block text-subtitle font-semibold">Show my name</span>
+          <span className="block text-body text-muted">Nickname, or first name + last initial</span>
+        </button>
+        <button
+          type="button"
+          disabled={saving}
+          aria-pressed={current === 'hidden'}
+          onClick={() => void choose('hidden')}
+          className={`control-feedback rounded-xl border px-3 py-2 text-left min-h-12 ${
+            current === 'hidden'
+              ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700'
+              : 'border-field bg-white text-ink'
+          }`}
+        >
+          <span className="block text-subtitle font-semibold">Stay anonymous</span>
+          <span className="block text-body text-muted">Shown as Anonymous player with no photo</span>
+        </button>
+      </div>
       {error ? <p className="text-body text-red-700" role="alert">{error}</p> : null}
     </section>
   )

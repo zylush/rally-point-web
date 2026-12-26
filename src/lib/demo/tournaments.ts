@@ -510,6 +510,7 @@ function toRegistrationSummary(db: DemoDB, reg: DemoTournamentRegistration): Tou
     confirm_by: reg.confirm_by ?? null,
     payment_method_id: reg.payment_method_id,
     payment_reference: reg.payment_reference,
+    payment_proof_path: reg.payment_proof_path ?? null,
     payment_submitted_at: reg.payment_submitted_at,
     confirmed_at: reg.confirmed_at,
     decision_reason: reg.decision_reason,
@@ -4343,7 +4344,7 @@ export const tournamentOperations = {
     return { registration: toRegistrationSummary(db, reg), tournament: buildSummary(db, t) }
   },
 
-  submitTournamentPayment(registrationId: string, paymentReference: string, paymentMethodId?: string | null): TournamentRegistration {
+  submitTournamentPayment(registrationId: string, paymentReference: string, paymentMethodId?: string | null, paymentProofPath?: string | null): TournamentRegistration {
     const db = load()
     ensureTournamentEntriesMigrated(db)
     if (!db.sessionUserId || isPlatformSuperadmin(db, db.sessionUserId)) {
@@ -4392,6 +4393,7 @@ export const tournamentOperations = {
     reg.status = 'awaiting_confirmation'
     reg.payment_method_id = methodId
     reg.payment_reference = cleanRef
+    reg.payment_proof_path = paymentProofPath ?? null
     reg.payment_submitted_at = now
     reg.confirm_by = new Date(confirmByMs).toISOString()
     reg.hold_expires_at = null

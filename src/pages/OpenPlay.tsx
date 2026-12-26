@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckCircle2, Edit3, Plus, Shuffle, Trophy, XCircle } from 'lucide-react'
+import { CheckCircle2, Copy, DoorOpen, Edit3, MessageSquare, Play, Plus, Repeat, ShieldCheck, Shuffle, Trophy, XCircle } from 'lucide-react'
+import { OpenPlayChatPanel } from '../components/OpenPlayChatPanel'
+import { OpenPlayDoorModal } from '../components/OpenPlayDoorModal'
+import { OpenPlayManagersModal } from '../components/OpenPlayManagersPanel'
+import { PaymentProofPreview } from '../components/PaymentProofPreview'
 import { ShareLinkButton } from '../components/ShareLinkButton'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonCard, SkeletonLine } from '../components/Skeleton'
@@ -171,6 +175,9 @@ export function MemberOpenPlay() {
   const { user, activeClub } = useAuth()
   const userId = user?.id
   const [list, setList] = useState<OpenPlaySession[]>([])
+  const [managed, setManaged] = useState<OpenPlaySession[]>([])
+  const [doorSessionId, setDoorSessionId] = useState<string | null>(null)
+  const [chatOpenId, setChatOpenId] = useState<string | null>(null)
   const [venues, setVenues] = useState<Venue[]>([])
   const [venueId, setVenueId] = useState('')
   const [loading, setLoading] = useState(true)
@@ -191,8 +198,12 @@ export function MemberOpenPlay() {
       const ops = typeof api.listMemberOpenPlays === 'function'
         ? await api.listMemberOpenPlays(nextVenueId || undefined)
         : await api.listOpenPlays(false, nextVenueId || undefined)
+      const hosting = typeof api.listMyManagedOpenPlays === 'function'
+        ? await api.listMyManagedOpenPlays().catch(() => [])
+        : []
       if (!isLatest()) return
       setList(ops)
+      setManaged(hosting)
       setLoadFailed(false)
     } catch {
       if (isLatest()) setLoadFailed(true)
@@ -205,10 +216,40 @@ export function MemberOpenPlay() {
     void reload()
   }, [reload])
 
+  const activeDoorSession = doorSessionId ? managed.find((item) => item.id === doorSessionId) ?? null : null
+
   return (
     <AppShell role="member">
       <AppHeader title="Open play" subtitle="Join a drop-in game — no private court needed" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-3">
+        {managed.length > 0 ? (
+          <section className="space-y-2" aria-labelledby="hosting-sessions-heading">
+            <h2 id="hosting-sessions-heading" className="text-subtitle font-bold text-ink px-1">
+              Sessions you&apos;re hosting
+            </h2>
+            {managed.map((op) => (
+              <div key={op.id} className="card p-4 space-y-3">
+                <SessionDetails op={op} />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn-secondary min-h-12" onClick={() => setDoorSessionId(op.id)}>
+                    <DoorOpen size={16} aria-hidden /> Door &amp; walk-ins
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary min-h-12"
+                    onClick={() => setChatOpenId((curr) => (curr === op.id ? null : op.id))}
+                  >
+                    <MessageSquare size={16} aria-hidden /> Chat
+                  </button>
+                  <Link to={`/open-play/${op.id}/rally`} className="btn-primary min-h-12">
+                    <Play size={16} aria-hidden /> Run Rally
+                  </Link>
+                </div>
+                {chatOpenId === op.id ? <OpenPlayChatPanel openPlayId={op.id} /> : null}
+              </div>
+            ))}
+          </section>
+        ) : null}
         {venues.length > 1 ? (
           <VenuePicker id="member-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
         ) : null}
@@ -255,6 +296,13 @@ export function MemberOpenPlay() {
         )}
         <RelatedPages role="member" />
       </main>
+      <OpenPlayDoorModal
+        open={activeDoorSession !== null}
+        session={activeDoorSession}
+        clubSlug={activeDoorSession?.club_slug ?? activeClub?.slug}
+        onClose={() => setDoorSessionId(null)}
+        onUpdated={() => reload(true)}
+      />
     </AppShell>
   )
 }
@@ -292,11 +340,18 @@ export function OpenPlayManage({
   const [waitlistOfferMinutes, setWaitlistOfferMinutes] = useState(DEFAULT_WAITLIST_OFFER_MINUTES)
   const [notes, setNotes] = useState('')
   const [isPublished, setIsPublished] = useState(true)
+  const [repeatWeekly, setRepeatWeekly] = useState(false)
+  const [repeatWeeks, setRepeatWeeks] = useState(4)
+  const [doorSessionId, setDoorSessionId] = useState<string | null>(null)
+  const [managersSessionId, setManagersSessionId] = useState<string | null>(null)
+  const [chatOpenId, setChatOpenId] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [busyRegId, setBusyRegId] = useState<string | null>(null)
   const [rejectingRegId, setRejectingRegId] = useState<string | null>(null)
   const [rejectReason, setRejectReason] = useState('')
+  const [cancellingSeriesOpId, setCancellingSeriesOpId] = useState<string | null>(null)
+  const [busySeriesId, setBusySeriesId] = useState<string | null>(null)
   const latestRequest = useRef(0)
 
   const canManageForm = role === 'admin' || Boolean(platformClubId)
@@ -362,6 +417,38 @@ export function OpenPlayManage({
     setWaitlistOfferMinutes(DEFAULT_WAITLIST_OFFER_MINUTES)
     setNotes('')
     setIsPublished(true)
+    setRepeatWeekly(false)
+    setRepeatWeeks(4)
+    setShowForm(true)
+  }
+
+  function copyLastSession() {
+    const latest = list
+      .slice()
+      .sort((a, b) => +new Date(b.start_at) - +new Date(a.start_at))[0]
+    if (!latest) {
+      startNew()
+      return
+    }
+    const nextStart = new Date(new Date(latest.start_at).getTime() + 7 * 86400000)
+    const nextEnd = new Date(new Date(latest.end_at).getTime() + 7 * 86400000)
+    setEditingId(null)
+    setTitle(latest.title)
+    setCourtId(latest.court_id ?? '')
+    setDate(ymdLocal(nextStart))
+    setStartH(appHour(nextStart.toISOString()))
+    setHours(Math.max(1, Math.min(4, Math.round((nextEnd.getTime() - nextStart.getTime()) / 3600000))))
+    setCapacity(latest.capacity)
+    setFee(Number(latest.fee ?? 0))
+    setPlatformFee(Number(latest.platform_fee_php ?? 0))
+    setSkill(latest.skill_level)
+    setEligibility(latest.eligibility ?? 'everyone')
+    setSignupDeadline('')
+    setWaitlistOfferMinutes(latest.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES)
+    setNotes(latest.notes ?? '')
+    setIsPublished(latest.is_published ?? true)
+    setRepeatWeekly(false)
+    setRepeatWeeks(4)
     setShowForm(true)
   }
 
@@ -410,16 +497,25 @@ export function OpenPlayManage({
         is_published: isPublished,
         created_by: user?.id,
       }
-      if (typeof api.saveOpenPlay === 'function') {
+      if (!editingId && repeatWeekly && typeof api.createOpenPlaySeries === 'function') {
+        const res = await api.createOpenPlaySeries(
+          { ...payload, repeat_weeks: repeatWeeks },
+          platformClubSlug ?? activeClub?.slug,
+        )
+        setMsg(`Created ${res.created_count} weekly open play sessions`)
+      } else if (typeof api.saveOpenPlay === 'function') {
         await api.saveOpenPlay(payload, platformClubSlug ?? activeClub?.slug)
+        setMsg(editingId ? 'Open play updated' : isPublished ? 'Open play published' : 'Draft saved')
       } else if (platformClubId) {
         await api.platformCreateOpenPlay(platformClubId, payload)
+        setMsg(editingId ? 'Open play updated' : isPublished ? 'Open play published' : 'Draft saved')
       } else {
         await api.createOpenPlay(payload)
+        setMsg(editingId ? 'Open play updated' : isPublished ? 'Open play published' : 'Draft saved')
       }
-      setMsg(editingId ? 'Open play updated' : isPublished ? 'Open play published' : 'Draft saved')
       setShowForm(false)
       setEditingId(null)
+      setRepeatWeekly(false)
       await reload(true)
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Failed')
@@ -448,7 +544,23 @@ export function OpenPlayManage({
     }
   }
 
-  const toggleButton = canManageForm ? (
+  async function cancelFutureInSeries(op: OpenPlaySession) {
+    if (!op.series_id) return
+    setBusySeriesId(op.series_id)
+    try {
+      const res = await api.cancelOpenPlaySeries(op.series_id, op.start_at, platformClubSlug ?? activeClub?.slug)
+      setCancellingSeriesOpId(null)
+      setMsg(`Cancelled ${res.cancelled_count} upcoming ${res.cancelled_count === 1 ? 'session' : 'sessions'} in series`)
+      await reload(true)
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not cancel future sessions')
+    } finally {
+      setBusySeriesId(null)
+      setTimeout(() => setMsg(null), 3000)
+    }
+  }
+
+  const primaryToggleButton = canManageForm ? (
     <button
       type="button"
       className={showForm ? 'control-feedback play-quiet' : 'btn-primary'}
@@ -457,6 +569,22 @@ export function OpenPlayManage({
       {showForm ? 'Close' : <><Plus size={18} className="shrink-0" aria-hidden /> New session</>}
     </button>
   ) : null
+
+  const copyLastButton = canManageForm && !showForm && list.length > 0 ? (
+    <button type="button" className="btn-secondary min-h-12" onClick={copyLastSession}>
+      <Copy size={16} className="shrink-0" aria-hidden /> Copy last
+    </button>
+  ) : null
+
+  const toggleButton = canManageForm ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {copyLastButton}
+      {primaryToggleButton}
+    </div>
+  ) : null
+
+  const activeDoorSession = doorSessionId ? list.find((item) => item.id === doorSessionId) ?? null : null
+  const activeManagersSession = managersSessionId ? list.find((item) => item.id === managersSessionId) ?? null : null
 
   const body = (
     <>
@@ -469,8 +597,13 @@ export function OpenPlayManage({
           {toggleButton}
         </div>
       ) : null}
-      {venues.length > 1 ? (
-        <VenuePicker id="manage-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
+      {venues.length > 1 || (!embedded && copyLastButton) ? (
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          {venues.length > 1 ? (
+            <VenuePicker id="manage-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
+          ) : <div />}
+          {!embedded ? copyLastButton : null}
+        </div>
       ) : null}
       {showForm && canManageForm ? (
         <form className="form-panel card p-4 space-y-3" aria-labelledby="new-open-play-heading" onSubmit={saveSession}>
@@ -606,8 +739,37 @@ export function OpenPlayManage({
             />
             <span className="text-body font-medium text-ink">Publish shareable link</span>
           </label>
+          {!editingId ? (
+            <div className="rounded-xl border border-line bg-slate-50/70 p-3 space-y-2">
+              <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={repeatWeekly}
+                  onChange={(e) => setRepeatWeekly(e.target.checked)}
+                  className="h-5 w-5 rounded border-field accent-brand-700"
+                />
+                <span className="flex items-center gap-1.5 text-body font-medium text-ink">
+                  <Repeat size={16} aria-hidden /> Repeat weekly
+                </span>
+              </label>
+              {repeatWeekly ? (
+                <div className="max-w-48">
+                  <label className="label" htmlFor="open-play-repeat-weeks">Number of weeks (2–26)</label>
+                  <input
+                    id="open-play-repeat-weeks"
+                    type="number"
+                    min={2}
+                    max={26}
+                    className="input"
+                    value={repeatWeeks}
+                    onChange={(e) => setRepeatWeeks(Number(e.target.value))}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <button className="btn-primary max-sm:w-full min-h-13" type="submit">
-            {editingId ? 'Save changes' : isPublished ? 'Publish session' : 'Save draft'}
+            {editingId ? 'Save changes' : repeatWeekly ? `Publish ${repeatWeeks} weekly sessions` : isPublished ? 'Publish session' : 'Save draft'}
           </button>
         </form>
       ) : null}
@@ -644,9 +806,65 @@ export function OpenPlayManage({
                 </div>
               </div>
 
-              {shareUrl ? (
-                <ShareLinkButton compact url={shareUrl} title={op.title} text={`Join ${op.title}`} />
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {shareUrl ? (
+                  <ShareLinkButton compact url={shareUrl} title={op.title} text={`Join ${op.title}`} />
+                ) : null}
+                {op.series_id ? (
+                  <>
+                    <span className="pill bg-slate-100 text-ink">Weekly series</span>
+                    {canManageForm && op.status !== 'cancelled' ? (
+                      cancellingSeriesOpId === op.id ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busySeriesId === op.series_id}
+                            className="btn-compact btn-compact-danger min-h-12"
+                            onClick={() => void cancelFutureInSeries(op)}
+                          >
+                            Confirm cancel future
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busySeriesId === op.series_id}
+                            className="btn-compact min-h-12"
+                            onClick={() => setCancellingSeriesOpId(null)}
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-compact btn-compact-danger min-h-12"
+                          onClick={() => setCancellingSeriesOpId(op.id)}
+                        >
+                          Cancel future in series
+                        </button>
+                      )
+                    ) : null}
+                  </>
+                ) : null}
+                <button type="button" className="btn-compact min-h-12 gap-1.5" onClick={() => setDoorSessionId(op.id)}>
+                  <DoorOpen size={15} aria-hidden /> Door &amp; walk-ins
+                </button>
+                {canManageForm ? (
+                  <button type="button" className="btn-compact min-h-12 gap-1.5" onClick={() => setManagersSessionId(op.id)}>
+                    <ShieldCheck size={15} aria-hidden /> Managers
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn-compact min-h-12 gap-1.5"
+                  onClick={() => setChatOpenId((curr) => (curr === op.id ? null : op.id))}
+                >
+                  <MessageSquare size={15} aria-hidden /> Chat
+                </button>
+                <Link to={`/open-play/${op.id}/rally`} className="btn-primary min-h-12 gap-1.5">
+                  <Play size={15} aria-hidden /> Run Rally
+                </Link>
+              </div>
+              {chatOpenId === op.id ? <OpenPlayChatPanel openPlayId={op.id} /> : null}
 
               {regs.length > 0 ? (
                 <div className="border-t border-line pt-2 space-y-2">
@@ -673,6 +891,14 @@ export function OpenPlayManage({
                                 <p className="text-body text-muted">
                                   Ref: <strong className="text-ink tabular-nums">{r.payment_reference}</strong> · {peso(r.fee_amount)}
                                 </p>
+                              ) : null}
+                              {r.payment_proof_path ? (
+                                <div className="pt-1">
+                                  <PaymentProofPreview
+                                    path={r.payment_proof_path}
+                                    label={`Receipt from ${r.member_name ?? 'Player'}`}
+                                  />
+                                </div>
                               ) : null}
                               {r.status === 'offered' && r.offer_expires_at ? (
                                 <p className="text-body text-muted">
@@ -758,6 +984,18 @@ export function OpenPlayManage({
         })
       )}
       {!embedded ? <RelatedPages role={role} /> : null}
+      <OpenPlayDoorModal
+        open={activeDoorSession !== null}
+        session={activeDoorSession}
+        clubSlug={platformClubSlug ?? activeClub?.slug}
+        onClose={() => setDoorSessionId(null)}
+        onUpdated={() => reload(true)}
+      />
+      <OpenPlayManagersModal
+        open={activeManagersSession !== null}
+        session={activeManagersSession}
+        onClose={() => setManagersSessionId(null)}
+      />
       {msg ? <div className="toast">{msg}</div> : null}
     </>
   )
@@ -771,7 +1009,7 @@ export function OpenPlayManage({
       <AppHeader
         title="Open play"
         subtitle="Publish share links & confirm payments"
-        right={toggleButton}
+        right={primaryToggleButton}
       />
       <main className="safe-bottom px-4 pt-4 space-y-3">
         {body}

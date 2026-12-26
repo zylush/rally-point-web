@@ -24,8 +24,8 @@ import { LoadingShapes } from '../components/Skeleton'
 import { stagger } from '../lib/motion'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
-import type { ClubLeaderboardSnapshot, CourtType, PublicClubDetail, PublicClubListing, PublicClubProfile, TournamentSummary } from '../types'
-import { courtTypeLabel, isCourtType, openingHoursLabel, peso } from '../types'
+import type { ClubLeaderboardSnapshot, CourtType, PublicClubDetail, PublicClubListing, PublicClubProfile, PublicOpenPlayListing, TournamentSummary } from '../types'
+import { courtTypeLabel, fmtDateTimeRange, isCourtType, openingHoursLabel, peso } from '../types'
 import { directionsUrl, mapEmbedUrl, placeLine } from '../lib/maps'
 
 const textLink = 'text-link inline-flex min-h-12 items-center gap-1 text-subtitle'
@@ -413,6 +413,7 @@ export function ClubDetailPage() {
   const [profile, setProfile] = useState<{ slug: string; data: PublicClubProfile } | null>(null)
   const [leaderboard, setLeaderboard] = useState<{ slug: string; data: ClubLeaderboardSnapshot } | null>(null)
   const [tournaments, setTournaments] = useState<{ slug: string; data: TournamentSummary[] } | null>(null)
+  const [openPlays, setOpenPlays] = useState<{ slug: string; data: PublicOpenPlayListing[] } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -437,6 +438,11 @@ export function ClubDetailPage() {
       Promise.resolve(api.listPublicClubTournaments(slug, 4))
         .then((data) => { if (!cancelled) setTournaments(data ? { slug, data } : null) })
         .catch(() => { if (!cancelled) setTournaments(null) })
+    }
+    if (typeof api.listPublicOpenPlays === 'function') {
+      Promise.resolve(api.listPublicOpenPlays({ club_slug: slug, limit: 4 }))
+        .then((data) => { if (!cancelled) setOpenPlays(data ? { slug, data } : null) })
+        .catch(() => { if (!cancelled) setOpenPlays(null) })
     }
     return () => { cancelled = true }
   }, [slug, reloadKey])
@@ -602,6 +608,37 @@ export function ClubDetailPage() {
               <ClubPaymentCard clubName={club.name} profile={info} index={club.venues.length + 5} />
               <ClubPoliciesCard profile={info} index={club.venues.length + 6} />
             </>
+          ) : null}
+          {typeof api.listPublicOpenPlays === 'function' && openPlays?.slug === slug && openPlays.data.length > 0 ? (
+            <section className="enter-rise card p-4 space-y-3" style={stagger(club.venues.length + (info ? 7 : 1))} aria-labelledby="club-open-play-heading">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="club-open-play-heading" className="text-heading-3 font-semibold text-ink">Open play sessions</h2>
+                <Link to={`/open-play?club=${encodeURIComponent(club.slug)}`} className={textLink}>
+                  See all
+                </Link>
+              </div>
+              <ul className="divide-y divide-line">
+                {openPlays.data.map((item) => {
+                  const s = item.session
+                  const totalFee = Number(s.total_fee ?? Number(s.fee ?? 0) + Number(s.platform_fee_php ?? 0))
+                  const occupied = s.occupied_seats ?? s.seats_taken ?? 0
+                  const left = s.spots_left ?? Math.max(s.capacity - occupied, 0)
+                  return (
+                    <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                      <div className="min-w-0">
+                        <p className="text-subtitle font-semibold text-ink">{s.title}</p>
+                        <p className="text-body text-muted">
+                          {fmtDateTimeRange(s.start_at, s.end_at)} (PH) · {left > 0 ? `${left} left` : 'Full'} · {totalFee > 0 ? peso(totalFee) : 'Free'}
+                        </p>
+                      </div>
+                      <Link to={`/clubs/${club.slug}/open-play/${s.id}`} className="btn-compact min-h-12 shrink-0">
+                        {left > 0 ? 'Join' : 'Waitlist'}
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
           ) : null}
           {typeof api.publicClubLeaderboard === 'function' ? (
             <ClubLeaderboardPreviewCard

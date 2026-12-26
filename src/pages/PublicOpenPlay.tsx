@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import {
   Check,
   CheckCircle2,
+  ChevronLeft,
   Clock,
   Copy,
   CreditCard,
@@ -13,6 +14,10 @@ import {
   Users,
 } from 'lucide-react'
 import { EventFeeBreakdown } from '../components/EventFeeBreakdown'
+import { MemberAvatar } from '../components/MemberIdentity'
+import { OpenPlayChatPanel } from '../components/OpenPlayChatPanel'
+import { PaymentProofPicker } from '../components/PaymentProofPicker'
+import { PaymentProofPreview } from '../components/PaymentProofPreview'
 import { Photo } from '../components/Photo'
 import { PublicFrame } from '../components/PublicFrame'
 import { ShareLinkButton } from '../components/ShareLinkButton'
@@ -20,6 +25,7 @@ import { LoadingBlock } from '../components/Shell'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { directionsUrl, placeLine } from '../lib/maps'
+import { memberPhotoUrl } from '../lib/photos'
 import { openPlayShareUrl } from '../lib/shareLink'
 import LoginPage from './LoginPage'
 import type { PublicOpenPlayDetail, SkillLevel } from '../types'
@@ -60,6 +66,7 @@ export function PublicOpenPlayPage() {
   const [pendingActionAfterAuth, setPendingActionAfterAuth] = useState<'join' | null>(null)
   const [selectedMethodId, setSelectedMethodId] = useState('')
   const [paymentRef, setPaymentRef] = useState('')
+  const [proofFile, setProofFile] = useState<File | null>(null)
   const [copiedNum, setCopiedNum] = useState(false)
   const [qrFailed, setQrFailed] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
@@ -190,8 +197,21 @@ export function PublicOpenPlayPage() {
     setActionError(null)
     setNotice(null)
     try {
-      await api.submitOpenPlayPayment(myReg.id, cleanRef, selectedMethodId || null, slug)
+      if (proofFile) {
+        await api.submitOpenPlayPayment(
+          myReg.id,
+          cleanRef,
+          selectedMethodId || null,
+          slug,
+          proofFile,
+          detail?.club?.id,
+          user?.id,
+        )
+      } else {
+        await api.submitOpenPlayPayment(myReg.id, cleanRef, selectedMethodId || null, slug)
+      }
       setPaymentRef('')
+      setProofFile(null)
       await load(true)
       setNotice('Payment reference sent! Waiting for club staff to confirm.')
     } catch (cause) {
@@ -248,7 +268,7 @@ export function PublicOpenPlayPage() {
     )
   }
 
-  const { club, venue, session, my_registration: myReg, payment_methods: paymentMethods } = detail
+  const { club, venue, session, my_registration: myReg, payment_methods: paymentMethods, roster = [] } = detail
   const shareUrl = openPlayShareUrl(club.slug, session.id)
   const occupied = session.occupied_seats ?? session.seats_taken ?? 0
   const spotsLeft = session.spots_left ?? Math.max(session.capacity - occupied, 0)
@@ -263,9 +283,14 @@ export function PublicOpenPlayPage() {
   const offerLeftMs = msRemaining(myReg?.offer_expires_at, now)
   const hasActiveReg = myReg && ['holding', 'awaiting_confirmation', 'confirmed', 'offered', 'waitlisted'].includes(myReg.status)
   const canJoin = signupOpen && !hasActiveReg
+  const backLink = (
+    <Link to="/open-play" className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle">
+      <ChevronLeft size={18} aria-hidden /> All open play
+    </Link>
+  )
 
   return (
-    <PublicFrame title={session.title} subtitle={club.name}>
+    <PublicFrame title={session.title} subtitle={club.name} back={backLink}>
       <div className="space-y-4">
         <section className="card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -286,6 +311,11 @@ export function PublicOpenPlayPage() {
               title={session.title}
               text={`Join ${session.title} at ${club.name}`}
             />
+          </div>
+          <div>
+            <Link to={`/clubs/${club.slug}/open-play/${session.id}/watch`} className="btn-secondary min-h-12">
+              Watch live board
+            </Link>
           </div>
 
           <div className="space-y-1.5">
@@ -336,10 +366,36 @@ export function PublicOpenPlayPage() {
           />
 
           {session.notes ? <p className="text-body text-muted">{session.notes}</p> : null}
+        </section>
 
-          <p className="text-body text-muted">
-            Player names are kept private on open play links.
-          </p>
+        <section className="card p-4 space-y-3" aria-labelledby="open-play-roster-heading">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="open-play-roster-heading" className="text-subtitle font-bold text-ink">
+              Who&apos;s in ({roster.length || session.confirmed_seats || 0})
+            </h2>
+            <p className="text-body text-muted">
+              Hide your name anytime in <Link to={user?.role === 'member' ? '/member' : '/login'} className="underline">Account → Open play privacy</Link>.
+            </p>
+          </div>
+          {roster.length === 0 ? (
+            <p className="text-body text-muted">No confirmed players yet — grab the first spot!</p>
+          ) : (
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {roster.map((player) => (
+                <li key={player.id} className="flex items-center gap-2.5 rounded-xl border border-line bg-slate-50/70 px-3 py-2">
+                  <MemberAvatar
+                    name={player.is_anonymous ? '?' : player.display_name}
+                    photoUrl={player.is_anonymous ? null : (player.photo_url ?? (player.photo_path ? memberPhotoUrl(player.photo_path) : null))}
+                    size="sm"
+                    shape="circle"
+                  />
+                  <span className={`min-w-0 truncate text-body font-semibold ${player.is_anonymous ? 'text-muted italic' : 'text-ink'}`}>
+                    {player.display_name}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         {notice ? (
@@ -398,11 +454,14 @@ export function PublicOpenPlayPage() {
               ) : null}
             </div>
           ) : myReg?.status === 'awaiting_confirmation' ? (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <span className="pill pill-brand">Payment sent — waiting for club</span>
               <p className="text-body text-ink">
                 Your reference <strong className="tabular-nums">{myReg.payment_reference}</strong> is being checked by {club.name}. Your place stays held until they confirm or decline.
               </p>
+              {myReg.payment_proof_path ? (
+                <PaymentProofPreview path={myReg.payment_proof_path} label="Your uploaded receipt" />
+              ) : null}
             </div>
           ) : myReg?.status === 'holding' ? (
             <div className="space-y-4">
@@ -512,6 +571,12 @@ export function PublicOpenPlayPage() {
                     required
                   />
                 </div>
+                <PaymentProofPicker
+                  id="open-play-pay-proof"
+                  file={proofFile}
+                  onChange={setProofFile}
+                  disabled={busy}
+                />
                 <div className="action-row">
                   <button type="submit" disabled={busy || (holdLeftMs != null && holdLeftMs <= 0)} className="btn-primary min-h-13 max-sm:w-full">
                     <CreditCard size={18} aria-hidden />
@@ -589,6 +654,10 @@ export function PublicOpenPlayPage() {
             </div>
           )}
         </section>
+
+        {user && myReg?.status === 'confirmed' ? (
+          <OpenPlayChatPanel openPlayId={session.id} />
+        ) : null}
       </div>
 
       {showAuthDialog ? (

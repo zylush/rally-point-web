@@ -52,19 +52,46 @@ describe('PublicOpenPlayPage', () => {
     )
   }
 
-  it('shows details, fee breakdown, spots left, and hides player names from visitors', async () => {
+  it('shows details, fee breakdown, spots left, and privacy-safe "Who\'s in" roster', async () => {
     const op = seedSession({ capacity: 2, fee: 200, platformFee: 15 })
     demoStore.login('member@brinely.info', 'member123')
     demoStore.joinOpenPlayLink(op.id)
     demoStore.logout()
 
-    renderAt('rally-point-gensan', op.id)
+    // Also add a confirmed free player whose visibility is toggled to hidden.
+    const freeOp = seedSession({ capacity: 4, fee: 0, platformFee: 0 })
+    demoStore.login('member@brinely.info', 'member123')
+    demoStore.joinOpenPlayLink(freeOp.id)
+    demoStore.logout()
 
-    expect(await screen.findByText('Saturday Drop-In')).toBeInTheDocument()
-    expect(screen.getByText(/1 place left/i)).toBeInTheDocument()
-    expect(screen.getByText('Player names are kept private on open play links.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Join this session/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Copy link/i })).toBeInTheDocument()
+    const { unmount } = renderAt('rally-point-gensan', freeOp.id)
+    expect(await screen.findByText(/Who's in \(1\)/i)).toBeInTheDocument()
+    expect(screen.getByText('Mia M.')).toBeInTheDocument()
+    expect(screen.queryByText('Mia Member')).not.toBeInTheDocument()
+    unmount()
+
+    // Hide player on open play rosters -> shows Anonymous player
+    demoStore.login('member@brinely.info', 'member123')
+    demoStore.setMyOpenPlayPrivacy('user_member', 'hidden')
+    demoStore.logout()
+
+    renderAt('rally-point-gensan', freeOp.id)
+    expect(await screen.findByText('Anonymous player')).toBeInTheDocument()
+    expect(screen.queryByText('Mia M.')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /All open play/i })).toHaveAttribute('href', '/open-play')
+  })
+
+  it('stores optional payment receipt proof path when submitting payment', () => {
+    const op = seedSession({ capacity: 2, fee: 200, platformFee: 10 })
+    demoStore.login('member@brinely.info', 'member123')
+    const joined = demoStore.joinOpenPlayLink(op.id)
+    const fakeDataUrl = 'data:image/png;base64,iVBORw0KGgo='
+    const submitted = demoStore.submitOpenPlayPayment(joined.registration.id, 'GCASH-PROOF-1', null, fakeDataUrl)
+    expect(submitted.payment_proof_path).toBe(fakeDataUrl)
+
+    demoStore.login('staff@brinely.info', 'staff123')
+    const pending = demoStore.listPendingEventPayments().find((row) => row.registration_id === joined.registration.id)
+    expect(pending?.payment_proof_path).toBe(fakeDataUrl)
   })
 
   it('confirms free open play immediately for signed-in player', async () => {

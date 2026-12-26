@@ -16,6 +16,8 @@ import type {
   TournamentSummary,
 } from '../types'
 import { EventFeeBreakdown } from './EventFeeBreakdown'
+import { PaymentProofPicker } from './PaymentProofPicker'
+import { PaymentProofPreview } from './PaymentProofPreview'
 import { Photo } from './Photo'
 
 function countdownClock(ms: number): string {
@@ -345,6 +347,8 @@ function TournamentPaymentModal({
   registration,
   paymentMethods,
   clubSlug,
+  clubId,
+  userId,
   onClose,
   onSubmitted,
 }: {
@@ -352,11 +356,14 @@ function TournamentPaymentModal({
   registration: TournamentRegistration | null
   paymentMethods: CheckoutPaymentMethod[]
   clubSlug: string
+  clubId?: string
+  userId?: string
   onClose: () => void
   onSubmitted: () => Promise<void> | void
 }) {
   const [selectedMethodId, setSelectedMethodId] = useState('')
   const [reference, setReference] = useState('')
+  const [proofFile, setProofFile] = useState<File | null>(null)
   const [qrFailed, setQrFailed] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -376,6 +383,7 @@ function TournamentPaymentModal({
     if (!open) return
     setSelectedMethodId(registration?.payment_method_id ?? paymentMethods[0]?.id ?? '')
     setReference(registration?.payment_reference ?? '')
+    setProofFile(null)
     setQrFailed(null)
     setSaving(false)
     setError(null)
@@ -408,12 +416,24 @@ function TournamentPaymentModal({
     setSaving(true)
     setError(null)
     try {
-      await api.submitTournamentPayment(
-        registration.id,
-        cleanRef,
-        activeMethod?.id ?? null,
-        clubSlug,
-      )
+      if (proofFile) {
+        await api.submitTournamentPayment(
+          registration.id,
+          cleanRef,
+          activeMethod?.id ?? null,
+          clubSlug,
+          proofFile,
+          clubId,
+          userId,
+        )
+      } else {
+        await api.submitTournamentPayment(
+          registration.id,
+          cleanRef,
+          activeMethod?.id ?? null,
+          clubSlug,
+        )
+      }
       await onSubmitted()
     } catch (cause) {
       setError(errorMessage(cause, 'Could not submit payment reference.'))
@@ -575,6 +595,13 @@ function TournamentPaymentModal({
               onChange={(e) => setReference(e.target.value)}
             />
           </div>
+
+          <PaymentProofPicker
+            id="tournament-payment-proof"
+            file={proofFile}
+            onChange={setProofFile}
+            disabled={saving}
+          />
         </div>
 
         <div className="play-dialog-foot space-y-2">
@@ -868,9 +895,14 @@ export function TournamentRegistrationBanner({
                 </div>
               ) : null}
               {myReg.status === 'awaiting_confirmation' ? (
-                <p className="text-body text-muted">
-                  Reference <strong className="text-ink">{myReg.payment_reference}</strong> · Club staff are reviewing your payment reference.
-                </p>
+                <div className="space-y-2">
+                  <p className="text-body text-muted">
+                    Reference <strong className="text-ink">{myReg.payment_reference}</strong> · Club staff are reviewing your payment reference.
+                  </p>
+                  {myReg.payment_proof_path ? (
+                    <PaymentProofPreview path={myReg.payment_proof_path} label="Your uploaded receipt" />
+                  ) : null}
+                </div>
               ) : null}
             </div>
 
@@ -992,6 +1024,8 @@ export function TournamentRegistrationBanner({
         registration={paymentModalReg}
         paymentMethods={detail.payment_methods ?? []}
         clubSlug={clubSlug}
+        clubId={detail.club?.id}
+        userId={user?.id}
         onClose={() => setPaymentModalReg(null)}
         onSubmitted={handlePaymentSubmitted}
       />
@@ -1277,6 +1311,11 @@ export function StaffRegistrationQueueCard({
                       <p className="text-body text-ink">
                         Ref: <strong className="tabular-nums">{reg.payment_reference}</strong>
                       </p>
+                    ) : null}
+                    {reg.payment_proof_path ? (
+                      <div className="pt-1">
+                        <PaymentProofPreview path={reg.payment_proof_path} label={`Receipt from ${reg.member_name}`} />
+                      </div>
                     ) : null}
                     {reg.status === 'pending_partner' && reg.invite_code ? (
                       <p className="text-body text-muted">Invite: {reg.invite_code}</p>

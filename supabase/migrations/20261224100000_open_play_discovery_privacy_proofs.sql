@@ -395,7 +395,7 @@ as $$
       and (p.club_slug is null or lower(c.slug) = p.club_slug)
   ),
   filtered as (
-    select *
+    select cand.*
     from candidates cand
     cross join params p
     where (not p.open_only or (cand.signup_open and cand.occupied_count < (cand.op).capacity))
@@ -525,6 +525,12 @@ begin
     ) then
       return old;
     end if;
+  end if;
+  -- Deleting the account that sent it only clears uploaded_by; the club keeps the receipt.
+  -- sha256 is generated, so it is still empty in a before trigger.
+  if tg_op = 'UPDATE' and new.uploaded_by is null
+     and to_jsonb(new) - '{uploaded_by,sha256}'::text[] = to_jsonb(old) - '{uploaded_by,sha256}'::text[] then
+    return new;
   end if;
   raise exception 'A sent proof of payment cannot be changed or deleted' using errcode = '55000';
 end;

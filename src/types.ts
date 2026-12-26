@@ -1281,7 +1281,8 @@ export interface RallyPlayer {
   public_display_name: string
   photo_path?: string | null
   photo_url?: string | null
-  skill_rating: number
+  /** Null on the public board. */
+  skill_rating: number | null
   is_active: boolean
   games_played: number
   wins: number

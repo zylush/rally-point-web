@@ -1057,6 +1057,33 @@ describe('staging releases', () => {
     expect(contents.get('supabase/verification/analytics_addons_events_postflight.sql')?.toString('utf8')).toContain('= 72')
   })
 
+  it('builds the open play upgrades release on the 72-migration state and re-runs every earlier check', async () => {
+    const { analyticsAddonsEventsRelease, openPlayUpgradesRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const { openPlayUpgradesChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = openPlayUpgradesRelease
+    expect(release.baseVersions).toEqual([...analyticsAddonsEventsRelease.baseVersions,
+      '20261224070000', '20261224080000', '20261224090000'])
+    expect(release.baseVersions).toHaveLength(72)
+    expect(release.migrations.map((name: string) => name.slice(0, 14))).toEqual(['20261224100000', '20261224110000',
+      '20261224120000', '20261224130000', '20261224140000'])
+    expect(release.stateCheck).toEqual({ file: 'analytics_addons_events_postflight.sql', kind: 'analyticsAddonsEvents' })
+    expect(release.postChecks).toEqual([
+      { file: 'open_play_upgrades_postflight.sql', kind: 'openPlayUpgrades', ignore: [] },
+      { file: 'analytics_addons_events_postflight.sql', kind: 'analyticsAddonsEvents', ignore: ['ledger_has_analytics_addons_events'] },
+      ...analyticsAddonsEventsRelease.postChecks.slice(1)])
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    const postflight = contents.get('supabase/verification/open_play_upgrades_postflight.sql')?.toString('utf8') ?? ''
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)', (?:true|false)/g)].map(match => match[1])).toEqual([...openPlayUpgradesChecks])
+    expect(postflight).toContain('= 77')
+  })
+
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {
     const { readOnlyJson, releaseCheckFiles, releaseManifest, releases } = await load()
     // The runner wraps each check in one read-only transaction. A file it refuses (here: an apostrophe

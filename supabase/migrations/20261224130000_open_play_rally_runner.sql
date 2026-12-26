@@ -287,7 +287,7 @@ begin
         'display_name', case when p_public then rp.public_display_name else rp.display_name end,
         'public_display_name', rp.public_display_name,
         'photo_path', rp.photo_path,
-        'skill_rating', rp.skill_rating,
+        'skill_rating', case when p_public then null else rp.skill_rating end,
         'is_active', rp.is_active,
         'games_played', rp.games_played,
         'wins', rp.wins,

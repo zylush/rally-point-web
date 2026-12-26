@@ -125,7 +125,7 @@ function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallyS
       .filter((p) => p.rally_session_id === session.id)
       .sort((a, b) => b.wins - a.wins || b.score_diff - a.score_diff || b.points_for - a.points_for || a.games_played - b.games_played || a.display_name.localeCompare(b.display_name))
       .map((p) => isPublic
-        ? { ...p, registration_id: null, member_id: null, user_id: null, display_name: p.public_display_name }
+        ? { ...p, registration_id: null, member_id: null, user_id: null, skill_rating: null, display_name: p.public_display_name }
         : { ...p })
     : []
 

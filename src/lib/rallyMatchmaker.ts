@@ -10,6 +10,8 @@ interface GenerateInput {
   kotcStreakCap?: number
 }
 
+const rating = (player: RallyPlayer) => player.skill_rating ?? 1200
+
 function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`
 }
@@ -67,8 +69,8 @@ function pickBestDoublesSplit(
       }
     }
     if (skillBalanced) {
-      const avgA = (a0.skill_rating + a1.skill_rating) / 2
-      const avgB = (b0.skill_rating + b1.skill_rating) / 2
+      const avgA = (rating(a0) + rating(a1)) / 2
+      const avgB = (rating(b0) + rating(b1)) / 2
       cost += Math.abs(avgA - avgB) / 50
     }
     if (cost < bestCost) {

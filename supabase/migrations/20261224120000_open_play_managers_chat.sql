@@ -529,7 +529,7 @@ begin
   end if;
 
   if coalesce(p_enabled, false) then
-    if exists (select 1 from public.platform_roles pr where pr.user_id = p_user_id and pr.role = 'superadmin'::public.user_role) then
+    if exists (select 1 from public.platform_roles pr where pr.user_id = p_user_id) then
       raise exception 'Platform accounts cannot be assigned as session managers' using errcode = '22023';
     end if;
     if not exists (

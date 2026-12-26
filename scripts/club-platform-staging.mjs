@@ -975,6 +975,70 @@ export const tournamentEventsRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261218_tournaments_r2_dryrun' }),
 })
 
+// Staging at 69 migrations: tournament events, plus the analytics periods and booking add-ons migrations of PRs #99
+// and #101, which were applied to staging outside a release on 2026-12-23. This release checks those two, fixes the
+// add-ons, and adds shareable open play and tournament registration with holds, waitlist offers and QR payments
+// (#105) and the platform fee QR with proof of payment (#108). The apply refuses it until the owner's approval of
+// its manifest SHA-256 is recorded.
+export const unreleasedStagingMigrations = Object.freeze([
+  '20261223151404_analytics_periods_and_custom_range.sql',
+  '20261223151411_booking_addons_breakdown.sql',
+])
+
+export const analyticsAddonsEventsMigrations = Object.freeze([
+  '20261224070000_event_share_links_payments.sql',
+  '20261224080000_addon_moves_and_draft_events.sql',
+  '20261224090000_platform_fee_qr_and_proof.sql',
+])
+
+// These earlier postflights name functions this release replaces. Each copy keeps every check and only follows
+// the new signatures and text.
+export const addonsPostflightCopies = Object.freeze(['booking_fee_breakdown', 'security_fixes', 'dashboard_analytics',
+  'member_codes_booking_length', 'member_gcash_checkout', 'club_profile', 'desk_bills_logos'])
+const withAddonsCopy = file => {
+  const name = file.replace(/_postflight\.sql$/, '')
+  return addonsPostflightCopies.includes(name) ? `${name}_addons_postflight.sql` : file
+}
+
+export const analyticsAddonsEventsRelease = Object.freeze({
+  id: 'analytics-addons-events-20261223',
+  title: 'Analytics periods, booking add-ons, event registration payments and platform fee QR',
+  baseVersions: Object.freeze([...tournamentEventsRelease.baseVersions,
+    ...tournamentEventsMigrations.map(name => name.slice(0, 14)),
+    ...unreleasedStagingMigrations.map(name => name.slice(0, 14))].sort()),
+  migrations: analyticsAddonsEventsMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...analyticsAddonsEventsMigrations.map(name => `supabase/migrations/${name}`),
+    ...unreleasedStagingMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/tournament_events_addons_state_check.sql',
+    'supabase/verification/staging_integrity_early_end_preflight.sql',
+    'supabase/verification/analytics_addons_events_postflight.sql',
+    'supabase/verification/platform_fee_qr_and_proof_postflight.sql',
+    ...tournamentEventsRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))
+      .map(path => path.startsWith('supabase/verification/')
+        ? `supabase/verification/${withAddonsCopy(path.slice('supabase/verification/'.length))}` : path)]),
+  integrityCheck: 'staging_integrity_early_end_preflight.sql',
+  stateCheck: Object.freeze({ file: 'tournament_events_addons_state_check.sql', kind: 'tournamentEvents' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'analytics_addons_events_postflight.sql', kind: 'analyticsAddonsEvents', ignore: Object.freeze([]) }),
+    Object.freeze({ file: 'platform_fee_qr_and_proof_postflight.sql', kind: 'platformFeeQrAndProof', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 67 migrations; this release brings staging to 72.
+    Object.freeze({ file: 'tournament_events_postflight.sql', kind: 'tournamentEvents',
+      ignore: Object.freeze(['ledger_has_tournament_events']) }),
+    ...tournamentEventsRelease.postChecks.slice(1)
+      .map(check => Object.freeze({ ...check, file: withAddonsCopy(check.file) })),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261223-events-r3',
+    restore: 'docs/release-private/staging-backup-restore-20261223-events-r3',
+    dryRun: 'docs/release-private/analytics-addons-events-staging-dryrun-20261223-r2',
+    apply: 'docs/release-private/analytics-addons-events-staging-apply-20261223-r2',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261223_events_r3_restore',
+    dryRun: 'rally_staging_backup_20261223_events_r4_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -991,7 +1055,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [deskBillsLogosRelease.id]: deskBillsLogosRelease,
   [lapsedHoldsRelease.id]: lapsedHoldsRelease,
   [featuredClubsRelease.id]: featuredClubsRelease,
-  [tournamentEventsRelease.id]: tournamentEventsRelease })
+  [tournamentEventsRelease.id]: tournamentEventsRelease,
+  [analyticsAddonsEventsRelease.id]: analyticsAddonsEventsRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)
@@ -1009,6 +1074,9 @@ export function parseReleaseArgs(argv, modes) {
 export const releaseCheckFiles = Object.freeze(['schema_fingerprint.sql', 'backup_content_inventory.sql',
   'reservation_write_pause_readonly.sql', 'staging_privacy_readonly_preflight.sql'])
 
+/** The data integrity check a release runs before its backup and before its migrations. */
+export const integrityCheckFile = release => release.integrityCheck ?? 'staging_privacy_readonly_preflight.sql'
+
 /**
  * The reviewed bytes of a release: its definition and every listed file with its
  * SHA-256. Owner approval (staging-release-approvals.mjs) pins the returned sha256.
@@ -1022,7 +1090,7 @@ export function releaseManifest(release, baseDir = root) {
   })
   assert.ok(migrationVersions.every(version => version > release.baseVersions.at(-1)), 'A release migration predates the staging baseline')
   assert.deepEqual([...release.baseVersions], [...new Set(release.baseVersions)].sort(), 'Base versions must be sorted and unique')
-  const checks = [...releaseCheckFiles, release.stateCheck.file, ...release.postChecks.map(check => check.file), release.isolation.file]
+  const checks = [...releaseCheckFiles, integrityCheckFile(release), release.stateCheck.file, ...release.postChecks.map(check => check.file), release.isolation.file]
   const needed = [...release.migrations.map(name => `supabase/migrations/${name}`), ...checks.map(name => `supabase/verification/${name}`)]
   for (const path of needed) assert.ok(release.files.includes(path), `Release file not listed: ${path}`)
   assert.equal(new Set(release.files.map(path => path.split('/').at(-1))).size, release.files.length, 'Release file names must be unique')

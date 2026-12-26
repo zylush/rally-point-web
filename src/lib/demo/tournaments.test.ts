@@ -1356,6 +1356,15 @@ describe('Phase 1 tournament events, formats, guests, seeding & live edits', () 
     expect(pubMixed?.divisions.map((d) => d.division_label)).toEqual(['Published Singles'])
     expect(demoStore.publicTournamentEvent('rally-point-gensan', allDraft.event.id)).toBeNull()
 
+    expect(pubMixed?.event.division_count).toBe(1)
+    expect(demoStore.publicTournament('rally-point-gensan', pubMixed!.divisions[0].id)?.event?.division_count).toBe(1)
+    for (const list of [demoStore.listPublicClubTournamentEvents('rally-point-gensan', 50)!, demoStore.listPublicTournamentEvents(null, 60)]) {
+      const listed = list.find((event) => event.id === mixed.event.id)
+      expect(listed?.division_count).toBe(1)
+      expect(listed?.divisions?.map((division) => division.division_label)).toEqual(['Published Singles'])
+      expect(list.some((event) => event.id === allDraft.event.id)).toBe(false)
+    }
+
     // Create a paid division in a second venue to test staff venue grant denial
     demoStore.login('admin@brinely.info', 'admin123')
     const db = load()

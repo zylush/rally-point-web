@@ -21,7 +21,7 @@ begin
      or to_regprocedure('private.open_play_occupied_count(uuid)') is null
      or to_regprocedure('private.can_operate_venue(uuid, uuid)') is null
      or to_regprocedure('private.tidy_name(text)') is null then
-    raise exception 'Required prerequisites missing before 20261223100000_open_play_walkins_recurring.sql';
+    raise exception 'Required prerequisites missing before 20261224110000_open_play_walkins_recurring.sql';
   end if;
 end;
 $$;
@@ -261,7 +261,7 @@ as $$
     'offer_expires_at', r.offer_expires_at,
     'payment_method_id', r.payment_method_id,
     'payment_reference', r.payment_reference,
-    'payment_proof_path', r.payment_proof_path,
+    'payment_proof_path', p.id::text,
     'payment_submitted_at', r.payment_submitted_at,
     'confirm_by', r.confirm_by,
     'confirmed_at', r.confirmed_at,
@@ -272,6 +272,7 @@ as $$
     'updated_at', r.updated_at
   )
   from public.open_play_registrations r
+  left join public.event_payment_proofs p on p.open_play_registration_id = r.id
   where r.id = p_reg_id;
 $$;
 
@@ -566,7 +567,7 @@ begin
     v_club := private.require_explicit_superadmin_club();
   else
     v_club := private.current_club_id();
-    if v_club is null or private.current_club_role(v_club) <> 'admin'::public.user_role then
+    if v_club is null or private.current_club_role(v_club) is distinct from 'admin'::public.user_role then
       raise exception 'Club admin access required' using errcode = '42501';
     end if;
   end if;
@@ -584,6 +585,9 @@ begin
   end if;
   if v_start is null or v_end is null or v_end <= v_start then
     raise exception 'End time must be after start time' using errcode = '22023';
+  end if;
+  if v_end > v_start + interval '24 hours' then
+    raise exception 'An open play session can last up to 24 hours' using errcode = '22023';
   end if;
   if v_start < now() - interval '5 minutes' then
     raise exception 'First session must be in the future' using errcode = '22023';
@@ -738,7 +742,7 @@ begin
     v_club := private.require_explicit_superadmin_club();
   else
     v_club := private.current_club_id();
-    if v_club is null or private.current_club_role(v_club) <> 'admin'::public.user_role then
+    if v_club is null or private.current_club_role(v_club) is distinct from 'admin'::public.user_role then
       raise exception 'Club admin access required' using errcode = '42501';
     end if;
   end if;
@@ -868,12 +872,12 @@ begin
           'club_id', c.club_id,
           'venue_id', c.venue_id,
           'name', c.name,
-          'type', c.type,
-          'surface', c.surface,
+          'type', c.court_type,
+          'surface', null,
           'status', c.status,
           'hourly_rate', c.hourly_rate,
           'member_rate', c.member_rate,
-          'notes', c.notes
+          'notes', null
         ) else null end,
         'registrations', coalesce((
           select jsonb_agg(

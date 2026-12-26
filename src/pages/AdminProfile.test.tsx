@@ -234,7 +234,7 @@ describe('AdminProfile', () => {
 
     const addons = within(screen.getByRole('region', { name: 'Add-ons' }))
     expect(addons.getByText('Paddle rental')).toBeInTheDocument()
-    expect(addons.getByText('Php 100.00 per hour')).toBeInTheDocument()
+    expect(addons.getByText(/Php 100\.00 per hour/)).toBeInTheDocument()
     expect(addons.getAllByText('Hidden')).toHaveLength(1)
   })
 
@@ -357,7 +357,7 @@ describe('AdminProfile', () => {
     await user.click(form.getByRole('button', { name: 'Add' }))
 
     await waitFor(() => expect(api.upsertClubAddon).toHaveBeenCalledWith({
-      id: undefined, name: 'Towels', description: null, price: 20, unit: 'per_item', is_active: true,
+      id: undefined, name: 'Towels', description: null, price: 20, unit: 'per_item', is_active: true, online_bookable: false, stock_limit: null,
     }))
   })
 

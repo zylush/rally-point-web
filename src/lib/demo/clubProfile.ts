@@ -70,7 +70,11 @@ export function publicClubProfileFor(db: DemoDB, clubId: string): PublicClubProf
     payment_methods: mine(db.clubPaymentMethods).filter((row) => row.is_active).sort(byPosition)
       .map(({ id, label, account_name, account_number, qr_url }) => ({ id, label, account_name, account_number, qr_url })),
     addons: mine(db.clubAddons).filter((row) => row.is_active).sort(byPosition)
-      .map(({ id, name, description, price, unit }) => ({ id, name, description, price, unit })),
+      .map(({ id, name, description, price, unit, online_bookable, stock_limit }) => ({
+        id, name, description, price, unit,
+        online_bookable: Boolean(online_bookable),
+        stock_limit: stock_limit ?? null,
+      })),
     coaches: mine(db.clubCoaches).filter((row) => row.is_active).sort(byPosition)
       .map(({ id, full_name, headline, bio, hourly_rate, contact_phone, contact_url, photo_url }) => ({
         id, full_name, headline, bio, hourly_rate, contact_phone, contact_url, photo_url,
@@ -118,7 +122,15 @@ export const clubProfileOperations = {
     if (mine.some((row) => row.id !== input.id && row.name.toLowerCase() === name.toLowerCase())) {
       throw new Error('This club already has an add-on with that name')
     }
-    const values = { name, description: cleanText(input.description), price: input.price, unit: input.unit, is_active: input.is_active }
+    const values = {
+      name,
+      description: cleanText(input.description),
+      price: input.price,
+      unit: input.unit,
+      is_active: input.is_active,
+      online_bookable: Boolean(input.online_bookable),
+      stock_limit: input.stock_limit ?? null,
+    }
     if (input.id) {
       const current = mine.find((row) => row.id === input.id)
       if (!current) throw new Error('add-on not found')

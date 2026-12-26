@@ -505,7 +505,7 @@ export interface ClubProfileFields {
   terms: string | null
 }
 
-/** An extra the club offers, such as paddle rental. Shown on the club page; nothing charges for it yet. */
+/** An extra the club offers, such as paddle rental. Can be marked online-bookable with an optional rental stock limit. */
 export interface ClubAddon {
   id: string
   club_id: string
@@ -514,6 +514,8 @@ export interface ClubAddon {
   price: number
   unit: AddonUnit
   is_active: boolean
+  online_bookable?: boolean
+  stock_limit?: number | null
   position: number
   created_at: string
 }
@@ -525,6 +527,38 @@ export interface ClubAddonInput {
   price: number
   unit: AddonUnit
   is_active: boolean
+  online_bookable?: boolean
+  stock_limit?: number | null
+}
+
+/** Live online-bookable add-on with current price and rental stock remaining for a booking window. */
+export interface ClubAddonAvailability {
+  addon_id: string
+  name: string
+  description: string | null
+  price: number
+  unit: AddonUnit
+  stock_limit: number | null
+  reserved_quantity: number
+  available_stock: number | null
+}
+
+/** Add-on quantity sent when creating an online booking hold. */
+export interface BookingAddonSelection {
+  addon_id: string
+  quantity: number
+}
+
+/** Price-snapshotted add-on line item stored on a booking and its recorded transaction. */
+export interface BookingAddonItem {
+  id?: string
+  addon_id: string | null
+  name: string
+  unit: AddonUnit
+  unit_price: number
+  quantity: number
+  hours: number
+  line_total: number
 }
 
 /** A coach the club lists. Not linked to a member record. */
@@ -720,7 +754,7 @@ export interface AdminClubProfile {
 /** The public part of a club's profile, for its club page: active items only, links ready to show. */
 export interface PublicClubProfile extends ClubProfileFields {
   payment_methods: Pick<ClubPaymentMethod, 'id' | 'label' | 'account_name' | 'account_number' | 'qr_url'>[]
-  addons: Pick<ClubAddon, 'id' | 'name' | 'description' | 'price' | 'unit'>[]
+  addons: Pick<ClubAddon, 'id' | 'name' | 'description' | 'price' | 'unit' | 'online_bookable' | 'stock_limit'>[]
   coaches: Pick<ClubCoach, 'id' | 'full_name' | 'headline' | 'bio' | 'hourly_rate' | 'contact_phone' | 'contact_url' | 'photo_url'>[]
   gallery: Pick<ClubGalleryPhoto, 'id' | 'url' | 'caption'>[]
 }
@@ -773,8 +807,14 @@ export interface Booking {
   end_at: string
   hours: number
   amount: number
-  /** Flat platform service fee in pesos added to the court price at checkout (0 or omitted on desk and earlier bookings). */
+  /** Court rental amount in pesos stored separately from add-ons and platform fee. */
+  court_amount?: number | null
+  /** Sum of snapshotted add-on line totals in pesos. */
+  addons_amount?: number | null
+  /** Flat platform fee in pesos added to the court price at checkout (0 or omitted on desk and earlier bookings). */
   service_fee?: number | null
+  /** Snapshotted add-ons chosen on this booking. */
+  addons?: BookingAddonItem[]
   status: BookingStatus
   payment_method?: PaymentMethod | null
   payment_ref?: string | null
@@ -795,9 +835,11 @@ export interface Booking {
 /** Default flat platform service fee in pesos per online court booking (overrideable per club by the superadmin). */
 export const DEFAULT_BOOKING_FEE = 15
 
-/** Itemized court charge and platform service fee shown at checkout and on booking records. */
+/** Itemized court charge, add-ons, and flat platform fee shown at checkout, emails, and recorded charges. */
 export interface BookingFeeBreakdown {
   courtFee: number
+  addonsTotal: number
+  addons: BookingAddonItem[]
   serviceFee: number
   total: number
 }
@@ -806,24 +848,64 @@ function roundCents(value: number) {
   return Math.round((value + Number.EPSILON * Math.sign(value)) * 100) / 100
 }
 
-/** Computes an itemized booking total with the club's flat service fee added on top of the court price. */
-export function quoteBookingFees(courtFee: number, serviceFee = DEFAULT_BOOKING_FEE): BookingFeeBreakdown {
+/** Computes the line total for one add-on selection. Per-hour add-ons are charged for the whole booking duration. */
+export function addonLineTotal(addon: Pick<ClubAddon, 'price' | 'unit'>, quantity: number, hours: number): number {
+  const safeQty = Number.isFinite(quantity) && quantity > 0 ? Math.floor(quantity) : 0
+  const safePrice = Number.isFinite(addon.price) && addon.price > 0 ? addon.price : 0
+  if (safeQty <= 0 || safePrice <= 0) return 0
+  const multiplier = addon.unit === 'per_hour' ? Math.max(1, Math.floor(hours)) : 1
+  return roundCents(safePrice * safeQty * multiplier)
+}
+
+/** Human-readable line label for a booking add-on (e.g. "Paddle rental × 2" or "Paddle rental × 2 (2 hrs)"). */
+export function formatBookingAddonLabel(item: Pick<BookingAddonItem, 'name' | 'unit' | 'quantity' | 'hours'>): string {
+  const qty = Math.max(1, Math.floor(item.quantity))
+  const hoursNote = item.unit === 'per_hour' && item.hours > 1 ? ` (${item.hours} hrs)` : ''
+  return `${item.name} × ${qty}${hoursNote}`
+}
+
+/** Computes an itemized booking total with add-ons and the club's flat Platform fee added once per booking. */
+export function quoteBookingFees(
+  courtFee: number,
+  serviceFee = DEFAULT_BOOKING_FEE,
+  addons: BookingAddonItem[] = [],
+): BookingFeeBreakdown {
   const safeCourt = Number.isFinite(courtFee) && courtFee > 0 ? roundCents(courtFee) : 0
   const safeService = Number.isFinite(serviceFee) && serviceFee > 0 ? roundCents(serviceFee) : 0
+  const safeAddons = addons.filter((item) => item.quantity > 0)
+  const addonsTotal = roundCents(safeAddons.reduce((sum, item) => sum + (Number.isFinite(item.line_total) && item.line_total > 0 ? item.line_total : 0), 0))
   return {
     courtFee: safeCourt,
+    addonsTotal,
+    addons: safeAddons,
     serviceFee: safeService,
-    total: roundCents(safeCourt + safeService),
+    total: roundCents(safeCourt + addonsTotal + safeService),
   }
 }
 
-/** Extracts the club share and platform service fee from a held, pending, or confirmed booking. */
-export function bookingFeeBreakdown(booking: Pick<Booking, 'amount' | 'service_fee'>): BookingFeeBreakdown {
+/**
+ * Extracts the court fee, add-ons, and flat Platform fee from a held, pending, or confirmed booking
+ * (or recorded booking transaction). Uses the stored court_amount when present so add-ons are never
+ * folded into the court fee, while keeping bookings without add-ons backwards compatible.
+ */
+export function bookingFeeBreakdown(
+  booking: Pick<Booking, 'amount' | 'service_fee' | 'court_amount' | 'addons_amount' | 'addons'>,
+): BookingFeeBreakdown {
   const total = Number.isFinite(booking.amount) && booking.amount > 0 ? roundCents(booking.amount) : 0
   const rawFee = booking.service_fee ?? 0
   const serviceFee = Number.isFinite(rawFee) && rawFee > 0 ? Math.min(total, roundCents(rawFee)) : 0
+  const addons = Array.isArray(booking.addons) ? booking.addons.filter((item) => item.quantity > 0) : []
+  const rawAddonsTotal = booking.addons_amount != null && Number.isFinite(booking.addons_amount)
+    ? roundCents(Math.max(0, booking.addons_amount))
+    : roundCents(addons.reduce((sum, item) => sum + (Number.isFinite(item.line_total) && item.line_total > 0 ? item.line_total : 0), 0))
+  const addonsTotal = Math.min(roundCents(Math.max(0, total - serviceFee)), rawAddonsTotal)
+  const courtFee = booking.court_amount != null && Number.isFinite(booking.court_amount) && booking.court_amount >= 0
+    ? roundCents(booking.court_amount)
+    : roundCents(Math.max(0, total - serviceFee - addonsTotal))
   return {
-    courtFee: roundCents(total - serviceFee),
+    courtFee,
+    addonsTotal,
+    addons,
     serviceFee,
     total,
   }
@@ -947,11 +1029,18 @@ export interface Transaction {
   id: string
   club_id?: string
   venue_id?: string | null
+  booking_id?: string | null
   verification_status?: 'unverified' | 'verified'
   member_id?: string | null
   amount: number
-  /** Snapshotted flat service fee included in `amount` when recorded from an online booking hold. */
+  /** Stored court rental amount in pesos for booking charges. */
+  court_amount?: number | null
+  /** Sum of snapshotted add-on line totals in pesos for booking charges. */
+  addons_amount?: number | null
+  /** Snapshotted flat Platform fee included in `amount` when recorded from an online booking hold. */
   service_fee?: number | null
+  /** Snapshotted add-on breakdown lines for booking charges. */
+  addon_items?: BookingAddonItem[]
   type: TxType
   description: string
   created_at: string
@@ -2226,6 +2315,20 @@ export interface PlatformFeePayTo {
 }
 
 export type PlatformFeePayToInput = Omit<PlatformFeePayTo, 'updated_at'>
+
+export type FeePictureType = 'image/png' | 'image/jpeg' | 'image/webp'
+
+/** A platform fee QR or payment screenshot: plain base64 text, without a data: prefix. */
+export interface FeePicture {
+  mime_type: FeePictureType
+  image_base64: string
+}
+
+/** Brinely's uploaded payment QR. */
+export interface PlatformFeeQr extends FeePicture {
+  id: string
+  updated_at: string
+}
 
 /** The club admins' own reminder: Monday (1) to Saturday (6), an hour in Philippine time, and a note. */
 export interface PlatformFeeReminder {

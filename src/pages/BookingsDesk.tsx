@@ -9,7 +9,7 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { getActiveClubId } from '../lib/clubContext'
 import type { Booking, Role, Venue } from '../types'
-import { bookingFeeBreakdown, checkoutState, fmtDateTime, fmtTime, peso } from '../types'
+import { bookingFeeBreakdown, formatBookingAddonLabel, checkoutState, fmtDateTime, fmtTime, peso } from '../types'
 
 type DeskRole = 'staff' | 'admin'
 type VenueSelection = { role: DeskRole; venues: Venue[]; venueId: string; requestId: number }
@@ -118,7 +118,13 @@ export function BookingsDesk({ role }: { role: 'staff' | 'admin' }) {
             {reference ? (
               <p className="text-body text-muted">Ref <span className="font-semibold tabular-nums text-ink wrap-anywhere">{reference}</span></p>
             ) : null}
-            {fees.serviceFee > 0 ? <p className="text-body text-muted">Includes {peso(fees.serviceFee)} service fee</p> : null}
+            {fees.addons.length > 0 || fees.serviceFee > 0 ? (
+              <p className="text-body text-muted">
+                Court {peso(fees.courtFee)}
+                {fees.addons.map((item) => ` · ${formatBookingAddonLabel(item)} ${peso(item.line_total)}`).join('')}
+                {fees.serviceFee > 0 ? ` · Platform fee ${peso(fees.serviceFee)}` : ''}
+              </p>
+            ) : null}
           </div>
           <p className="shrink-0 text-subtitle font-bold tabular-nums whitespace-nowrap">{peso(b.amount)}</p>
         </li>

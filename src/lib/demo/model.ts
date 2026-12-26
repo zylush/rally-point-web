@@ -1,5 +1,5 @@
-import type { DemoFeeBill, DemoFeePayment, DemoFeeReminder } from './platformFees'
-import type { PlatformFeePayTo } from '../../types'
+import type { DemoFeeBill, DemoFeePayment, DemoFeeProof, DemoFeeReminder } from './platformFees'
+import type { PlatformFeePayTo, PlatformFeeQr } from '../../types'
 import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, EventEligibility, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlayManager, OpenPlayMessage, OpenPlayRegistration, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, PlayerBadge, PlayerSeasonRating, Profile, RallyMatch, RallyPlayer, RallySession, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
 
 /** Platform role, granted by trusted provisioning only. */
@@ -140,6 +140,9 @@ export interface DemoDB {
   feePayments?: DemoFeePayment[]
   feeReminders?: DemoFeeReminder[]
   feePayTo?: PlatformFeePayTo
+  /** Missing shows the sample QR; null means the superadmin removed it. */
+  feeQr?: PlatformFeeQr | null
+  feeProofs?: DemoFeeProof[]
   sessionUserId: string | null
 }
 

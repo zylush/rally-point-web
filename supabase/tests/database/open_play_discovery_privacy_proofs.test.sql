@@ -1,22 +1,31 @@
--- pgTAP tests for 20261223090000_open_play_discovery_privacy_proofs.sql
+-- pgTAP tests for 20261224100000_open_play_discovery_privacy_proofs.sql
 -- Verifies:
 --   1. public.list_public_open_plays visibility, filters, and privacy (no full surname/PII, no payment_methods)
 --   2. public.set_my_open_play_privacy and private.public_roster_display_name
---   3. Private Storage bucket 'event-payment-proofs' configuration and RLS policies
---   4. member_submit_open_play_payment_with_proof & member_submit_tournament_payment_with_proof path checks
+--   3. Closed public.event_payment_proofs bytea table (matching PR #108) and RLS/grants
+--   4. get_event_payment_proof & member_submit_*_payment_with_proof access checks
 
 begin;
-select plan(17);
+select plan(21);
 
--- 1. Column & bucket checks
+-- 1. Column & closed proof table checks
 select has_column('public', 'profiles', 'open_play_roster_visibility', 'profiles has open_play_roster_visibility');
-select has_column('public', 'open_play_registrations', 'payment_proof_path', 'open_play_registrations has payment_proof_path');
-select has_column('public', 'club_tournament_registrations', 'payment_proof_path', 'club_tournament_registrations has payment_proof_path');
-
-select is(
-  (select public from storage.buckets where id = 'event-payment-proofs'),
-  false,
-  'event-payment-proofs bucket is private'
+select has_table('public', 'event_payment_proofs', 'has event_payment_proofs table');
+select ok(
+  not has_table_privilege('anon', 'public.event_payment_proofs', 'SELECT'),
+  'anon cannot SELECT event_payment_proofs directly'
+);
+select ok(
+  not has_table_privilege('authenticated', 'public.event_payment_proofs', 'SELECT'),
+  'authenticated cannot SELECT event_payment_proofs directly'
+);
+select ok(
+  not has_table_privilege('service_role', 'public.event_payment_proofs', 'SELECT'),
+  'service_role cannot SELECT event_payment_proofs directly'
+);
+select ok(
+  (select count(*) from storage.buckets where id = 'event-payment-proofs') = 0,
+  'no event-payment-proofs Storage bucket is created'
 );
 
 -- 2. Function existence & EXECUTE grants
@@ -39,6 +48,14 @@ select ok(
 select ok(
   not has_function_privilege('anon', 'public.member_submit_tournament_payment_with_proof(uuid, text, uuid, text)', 'execute'),
   'anon cannot call member_submit_tournament_payment_with_proof'
+);
+select ok(
+  not has_function_privilege('anon', 'public.get_event_payment_proof(uuid)', 'execute'),
+  'anon cannot call get_event_payment_proof'
+);
+select ok(
+  not has_function_privilege('authenticated', 'private.can_view_event_payment_proof(uuid)', 'execute'),
+  'authenticated cannot call private.can_view_event_payment_proof directly'
 );
 
 -- 3. Display name formatter rules
@@ -96,14 +113,14 @@ select is(
   'list_public_open_plays never includes payment_methods'
 );
 
--- 6. Proof path validation helper
+-- 6. Proof view helper rejects missing/null proof ids
 select ok(
-  not private.is_own_payment_proof('not-a-valid-path.png'),
-  'is_own_payment_proof rejects malformed paths'
+  not private.can_view_event_payment_proof(null),
+  'can_view_event_payment_proof rejects null id'
 );
 select ok(
-  not private.can_view_payment_proof('not-a-valid-path.png'),
-  'can_view_payment_proof rejects malformed paths'
+  not private.can_view_event_payment_proof('00000000-0000-4000-8000-000000000099'::uuid),
+  'can_view_event_payment_proof rejects unknown proof id'
 );
 
 select * from finish();

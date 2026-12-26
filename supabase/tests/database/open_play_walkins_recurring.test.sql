@@ -1,5 +1,5 @@
 begin;
-select plan(13);
+select plan(16);
 
 select has_column('public', 'open_play_registrations', 'guest_name', 'has guest_name');
 select has_column('public', 'open_play_registrations', 'is_walk_in', 'has is_walk_in');
@@ -19,7 +19,12 @@ select ok(
 -- Fixtures for recurring series court_allocations & denied-access checks
 insert into auth.users (id, email, raw_user_meta_data) values
   ('9c000000-0000-4000-8000-000000000001', 'op-series-admin@fixture.invalid', '{"full_name":"Series Admin"}'::jsonb),
-  ('9c000000-0000-4000-8000-000000000002', 'op-series-member@fixture.invalid', '{"full_name":"Series Member"}'::jsonb);
+  ('9c000000-0000-4000-8000-000000000002', 'op-series-member@fixture.invalid', '{"full_name":"Series Member"}'::jsonb),
+  ('9c000000-0000-4000-8000-000000000003', 'op-series-outsider@fixture.invalid', '{"full_name":"Series Outsider"}'::jsonb);
+
+delete from public.members
+where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  and user_id = '9c000000-0000-4000-8000-000000000003';
 
 insert into public.club_staff_roles (club_id, user_id, role) values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '9c000000-0000-4000-8000-000000000001', 'admin');
@@ -101,6 +106,44 @@ select throws_ok(
   '42501',
   null,
   'non-admin cannot cancel recurring series'
+);
+
+select set_config('request.jwt.claim.sub', '9c000000-0000-4000-8000-000000000003', true);
+select throws_ok(
+  $$select public.club_manage_create_open_play_series(jsonb_build_object(
+    'title', 'Outsider Series',
+    'start_at', current_setting('test.series_start')::timestamptz + interval '30 days',
+    'end_at', current_setting('test.series_start')::timestamptz + interval '30 days 2 hours',
+    'capacity', 8,
+    'fee', 100,
+    'skill_level', 'all',
+    'repeat_weeks', 2
+  ))$$,
+  '42501',
+  null,
+  'null-role outsider cannot create recurring series'
+);
+select throws_ok(
+  $$select public.club_manage_cancel_open_play_series(current_setting('test.series_id')::uuid, null)$$,
+  '42501',
+  null,
+  'null-role outsider cannot cancel recurring series'
+);
+
+select set_config('request.jwt.claim.sub', '9c000000-0000-4000-8000-000000000001', true);
+select throws_ok(
+  $$select public.club_manage_create_open_play_series(jsonb_build_object(
+    'title', 'Overlong Series',
+    'start_at', current_setting('test.series_start')::timestamptz + interval '40 days',
+    'end_at', current_setting('test.series_start')::timestamptz + interval '41 days 1 hour',
+    'capacity', 8,
+    'fee', 100,
+    'skill_level', 'all',
+    'repeat_weeks', 2
+  ))$$,
+  '22023',
+  'An open play session can last up to 24 hours',
+  'recurring series rejects sessions longer than 24 hours'
 );
 
 select set_config('request.jwt.claim.sub', '9c000000-0000-4000-8000-000000000001', true);

@@ -21,7 +21,7 @@ begin
      or to_regprocedure('private.public_roster_display_name(text, text, text)') is null
      or to_regprocedure('private.tidy_name(text)') is null
      or to_regprocedure('public.rally_record_score(uuid, integer, integer)') is null then
-    raise exception 'Required prerequisites missing before 20261223130000_player_profiles_ratings_tournament_polish.sql';
+    raise exception 'Required prerequisites missing before 20261224140000_player_profiles_ratings_tournament_polish.sql';
   end if;
 end;
 $$;
@@ -96,7 +96,7 @@ create policy no_direct_api_access on public.player_badges
 
 create or replace function private.current_season_key(p_at timestamptz default now())
 returns text
-language sql immutable set search_path = ''
+language sql immutable security definer set search_path = ''
 as $$
   select to_char(p_at at time zone 'Asia/Manila', 'YYYY')
     || '-Q'

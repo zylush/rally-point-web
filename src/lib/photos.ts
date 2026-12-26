@@ -9,12 +9,6 @@ export const PHOTO_BUCKET = 'court-photos'
  */
 export const MEMBER_PHOTO_BUCKET = 'member-photos'
 
-/**
- * The PRIVATE Storage bucket for optional Open Play & Tournament payment receipt screenshots.
- * Path format: `<club id>/<user id>/<uuid>.<webp|jpg>`.
- */
-export const PAYMENT_PROOF_BUCKET = 'event-payment-proofs'
-
 /** Public link to a member's profile photo, or the data link itself in the demo. */
 export function memberPhotoUrl(path: string): string {
   if (!supabase || path.startsWith('data:')) return path
@@ -41,7 +35,7 @@ export function checkPhotoFile(file: File) {
   if (file.size > MAX_INPUT_BYTES) throw new Error('This photo is too large. Choose one under 20 MB.')
 }
 
-async function decode(file: File): Promise<CanvasImageSource & { width: number; height: number }> {
+export async function decodePhoto(file: File): Promise<CanvasImageSource & { width: number; height: number }> {
   if (typeof createImageBitmap === 'function') {
     try {
       return await createImageBitmap(file, { imageOrientation: 'from-image' })
@@ -62,7 +56,7 @@ async function decode(file: File): Promise<CanvasImageSource & { width: number; 
   }
 }
 
-function toBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
+export function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
   return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality))
 }
 
@@ -73,7 +67,7 @@ function toBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
  */
 export async function shrinkPhoto(file: File, maxSide = 1600, quality = 0.82): Promise<PreparedPhoto> {
   checkPhotoFile(file)
-  const image = await decode(file)
+  const image = await decodePhoto(file)
   const scale = Math.min(1, maxSide / Math.max(image.width, image.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(image.width * scale))
@@ -83,10 +77,10 @@ export async function shrinkPhoto(file: File, maxSide = 1600, quality = 0.82): P
   context.drawImage(image, 0, 0, canvas.width, canvas.height)
   if ('close' in image && typeof image.close === 'function') image.close()
 
-  const webp = await toBlob(canvas, 'image/webp', quality)
+  const webp = await canvasToBlob(canvas, 'image/webp', quality)
   const prepared: PreparedPhoto | null = webp?.type === 'image/webp'
     ? { blob: webp, type: 'image/webp', ext: 'webp' }
-    : await toBlob(canvas, 'image/jpeg', quality).then((jpeg) => (jpeg ? { blob: jpeg, type: 'image/jpeg' as const, ext: 'jpg' as const } : null))
+    : await canvasToBlob(canvas, 'image/jpeg', quality).then((jpeg) => (jpeg ? { blob: jpeg, type: 'image/jpeg' as const, ext: 'jpg' as const } : null))
   if (!prepared) throw new Error('This photo could not be prepared. Try another one.')
   if (prepared.blob.size > MAX_UPLOAD_BYTES) throw new Error('This photo is still too large after shrinking. Try another one.')
   return prepared
@@ -110,35 +104,16 @@ export function photoUrl(path: string): string {
 }
 
 /**
- * Shrinks and uploads an optional payment receipt screenshot to the private
- * `event-payment-proofs` bucket under `<clubId>/<userId>/<uuid>.<ext>`.
- */
-export async function uploadPaymentProof(clubId: string, userId: string, file: File): Promise<string> {
-  if (!supabase) throw new Error('Supabase client is not configured.')
-  const prepared = await shrinkPhoto(file, 1400, 0.82)
-  const path = `${clubId}/${userId}/${crypto.randomUUID()}.${prepared.ext}`
-  const { error } = await supabase.storage.from(PAYMENT_PROOF_BUCKET).upload(path, prepared.blob, {
-    contentType: prepared.type,
-    cacheControl: '3600',
-    upsert: false,
-  })
-  if (error) {
-    if (/row-level security/i.test(error.message)) {
-      throw new Error('Could not upload receipt screenshot. Please try a different image or submit your reference number only.')
-    }
-    throw new Error(`The receipt screenshot could not be uploaded: ${error.message}`)
-  }
-  return path
-}
-
-/**
  * Resolves a viewable URL for a stored payment receipt screenshot.
- * Demo proofs are already data links; live proofs use a 1-hour signed URL.
+ * Demo proofs are already data links; live proofs are fetched as bytea through
+ * `get_event_payment_proof` (matching PR #108's closed-table pattern).
  */
 export async function resolvePaymentProofUrl(path: string | null | undefined): Promise<string | null> {
   if (!path) return null
   if (!supabase || path.startsWith('data:')) return path
-  const { data, error } = await supabase.storage.from(PAYMENT_PROOF_BUCKET).createSignedUrl(path, 3600)
-  if (error || !data?.signedUrl) return null
-  return data.signedUrl
+  const { data, error } = await supabase.rpc('get_event_payment_proof', { p_proof_id: path })
+  if (error) return null
+  const row = Array.isArray(data) ? data[0] : data
+  if (!row || typeof row.mime_type !== 'string' || typeof row.image_base64 !== 'string') return null
+  return `data:${row.mime_type};base64,${row.image_base64}`
 }

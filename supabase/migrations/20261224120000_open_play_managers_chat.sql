@@ -17,7 +17,7 @@ begin
      or to_regprocedure('private.public_roster_display_name(text, text, text)') is null
      or to_regprocedure('private.tidy_name(text)') is null
      or to_regprocedure('public.staff_decide_open_play_registration(uuid, text, text)') is null then
-    raise exception 'Required prerequisites missing before 20261223110000_open_play_managers_chat.sql';
+    raise exception 'Required prerequisites missing before 20261224120000_open_play_managers_chat.sql';
   end if;
 end;
 $$;
@@ -175,59 +175,103 @@ $$;
 
 -- Allow delegated session managers with can_confirm_payments=true to view payment proof screenshots
 -- for registrations belonging to their assigned session (still checking active club status).
-create or replace function private.can_view_payment_proof(p_name text)
+create or replace function private.can_view_event_payment_proof(p_proof_id uuid)
 returns boolean
 language plpgsql stable security definer set search_path = ''
 as $$
 declare
-  v_parts text[];
-  v_club_id uuid;
   v_user uuid := auth.uid();
+  v_proof public.event_payment_proofs;
+  v_role public.user_role;
+  v_venue_id uuid;
 begin
-  if v_user is null then
+  if v_user is null or p_proof_id is null then
     return false;
   end if;
-  if private.is_own_payment_proof(p_name) then
+
+  select * into v_proof
+  from public.event_payment_proofs p
+  where p.id = p_proof_id;
+
+  if not found then
+    return false;
+  end if;
+  if v_proof.uploaded_by = v_user then
     return true;
   end if;
   if private.is_platform_superadmin() then
     return true;
   end if;
 
-  v_parts := regexp_match(
-    coalesce(p_name, ''),
-    '^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webp|jpg)$'
-  );
-  if v_parts is null or array_length(v_parts, 1) < 1 then
-    return false;
-  end if;
-
-  v_club_id := v_parts[1]::uuid;
-  if private.current_club_role(v_club_id) in ('staff'::public.user_role, 'admin'::public.user_role) then
+  v_role := private.current_club_role(v_proof.club_id);
+  if v_role = 'admin'::public.user_role then
     return true;
   end if;
 
-  return exists (
-    select 1
-    from public.open_play_registrations r
-    join public.open_play_managers om
-      on om.club_id = r.club_id
-     and om.open_play_id = r.open_play_id
-     and om.user_id = v_user
-     and om.can_confirm_payments
-    where r.club_id = v_club_id
-      and r.payment_proof_path = p_name
-      and (
-        exists (
-          select 1 from public.club_staff_roles csr
-          where csr.club_id = v_club_id and csr.user_id = v_user and csr.is_active
+  if v_proof.kind = 'open_play' then
+    if exists (
+      select 1
+      from public.open_play_registrations r
+      join public.members m on m.club_id = r.club_id and m.id = r.member_id
+      where r.id = v_proof.open_play_registration_id
+        and m.user_id = v_user
+    ) then
+      return true;
+    end if;
+    if v_role = 'staff'::public.user_role then
+      select op.venue_id into v_venue_id
+      from public.open_play_registrations r
+      join public.open_plays op on op.club_id = r.club_id and op.id = r.open_play_id
+      where r.id = v_proof.open_play_registration_id;
+      if private.can_operate_venue(v_proof.club_id, v_venue_id) is true then
+        return true;
+      end if;
+    end if;
+    return exists (
+      select 1
+      from public.open_play_registrations r
+      join public.open_play_managers om
+        on om.club_id = r.club_id
+       and om.open_play_id = r.open_play_id
+       and om.user_id = v_user
+       and om.can_confirm_payments
+      where r.id = v_proof.open_play_registration_id
+        and r.club_id = v_proof.club_id
+        and (
+          exists (
+            select 1 from public.club_staff_roles csr
+            where csr.club_id = v_proof.club_id and csr.user_id = v_user and csr.is_active
+          )
+          or exists (
+            select 1 from public.members m
+            where m.club_id = v_proof.club_id and m.user_id = v_user and m.status <> 'suspended'::public.member_status
+          )
         )
-        or exists (
-          select 1 from public.members m
-          where m.club_id = v_club_id and m.user_id = v_user and m.status <> 'suspended'::public.member_status
-        )
-      )
-  );
+    );
+  end if;
+
+  if v_proof.kind = 'tournament' then
+    if exists (
+      select 1
+      from public.club_tournament_registrations r
+      left join public.members m1 on m1.club_id = r.club_id and m1.id = r.member_id
+      left join public.members m2 on m2.club_id = r.club_id and m2.id = r.partner_member_id
+      where r.id = v_proof.tournament_registration_id
+        and (m1.user_id = v_user or m2.user_id = v_user)
+    ) then
+      return true;
+    end if;
+    if v_role = 'staff'::public.user_role then
+      select t.venue_id into v_venue_id
+      from public.club_tournament_registrations r
+      join public.club_tournaments t on t.club_id = r.club_id and t.id = r.tournament_id
+      where r.id = v_proof.tournament_registration_id;
+      return v_venue_id is null or private.can_operate_venue(v_proof.club_id, v_venue_id) is true;
+    end if;
+    return false;
+  end if;
+
+  return false;
 end;
 $$;
 
@@ -298,11 +342,8 @@ begin
     else
       v_club := private.current_club_id();
       v_role := private.current_club_role(v_club);
-      if v_club is null or v_reg.club_id <> v_club or v_role not in ('staff'::public.user_role, 'admin'::public.user_role) then
+      if v_club is null or v_reg.club_id <> v_club or v_role is null or v_role not in ('staff'::public.user_role, 'admin'::public.user_role) then
         raise exception 'Club staff or admin access required' using errcode = '42501';
-      end if;
-      if v_role = 'staff'::public.user_role and private.can_operate_venue(v_club, v_reg.venue_id) is not true then
-        raise exception 'Only staff assigned to this location can decide payments' using errcode = '42501';
       end if;
     end if;
   end if;
@@ -321,6 +362,9 @@ begin
 
   if v_op.id is null then
     raise exception 'Open play session not found' using errcode = 'P0002';
+  end if;
+  if not v_is_delegated and v_role = 'staff'::public.user_role and private.can_operate_venue(v_club, v_op.venue_id) is not true then
+    raise exception 'Only staff assigned to this location can decide payments' using errcode = '42501';
   end if;
 
   perform private.sweep_open_play_registrations(v_op.id);
@@ -479,7 +523,7 @@ begin
     end if;
   else
     if private.current_club_id() is distinct from v_op.club_id
-       or private.current_club_role(v_op.club_id) <> 'admin'::public.user_role then
+       or private.current_club_role(v_op.club_id) is distinct from 'admin'::public.user_role then
       raise exception 'Only club admins can assign session managers' using errcode = '42501';
     end if;
   end if;
@@ -809,7 +853,7 @@ $$;
 
 alter function private.can_manage_open_play_session(uuid, uuid, uuid) owner to postgres;
 alter function private.can_participate_open_play_chat(uuid, uuid, uuid) owner to postgres;
-alter function private.can_view_payment_proof(text) owner to postgres;
+alter function private.can_view_event_payment_proof(uuid) owner to postgres;
 alter function public.staff_decide_open_play_registration(uuid, text, text) owner to postgres;
 alter function public.club_list_open_play_managers(uuid) owner to postgres;
 alter function public.club_set_open_play_manager(uuid, uuid, boolean, boolean) owner to postgres;
@@ -820,8 +864,7 @@ alter function public.moderate_open_play_message(uuid, text) owner to postgres;
 
 revoke all on function private.can_manage_open_play_session(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.can_participate_open_play_chat(uuid, uuid, uuid) from public, anon, authenticated, service_role;
-revoke all on function private.can_view_payment_proof(text) from public, anon, service_role;
-grant execute on function private.can_view_payment_proof(text) to authenticated;
+revoke all on function private.can_view_event_payment_proof(uuid) from public, anon, authenticated, service_role;
 
 revoke all on function public.staff_decide_open_play_registration(uuid, text, text) from public, anon, service_role;
 grant execute on function public.staff_decide_open_play_registration(uuid, text, text) to authenticated;

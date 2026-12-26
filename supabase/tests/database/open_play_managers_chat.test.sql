@@ -1,5 +1,5 @@
 begin;
-select plan(10);
+select plan(12);
 
 select has_table('public', 'open_play_managers', 'has open_play_managers table');
 select has_table('public', 'open_play_messages', 'has open_play_messages table');
@@ -28,7 +28,12 @@ select ok(
 insert into auth.users (id, email, raw_user_meta_data) values
   ('9d000000-0000-4000-8000-000000000001', 'op-mgr-active@fixture.invalid', '{"full_name":"Active Host"}'::jsonb),
   ('9d000000-0000-4000-8000-000000000002', 'op-mgr-hidden@fixture.invalid', '{"full_name":"Hidden Sender"}'::jsonb),
-  ('9d000000-0000-4000-8000-000000000003', 'op-mgr-viewer@fixture.invalid', '{"full_name":"Regular Viewer"}'::jsonb);
+  ('9d000000-0000-4000-8000-000000000003', 'op-mgr-viewer@fixture.invalid', '{"full_name":"Regular Viewer"}'::jsonb),
+  ('9d000000-0000-4000-8000-000000000004', 'op-mgr-outsider@fixture.invalid', '{"full_name":"No Role Outsider"}'::jsonb);
+
+delete from public.members
+where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  and user_id = '9d000000-0000-4000-8000-000000000004';
 
 update public.profiles
 set open_play_roster_visibility = 'hidden'
@@ -41,7 +46,9 @@ declare
   v_op uuid;
   v_m_hidden uuid;
   v_m_viewer uuid;
-  v_proof text := v_club::text || '/9d000000-0000-4000-8000-000000000002/11111111-1111-4111-8111-111111111111.webp';
+  v_reg_hidden uuid;
+  v_proof_id uuid;
+  v_png bytea := decode('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
 begin
   select id into v_venue from public.venues where club_id = v_club and is_active limit 1;
   select id into v_m_hidden from public.members where club_id = v_club and user_id = '9d000000-0000-4000-8000-000000000002';
@@ -54,16 +61,22 @@ begin
   insert into public.open_play_managers (club_id, open_play_id, user_id, can_confirm_payments)
   values (v_club, v_op, '9d000000-0000-4000-8000-000000000001', true);
 
-  insert into public.open_play_registrations (club_id, venue_id, open_play_id, member_id, status, fee_amount, payment_proof_path)
-  values
-    (v_club, v_venue, v_op, v_m_hidden, 'confirmed', 200, v_proof),
-    (v_club, v_venue, v_op, v_m_viewer, 'confirmed', 200, null);
+  insert into public.open_play_registrations (club_id, venue_id, open_play_id, member_id, status, fee_amount)
+  values (v_club, v_venue, v_op, v_m_hidden, 'confirmed', 200)
+  returning id into v_reg_hidden;
+
+  insert into public.open_play_registrations (club_id, venue_id, open_play_id, member_id, status, fee_amount)
+  values (v_club, v_venue, v_op, v_m_viewer, 'confirmed', 200);
+
+  insert into public.event_payment_proofs (club_id, kind, open_play_registration_id, uploaded_by, image, mime_type)
+  values (v_club, 'open_play', v_reg_hidden, '9d000000-0000-4000-8000-000000000002', v_png, 'image/png')
+  returning id into v_proof_id;
 
   insert into public.open_play_messages (club_id, open_play_id, sender_user_id, body)
   values (v_club, v_op, '9d000000-0000-4000-8000-000000000002', 'On my way!');
 
   perform set_config('test.mgr_op', v_op::text, true);
-  perform set_config('test.mgr_proof', v_proof, true);
+  perform set_config('test.mgr_proof', v_proof_id::text, true);
 end;
 $$;
 
@@ -71,7 +84,9 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', '9d000000-0000-4000-8000-000000000001', true);
 select set_config('request.headers', '{"x-club-id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}', true);
 select ok(
-  private.can_view_payment_proof(current_setting('test.mgr_proof')),
+  exists (
+    select 1 from public.get_event_payment_proof(current_setting('test.mgr_proof')::uuid)
+  ),
   'active delegated manager with can_confirm_payments can view session receipt proof'
 );
 
@@ -83,9 +98,25 @@ where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '9d000000-0000-4000-8000-000000000001', true);
-select ok(
-  not private.can_view_payment_proof(current_setting('test.mgr_proof')),
+select throws_ok(
+  $$select * from public.get_event_payment_proof(current_setting('test.mgr_proof')::uuid)$$,
+  '42501',
+  null,
   'suspended delegated manager cannot view session receipt proof'
+);
+
+select set_config('request.jwt.claim.sub', '9d000000-0000-4000-8000-000000000004', true);
+select throws_ok(
+  $$select public.club_set_open_play_manager(current_setting('test.mgr_op')::uuid, '9d000000-0000-4000-8000-000000000003'::uuid, true, true)$$,
+  '42501',
+  null,
+  'null-role outsider cannot assign session managers'
+);
+select throws_ok(
+  $$select * from public.get_event_payment_proof(current_setting('test.mgr_proof')::uuid)$$,
+  '42501',
+  null,
+  'null-role outsider cannot view session receipt proof'
 );
 
 select set_config('request.jwt.claim.sub', '9d000000-0000-4000-8000-000000000003', true);

@@ -302,6 +302,58 @@ describe('planning from the staging evidence', () => {
   })
 })
 
+describe('migrations staging had outside a release', () => {
+  const caught = '20261130100000_direct_fix.sql'
+  const text = 'select E\'a\\\\b\', "Quoted"\n\tfrom public.example;\n'
+  const historyFile = 'docs/release-private/staging-backup-example-r1/history_data.sql'
+  const base = 'docs/release-private/example-base-staging-apply-r1'
+
+  async function caughtUp() {
+    const { historyStatement } = await load()
+    const fx = fixture()
+    writeFile(fx.root, `supabase/migrations/${caught}`, text)
+    writeFile(fx.root, `${fx.stagingApply}/release-${caught}`, text)
+    writeFile(fx.root, historyFile, `COPY supabase_migrations.schema_migrations FROM stdin;\n20261130100000\t${historyStatement(text)}\tdirect_fix\n\\.\n`)
+    rewriteStagingManifest(fx, (manifest) => {
+      manifest.definition.baseVersions.push('20261130100000')
+      manifest.files.push({ path: `supabase/migrations/${caught}`, sha256: sha(text) })
+    })
+    editJson<StagingResult>(fx.root, `${fx.stagingApply}/RESULT.json`, (result) => { result.preReleaseMarker = 'd'.repeat(32) })
+    saveJson(fx.root, `${base}/after-fingerprint.json`, [{ category: '!fingerprint', identity: 'md5', details: 'a'.repeat(32) }])
+    const entry = { ...fx.entry, catchUp: { migrations: [caught], stagingHistory: historyFile, stagingMarker: 'd'.repeat(32), base } }
+    return { ...fx, entry, table: { [fx.id]: entry } } as Fixture & { entry: typeof entry }
+  }
+
+  it('applies them first and expects production without them', async () => {
+    const { historyStatement, planRelease } = await load()
+    expect(historyStatement('a\\b "c"\n')).toBe('{"a\\\\\\\\b \\\\"c\\\\"\\n"}')
+    const fx = await caughtUp()
+    const plan = planRelease(fx.id, { root: fx.root, table: fx.table })
+    expect(plan.transactions.map((t: { name: string }) => t.name)).toEqual([caught, ...fx.names])
+    expect(plan.beforeVersions).toEqual(fx.earlier.map((name) => name.slice(0, 14)))
+    expect(plan.manifest).toMatchObject({ catchUp: fx.entry.catchUp, migrations: [{ name: caught, sha256: sha(text) }, {}, {}, {}] })
+    expect(plan.stagingFingerprints.before).toBe(join(fx.root, base, 'after-fingerprint.json'))
+  })
+
+  it('refuses other SQL, a missing history row, another base, or production history that skips them', async () => {
+    const edited = await caughtUp()
+    writeFile(edited.root, historyFile, `20261130100000\t{"select 1;"}\tdirect_fix\n`)
+    expect(await planOf(edited)).toThrow(`${caught}: not the SQL in staging's own migration history`)
+    const absent = await caughtUp()
+    writeFile(absent.root, historyFile, '')
+    expect(await planOf(absent)).toThrow('not the SQL in staging\'s own migration history')
+    const otherBase = await caughtUp()
+    saveJson(otherBase.root, `${base}/after-fingerprint.json`, [{ category: '!fingerprint', identity: 'md5', details: 'e'.repeat(32) }])
+    expect(await planOf(otherBase)).toThrow('catchUp.base did not end at beforeMarker')
+    const undeclared = await caughtUp()
+    expect(await planOf(undeclared, { [undeclared.id]: { ...undeclared.entry, catchUp: undefined, beforeMarker: 'd'.repeat(32) } }))
+      .toThrow('Expected 3 earlier migrations in the repo')
+    const late = await caughtUp()
+    expect(await planOf(late, { [late.id]: { ...late.entry, catchUp: { ...late.entry.catchUp, migrations: ['20261202100000_late.sql'] } } }))
+      .toThrow('come before the release\'s own')
+  })
+})
+
 describe('postchecks', () => {
   it('flags only the failures staging did not have', async () => {
     const { comparePostflight } = await load()

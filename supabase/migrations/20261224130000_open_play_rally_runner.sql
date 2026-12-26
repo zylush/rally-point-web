@@ -14,7 +14,7 @@ begin
      or to_regclass('public.open_play_registrations') is null
      or to_regprocedure('private.can_manage_open_play_session(uuid, uuid, uuid)') is null
      or to_regprocedure('private.public_roster_display_name(text, text, text)') is null then
-    raise exception 'Required prerequisites missing before 20261223120000_open_play_rally_runner.sql';
+    raise exception 'Required prerequisites missing before 20261224130000_open_play_rally_runner.sql';
   end if;
 end;
 $$;
@@ -51,6 +51,7 @@ create table if not exists public.open_play_rally_sessions (
     foreign key (club_id, open_play_id) references public.open_plays (club_id, id) on delete cascade
 );
 
+create index if not exists open_play_rally_sessions_club_open_play on public.open_play_rally_sessions (club_id, open_play_id);
 create index if not exists open_play_rally_sessions_created_by on public.open_play_rally_sessions (created_by);
 
 alter table public.open_play_rally_sessions enable row level security;

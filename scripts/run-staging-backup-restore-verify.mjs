@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { compareCatalog } from './restore-catalog-checks.mjs'
-import { keyedDifferences, loadCapture, localImage, localPsql, localRows, parseReleaseArgs, project, restoreCaptureInto,
+import { integrityCheckFile, keyedDifferences, loadCapture, localImage, localPsql, localRows, parseReleaseArgs, project, restoreCaptureInto,
   root, sequenceSql, sha, snapshotKeys } from './club-platform-staging.mjs'
 
 let directory = null
@@ -65,7 +65,7 @@ async function main() {
     'Effective grants or migration history differ')
   record({ phase: 'effective_grants_history', versions: capture.manifest.versions.length, differences: 0 })
   compare('sequences', capture.json('before_sequences.json'), localRows(scratch, sequenceSql), snapshotKeys.sequences)
-  compare('integrity_preflight', capture.json('before_privacy.json'), localRows(scratch, sql('staging_privacy_readonly_preflight.sql')), snapshotKeys.privacy)
+  compare('integrity_preflight', capture.json('before_privacy.json'), localRows(scratch, sql(integrityCheckFile(release))), snapshotKeys.privacy)
   compare('state_check', capture.json('before_preflight.json'), localRows(scratch, sql(release.stateCheck.file)), snapshotKeys.preflight)
 
   const roles = localPsql(scratch, `BEGIN;\n${sql('roles.sql')}\nROLLBACK;`, { role: 'supabase_admin', allowed: [scratch] })

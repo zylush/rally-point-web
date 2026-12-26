@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Calendar, Check, ChevronRight, Crown, RotateCcw, Shuffle, Trophy, Users, X } from 'lucide-react'
+import { Calendar, Check, ChevronRight, Crown, FileText, RotateCcw, Shuffle, Trophy, Users, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { MatchTeamRow, StandingDetails } from './LeaderboardView'
+import { MatchScorecardModal } from './MatchScorecardModal'
 import { MemberAvatar } from './MemberIdentity'
 import { LoadingShapes, SkeletonCard, SkeletonLine, SkeletonRows } from './Skeleton'
 import { formatTournamentType, isQueueLikeFormat, isStructuredTeamFormat } from '../lib/tournamentFormats'
@@ -343,6 +344,7 @@ function TournamentMatchCard({
   const [busyAction, setBusyAction] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmUndo, setConfirmUndo] = useState(false)
+  const [scorecardOpen, setScorecardOpen] = useState(false)
   const isCompleted = match.status === 'completed'
   const isBye = match.status === 'bye'
   const isPlaying = match.status === 'playing'
@@ -585,9 +587,28 @@ function TournamentMatchCard({
         )
       ) : null}
 
+      {(isCompleted || isPlaying) && !isBye ? (
+        <div className="pt-1 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-compact min-h-12"
+            onClick={() => setScorecardOpen(true)}
+          >
+            <FileText size={16} className="shrink-0" aria-hidden />
+            Scorecard
+          </button>
+        </div>
+      ) : null}
+
       {actionError ? (
         <p role="alert" className="notice notice-error text-body">{actionError}</p>
       ) : null}
+
+      <MatchScorecardModal
+        open={scorecardOpen}
+        match={match}
+        onClose={() => setScorecardOpen(false)}
+      />
     </article>
   )
 }

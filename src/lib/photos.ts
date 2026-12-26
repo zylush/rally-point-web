@@ -102,3 +102,18 @@ export function photoUrl(path: string): string {
   if (!supabase || path.startsWith('data:')) return path
   return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl
 }
+
+/**
+ * Resolves a viewable URL for a stored payment receipt screenshot.
+ * Demo proofs are already data links; live proofs are fetched as bytea through
+ * `get_event_payment_proof` (matching PR #108's closed-table pattern).
+ */
+export async function resolvePaymentProofUrl(path: string | null | undefined): Promise<string | null> {
+  if (!path) return null
+  if (!supabase || path.startsWith('data:')) return path
+  const { data, error } = await supabase.rpc('get_event_payment_proof', { p_proof_id: path })
+  if (error) return null
+  const row = Array.isArray(data) ? data[0] : data
+  if (!row || typeof row.mime_type !== 'string' || typeof row.image_base64 !== 'string') return null
+  return `data:${row.mime_type};base64,${row.image_base64}`
+}

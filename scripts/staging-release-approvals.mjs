@@ -101,6 +101,9 @@ export const releaseApprovals = Object.freeze({
   // staging, after the capture, restore check and dry run passed. An earlier approved attempt (7d195a43...7702) stopped
   // on a DNS failure before reaching staging.
   'analytics-addons-events-20261223': 'cfc9d8bb9ef3e5badc15913e7f3e723f0a60e999cd45449e3e38b39f029f4bb9',
-  // PR #106 (open play upgrades) with the review fixes. Not approved yet.
-  'open-play-upgrades-20261226': null,
+  // PR #106 (open play upgrades) with the review fixes. Owner, 2026-12-26, after the capture
+  // (staging-backup-20261226-open-play-r1), the restore check and the dry run on a restored copy of staging passed
+  // (all checks, isolation 55/55, local build matches d40ce1a631ece592c7d6a519cc35a77e) and this manifest was
+  // shown: "approve".
+  'open-play-upgrades-20261226': 'e14a4f047952a40c417890670daad2aedebee5c51f38b339e9d8ff608fd260dc',
 })

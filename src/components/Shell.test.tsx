@@ -142,10 +142,16 @@ describe('SideNav', () => {
     expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument()
   })
 
-  it('gives admin and superadmin separate Open play, Tournaments, and Leaderboard sidebar links', () => {
-    const { rerender } = render(<MemoryRouter><SideNav role="admin" /></MemoryRouter>)
+  it('gives staff, admin, and superadmin separate Open play, Tournaments, and Leaderboard sidebar links', () => {
+    const { rerender } = render(<MemoryRouter><SideNav role="staff" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Open play' })).toHaveAttribute('href', '/staff/open')
+    expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/staff/tournaments')
+    expect(screen.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('href', '/staff/leaderboard')
+
+    rerender(<MemoryRouter><SideNav role="admin" /></MemoryRouter>)
     expect(screen.getByRole('link', { name: 'Open play' })).toHaveAttribute('href', '/admin/open')
     expect(screen.getByRole('link', { name: 'Tournaments' })).toHaveAttribute('href', '/admin/tournaments')
+    expect(screen.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('href', '/admin/leaderboard')
 
     rerender(<MemoryRouter><SideNav role="superadmin" /></MemoryRouter>)
     expect(screen.getByRole('link', { name: 'Open Play' })).toHaveAttribute('href', '/superadmin/open')

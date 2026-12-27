@@ -691,6 +691,8 @@ describe('Phase 1 tournament events, formats & Best-of-3 (live adapter)', () => 
       p_eligibility: 'everyone',
       p_platform_fee_php: 0,
       p_waitlist_offer_minutes: 120,
+      p_skill_levels: null,
+      p_skill_level_other: null,
     })
     expect(createdOp.id).toBe('op-2')
 

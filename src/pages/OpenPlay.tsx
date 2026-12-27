@@ -1029,7 +1029,7 @@ export function OpenPlayManage({
                 <Link to={`/open-play/${op.id}/rally`} className="btn-primary min-h-12 gap-1.5">
                   <Play size={15} aria-hidden /> Run Rally
                 </Link>
-                {canManageForm && op.status !== 'cancelled' ? (
+                {canManageForm && (op.status === 'open' || op.status === 'full') && new Date(op.end_at).getTime() > nowMs ? (
                   cancellingOpId === op.id ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <button

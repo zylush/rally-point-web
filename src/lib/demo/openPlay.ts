@@ -1492,6 +1492,9 @@ export const openPlayOperations = {
     if (op.status === 'cancelled') {
       return { id: op.id, status: 'cancelled' }
     }
+    if ((op.status !== 'open' && op.status !== 'full') || new Date(op.end_at).getTime() <= Date.now()) {
+      throw new Error('This session has already ended, so it cannot be cancelled')
+    }
     op.status = 'cancelled'
     op.is_published = false
     const notifiedUsers = new Set<string>()

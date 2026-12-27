@@ -1082,6 +1082,51 @@ export const openPlayUpgradesRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261226_open_play_r1_dryrun' }),
 })
 
+// Staging at 77 migrations: the open play upgrades. This release adds PR #113: one ranking order for the club,
+// tournament and Rally tables, live Rally scoring, cancelling and deleting one session, and several skill levels.
+// The apply refuses it until the owner's approval of its manifest SHA-256 is recorded.
+export const openPlayRankingMigrations = Object.freeze([
+  '20261226090000_leaderboard_ranking_summary_and_rally_live_scoring.sql',
+  '20261226100000_open_play_cancel_and_delete.sql',
+  '20261226110000_open_play_multi_skill_levels.sql',
+])
+
+// The save function gains two arguments, so the analytics postflight needs a copy that names the new signature.
+const withLevelsCopy = file => file === 'analytics_addons_events_postflight.sql' ? 'analytics_addons_events_levels_postflight.sql' : file
+
+export const openPlayRankingRelease = Object.freeze({
+  id: 'open-play-ranking-20261227',
+  title: 'Ranking summary, live Rally scoring, open play cancel and delete, and several skill levels',
+  baseVersions: Object.freeze([...openPlayUpgradesRelease.baseVersions,
+    ...openPlayUpgradesMigrations.map(name => name.slice(0, 14))].sort()),
+  migrations: openPlayRankingMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...openPlayRankingMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/open_play_ranking_postflight.sql',
+    ...openPlayUpgradesRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))
+      .map(path => path.startsWith('supabase/verification/')
+        ? `supabase/verification/${withLevelsCopy(path.slice('supabase/verification/'.length))}` : path)]),
+  integrityCheck: openPlayUpgradesRelease.integrityCheck,
+  stateCheck: Object.freeze({ file: 'open_play_upgrades_postflight.sql', kind: 'openPlayUpgrades' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'open_play_ranking_postflight.sql', kind: 'openPlayRanking', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 77 migrations; this release brings staging to 80.
+    Object.freeze({ file: 'open_play_upgrades_postflight.sql', kind: 'openPlayUpgrades',
+      ignore: Object.freeze(['ledger_has_open_play_upgrades']) }),
+    ...openPlayUpgradesRelease.postChecks.slice(1)
+      .map(check => Object.freeze({ ...check, file: withLevelsCopy(check.file) })),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20261227-open-play-ranking-r1',
+    restore: 'docs/release-private/staging-backup-restore-20261227-open-play-ranking-r1',
+    dryRun: 'docs/release-private/open-play-ranking-staging-dryrun-20261227-r1',
+    apply: 'docs/release-private/open-play-ranking-staging-apply-20261227-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20261227_open_play_ranking_r1_restore',
+    dryRun: 'rally_staging_backup_20261227_open_play_ranking_r1_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -1100,7 +1145,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [featuredClubsRelease.id]: featuredClubsRelease,
   [tournamentEventsRelease.id]: tournamentEventsRelease,
   [analyticsAddonsEventsRelease.id]: analyticsAddonsEventsRelease,
-  [openPlayUpgradesRelease.id]: openPlayUpgradesRelease })
+  [openPlayUpgradesRelease.id]: openPlayUpgradesRelease,
+  [openPlayRankingRelease.id]: openPlayRankingRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)

@@ -51,11 +51,11 @@ with ms as (
   where club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' and score_b in (2, 3)
 )
 insert into public.club_match_players (club_id, match_id, member_id, side, slot)
-select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', id,
+select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, id,
        case when rn = 1 then current_setting('test.m3')::uuid else current_setting('test.m4')::uuid end,
        'a', 1 from ms
 union all
-select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', id,
+select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, id,
        case when rn = 1 then current_setting('test.m5')::uuid else current_setting('test.m6')::uuid end,
        'b', 1 from ms;
 
@@ -72,13 +72,13 @@ values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'singles', 'a', 11, 3, 'complete
 with m_high as (select id from public.club_matches where score_a = 15 and score_b = 7 limit 1),
      m_low as (select id from public.club_matches where score_a = 11 and score_b = 3 limit 1)
 insert into public.club_match_players (club_id, match_id, member_id, side, slot)
-select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', m_high.id, current_setting('test.m3')::uuid, 'a', 1 from m_high
+select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, m_high.id, current_setting('test.m3')::uuid, 'a', 1 from m_high
 union all
-select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', m_high.id, current_setting('test.m5')::uuid, 'b', 1 from m_high
+select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, m_high.id, current_setting('test.m5')::uuid, 'b', 1 from m_high
 union all
-select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', m_low.id, current_setting('test.m4')::uuid, 'a', 1 from m_low
+select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, m_low.id, current_setting('test.m4')::uuid, 'a', 1 from m_low
 union all
-select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', m_low.id, current_setting('test.m6')::uuid, 'b', 1 from m_low;
+select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, m_low.id, current_setting('test.m6')::uuid, 'b', 1 from m_low;
 
 select extensions.is(
   ((private.club_leaderboard_payload('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'all', 'singles', 10, false, null) -> 'entries') -> 0 ->> 'member_id'),
@@ -96,16 +96,16 @@ select extensions.is(
   'club leaderboard exposes rounded point_ratio');
 
 -- 7-18: Open Play Rally live scoring & public watch privacy
-insert into public.open_plays (club_id, title, start_at, end_at, capacity, fee, skill_level, is_published, status)
-values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Live Rally Ratio Night', now() + interval '1 day', now() + interval '1 day 2 hours', 8, 0, 'all', true, 'open')
+insert into public.open_plays (club_id, venue_id, title, start_at, end_at, capacity, fee, skill_level, is_published, status)
+values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', 'Live Rally Ratio Night', now() + interval '1 day', now() + interval '1 day 2 hours', 8, 0, 'all', true, 'open')
 returning id as op_id \gset
 
-insert into public.open_play_registrations (club_id, open_play_id, member_id, status)
+insert into public.open_play_registrations (club_id, venue_id, open_play_id, member_id, status)
 values
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', :'op_id', current_setting('test.m3')::uuid, 'confirmed'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', :'op_id', current_setting('test.m4')::uuid, 'confirmed'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', :'op_id', current_setting('test.m5')::uuid, 'confirmed'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', :'op_id', current_setting('test.m6')::uuid, 'confirmed');
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', :'op_id', current_setting('test.m3')::uuid, 'confirmed'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', :'op_id', current_setting('test.m4')::uuid, 'confirmed'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', :'op_id', current_setting('test.m5')::uuid, 'confirmed'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab', :'op_id', current_setting('test.m6')::uuid, 'confirmed');
 
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"1f000000-0000-4000-8000-000000000001","role":"authenticated"}', true);

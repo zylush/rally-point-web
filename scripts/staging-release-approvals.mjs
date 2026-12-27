@@ -106,4 +106,6 @@ export const releaseApprovals = Object.freeze({
   // (all checks, isolation 55/55, local build matches d40ce1a631ece592c7d6a519cc35a77e) and this manifest was
   // shown: "approve".
   'open-play-upgrades-20261226': 'e14a4f047952a40c417890670daad2aedebee5c51f38b339e9d8ff608fd260dc',
+  // PR #113 (ranking summary, live Rally scoring, cancel and delete, skill levels) with the review fixes. Not approved yet.
+  'open-play-ranking-20261227': null,
 })

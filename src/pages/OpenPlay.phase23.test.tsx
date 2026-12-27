@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -370,6 +370,19 @@ describe('Phase 2 & 3 review fix UI checks', () => {
     await user.click(screen.getByRole('tab', { name: /Past & cancelled/i }))
     expect(await screen.findByRole('heading', { name: 'Saturday Booked Session' })).toBeInTheDocument()
 
+    // A session that has ended cannot be cancelled, and its card offers no cancel button
+    const endedDb = load()
+    const ended = endedDb.openPlays.find((op) => op.id === rallyOp.id)!
+    ended.start_at = new Date(Date.now() - 3 * 3600000).toISOString()
+    ended.end_at = new Date(Date.now() - 3600000).toISOString()
+    save(endedDb)
+    expect(() => demoStore.cancelOpenPlay(rallyOp.id)).toThrow(/already ended/i)
+    cleanup()
+    renderWithAuth(adminUser, <OpenPlayManage role="admin" />)
+    await user.click(await screen.findByRole('tab', { name: /Past & cancelled/i }))
+    const endedCard = (await screen.findByRole('heading', { name: 'Rally History Session' })).closest('section')!
+    expect(within(endedCard).queryByRole('button', { name: 'Cancel session' })).not.toBeInTheDocument()
+
     // Re-cancelling is idempotent, cancels waitlisted spots, and hides awaiting payments from desk queue
     const notifOp = demoStore.saveOpenPlay({
       title: 'Notify Once Session',
@@ -469,6 +482,7 @@ describe('Phase 2 & 3 review fix UI checks', () => {
     const titleInput = screen.getByLabelText('Title')
     await user.clear(titleInput)
     await user.type(titleInput, 'Mixed Ladder Night')
+    fireEvent.change(screen.getByLabelText('Date (PH)'), { target: { value: start.slice(0, 10) } })
 
     await user.click(screen.getByRole('button', { name: 'Beginners' }))
     await user.click(screen.getByRole('button', { name: 'Novice' }))

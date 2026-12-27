@@ -1084,6 +1084,43 @@ describe('staging releases', () => {
     expect(postflight).toContain('= 77')
   })
 
+  it('builds the open play ranking release on the 77-migration state and re-runs every earlier check', async () => {
+    const { openPlayRankingRelease, openPlayUpgradesRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const { openPlayRankingChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = openPlayRankingRelease
+    expect(release.baseVersions).toEqual([...openPlayUpgradesRelease.baseVersions, '20261224100000', '20261224110000',
+      '20261224120000', '20261224130000', '20261224140000'])
+    expect(release.baseVersions).toHaveLength(77)
+    expect(release.migrations.map((name: string) => name.slice(0, 14))).toEqual(['20261226090000', '20261226100000', '20261226110000'])
+    expect(release.stateCheck).toEqual({ file: 'open_play_upgrades_postflight.sql', kind: 'openPlayUpgrades' })
+    const levels = 'analytics_addons_events_levels_postflight.sql'
+    expect(release.postChecks).toEqual([
+      { file: 'open_play_ranking_postflight.sql', kind: 'openPlayRanking', ignore: [] },
+      { file: 'open_play_upgrades_postflight.sql', kind: 'openPlayUpgrades', ignore: ['ledger_has_open_play_upgrades'] },
+      { file: levels, kind: 'analyticsAddonsEvents', ignore: ['ledger_has_analytics_addons_events'] },
+      ...openPlayUpgradesRelease.postChecks.slice(2)])
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    const text = (file: string) => contents.get(`supabase/verification/${file}`)?.toString('utf8') ?? ''
+    const postflight = text('open_play_ranking_postflight.sql')
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)', (?:true|false)/g)].map(match => match[1])).toEqual([...openPlayRankingChecks])
+    expect(postflight).toContain('= 80')
+
+    // The copy differs from the frozen analytics postflight only in the save signature and the line that says so.
+    const frozen = releaseManifest(openPlayUpgradesRelease).contents
+      .get('supabase/verification/analytics_addons_events_postflight.sql')?.toString('utf8').split('\n') ?? []
+    const added = text(levels).split('\n').filter(line => !frozen.includes(line))
+    expect(added).toHaveLength(2)
+    expect(added[1]).toContain('public.club_manage_save_open_play(')
+    expect(frozen.filter(line => !text(levels).split('\n').includes(line))).toHaveLength(1)
+  })
+
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {
     const { readOnlyJson, releaseCheckFiles, releaseManifest, releases } = await load()
     // The runner wraps each check in one read-only transaction. A file it refuses (here: an apostrophe

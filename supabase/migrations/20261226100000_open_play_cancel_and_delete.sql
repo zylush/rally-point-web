@@ -61,6 +61,10 @@ begin
     );
   end if;
 
+  if v_op.status not in ('open'::public.open_play_status, 'full'::public.open_play_status) or v_op.end_at <= now() then
+    raise exception 'This session has already ended, so it cannot be cancelled' using errcode = '22023';
+  end if;
+
   update public.open_plays
   set status = 'cancelled'::public.open_play_status,
       is_published = false

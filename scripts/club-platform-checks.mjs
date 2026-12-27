@@ -228,6 +228,13 @@ export const openPlayUpgradesChecks = Object.freeze([
   'receipts_checked_and_kept', 'public_reads_keep_privacy', 'registration_rules', 'existing_rows',
 ])
 
+export const openPlayRankingChecks = Object.freeze([
+  'ledger_has_open_play_ranking', 'reservation_writes_still_paused', 'new_columns_and_rules', 'live_scores_closed',
+  'functions_keep_settings', 'one_version_of_each_function', 'live_scoring_needs_authority', 'cancel_and_delete_admin_only',
+  'several_levels_saved_and_shown', 'one_ranking_order', 'public_reads_keep_privacy', 'levels_match_old_column',
+  'existing_rows',
+])
+
 export const isolationCheckCount = 55
 
 const same = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message)
@@ -266,7 +273,7 @@ export function evaluateChecks(rows, kind, { ignore = [] } = {}) {
     clubConfirm72h: clubConfirm72hChecks, clubLogos: clubLogosChecks,
     lapsedHolds: lapsedHoldsChecks, featuredClubs: featuredClubsChecks, tournamentEvents: tournamentEventsChecks,
     analyticsAddonsEvents: analyticsAddonsEventsChecks, platformFeeQrAndProof: platformFeeQrAndProofChecks,
-    openPlayUpgrades: openPlayUpgradesChecks }
+    openPlayUpgrades: openPlayUpgradesChecks, openPlayRanking: openPlayRankingChecks }
   const expected = Object.hasOwn(kinds, kind) ? kinds[kind] : null
   assert.ok(expected, 'Unknown check kind')
   assert.ok(ignore.every(name => expected.includes(name)), `${kind}: unknown check in ignore list`)

@@ -2,7 +2,7 @@ begin;
 set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions, pg_catalog;
-select extensions.plan(13);
+select extensions.plan(14);
 
 -- Fixture users:
 --   1: Club A admin
@@ -44,8 +44,9 @@ returning id as rs_id \gset
 insert into public.open_play_rally_matches (club_id, rally_session_id, court_name, team_a_player_ids, team_b_player_ids, status)
 values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', :'rs_id', 'Court 1', array[]::uuid[], array[]::uuid[], 'playing');
 
-insert into public.court_allocations (club_id, court_id, source, source_id, slot_range)
-select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', c.id, 'open_play', :'op_booked'::uuid, tstzrange(now() + interval '3 days', now() + interval '3 days 2 hours')
+insert into public.court_allocations (club_id, venue_id, court_id, source, source_id, interval, status)
+select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', c.venue_id, c.id, 'open_play', :'op_booked'::uuid,
+       tstzrange(now() + interval '3 days', now() + interval '3 days 2 hours', '[)'), 'reserved'
 from public.courts c
 where c.club_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 limit 1;
@@ -111,9 +112,20 @@ select extensions.is(
 select extensions.is(
   (select status from public.open_play_registrations where open_play_id = :'op_booked'::uuid limit 1),
   'cancelled', 'cancelled session cancels active holds');
+set local role postgres;
 select extensions.is(
   (select count(*)::int from public.notifications where user_id = '1e000000-0000-4000-8000-000000000003' and title = 'Open play cancelled'),
   1, 'cancelled session notifies affected member');
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"1e000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select set_config('request.headers', '{"x-club-id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}', true);
+select public.club_manage_cancel_open_play(:'op_booked'::uuid);
+
+set local role postgres;
+select extensions.is(
+  (select count(*)::int from public.notifications where user_id = '1e000000-0000-4000-8000-000000000003' and title = 'Open play cancelled'),
+  1, 're-cancelling an already-cancelled session does not send duplicate notifications');
 
 select * from extensions.finish();
 rollback;

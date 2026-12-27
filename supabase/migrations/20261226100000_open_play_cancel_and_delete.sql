@@ -15,6 +15,7 @@ begin
      or to_regclass('public.open_play_rally_sessions') is null
      or to_regclass('public.open_play_rally_matches') is null
      or to_regclass('public.court_allocations') is null
+     or to_regclass('public.event_payment_proofs') is null
      or to_regprocedure('private.require_explicit_superadmin_club()') is null then
     raise exception 'Required prerequisites missing before 20261226100000_open_play_cancel_and_delete.sql';
   end if;
@@ -53,6 +54,13 @@ begin
     raise exception 'Open play session not found' using errcode = 'P0002';
   end if;
 
+  if v_op.status = 'cancelled'::public.open_play_status then
+    return jsonb_build_object(
+      'id', v_op.id,
+      'status', 'cancelled'
+    );
+  end if;
+
   update public.open_plays
   set status = 'cancelled'::public.open_play_status,
       is_published = false
@@ -87,7 +95,7 @@ begin
       updated_at = now()
   where club_id = v_club
     and open_play_id = v_op.id
-    and status in ('holding', 'offered');
+    and status in ('holding', 'offered', 'waitlisted');
 
   if v_is_superadmin then
     perform private.platform_audit(
@@ -177,11 +185,94 @@ begin
 end;
 $$;
 
+create or replace function public.staff_list_pending_event_payments(
+  p_venue_id uuid default null
+)
+returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_club uuid := private.current_club_id();
+  v_role public.user_role := null;
+begin
+  if auth.uid() is null or private.is_platform_superadmin() then
+    raise exception 'Club staff or admin access required' using errcode = '42501';
+  end if;
+  v_role := private.current_club_role(v_club);
+  if v_club is null or v_role is null or v_role not in ('staff'::public.user_role, 'admin'::public.user_role) then
+    raise exception 'Club staff or admin access required' using errcode = '42501';
+  end if;
+
+  return coalesce((
+    select jsonb_agg(item order by (item ->> 'confirm_by') asc nulls last, (item ->> 'payment_submitted_at') asc nulls last)
+    from (
+      select jsonb_build_object(
+        'kind', 'open_play',
+        'registration_id', r.id,
+        'event_id', op.id,
+        'event_title', op.title,
+        'venue_id', op.venue_id,
+        'starts_at', op.start_at,
+        'member_name', coalesce(m.full_name, 'Player'),
+        'member_code', coalesce(m.member_code, ''),
+        'fee_amount', r.fee_amount,
+        'platform_fee_php', r.platform_fee_php,
+        'payment_reference', r.payment_reference,
+        'payment_proof_path', p.id::text,
+        'payment_submitted_at', r.payment_submitted_at,
+        'confirm_by', r.confirm_by
+      ) as item
+      from public.open_play_registrations r
+      join public.open_plays op on op.id = r.open_play_id and op.club_id = r.club_id
+      join public.members m on m.id = r.member_id and m.club_id = r.club_id
+      left join public.event_payment_proofs p on p.open_play_registration_id = r.id
+      where r.club_id = v_club
+        and r.status = 'awaiting_confirmation'
+        and op.status <> 'cancelled'::public.open_play_status
+        and (p_venue_id is null or op.venue_id = p_venue_id)
+        and (v_role = 'admin'::public.user_role or private.can_operate_venue(v_club, op.venue_id))
+
+      union all
+
+      select jsonb_build_object(
+        'kind', 'tournament',
+        'registration_id', r.id,
+        'event_id', t.id,
+        'event_title', t.title,
+        'venue_id', t.venue_id,
+        'starts_at', t.scheduled_at,
+        'member_name', coalesce(m.full_name, 'Player') || coalesce(' & ' || m2.full_name, ''),
+        'member_code', coalesce(m.member_code, ''),
+        'fee_amount', r.fee_amount,
+        'platform_fee_php', r.platform_fee_php,
+        'payment_reference', r.payment_reference,
+        'payment_proof_path', p.id::text,
+        'payment_submitted_at', r.payment_submitted_at,
+        'confirm_by', r.confirm_by
+      ) as item
+      from public.club_tournament_registrations r
+      join public.club_tournaments t on t.id = r.tournament_id and t.club_id = r.club_id
+      join public.members m on m.id = r.member_id and m.club_id = r.club_id
+      left join public.members m2 on m2.id = r.partner_member_id and m2.club_id = r.club_id
+      left join public.event_payment_proofs p on p.tournament_registration_id = r.id
+      where r.club_id = v_club
+        and r.status = 'awaiting_confirmation'
+        and (p_venue_id is null or t.venue_id = p_venue_id)
+        and (v_role = 'admin'::public.user_role or t.venue_id is null or private.can_operate_venue(v_club, t.venue_id))
+    ) combined
+  ), '[]'::jsonb);
+end;
+$$;
+
 alter function public.club_manage_cancel_open_play(uuid) owner to postgres;
 alter function public.club_manage_delete_open_play(uuid) owner to postgres;
+alter function public.staff_list_pending_event_payments(uuid) owner to postgres;
 
 revoke all on function public.club_manage_cancel_open_play(uuid) from public, anon, service_role;
 grant execute on function public.club_manage_cancel_open_play(uuid) to authenticated;
 
 revoke all on function public.club_manage_delete_open_play(uuid) from public, anon, service_role;
 grant execute on function public.club_manage_delete_open_play(uuid) to authenticated;
+
+revoke all on function public.staff_list_pending_event_payments(uuid) from public, anon, service_role;
+grant execute on function public.staff_list_pending_event_payments(uuid) to authenticated;

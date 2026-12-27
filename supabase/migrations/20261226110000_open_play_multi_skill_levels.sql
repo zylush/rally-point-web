@@ -2,6 +2,20 @@
 -- and 'novice' option for member self-reported skill level.
 -- Preserves legacy public.skill_level enum and keeps open_plays.skill_level synced for backward compatibility.
 
+-- 0. Prerequisites
+do $$
+begin
+  if to_regclass('public.open_plays') is null
+     or to_regclass('public.open_play_series') is null
+     or to_regclass('public.open_play_managers') is null
+     or to_regprocedure('private.tidy_name(text)') is null
+     or to_regprocedure('private.club_manage_actor(uuid)') is null
+     or to_regprocedure('private.open_play_staff_registration_json(uuid)') is null then
+    raise exception 'Required prerequisites missing before 20261226110000_open_play_multi_skill_levels.sql';
+  end if;
+end;
+$$;
+
 -- 1. Columns, backfill, and check constraints
 alter table public.open_plays
   add column if not exists skill_levels text[] not null default array[]::text[],
@@ -60,7 +74,7 @@ returns table (
   skill_level_other text,
   legacy_skill_level public.skill_level
 )
-language plpgsql immutable set search_path = ''
+language plpgsql immutable security definer set search_path = ''
 as $$
 declare
   v_raw text[];

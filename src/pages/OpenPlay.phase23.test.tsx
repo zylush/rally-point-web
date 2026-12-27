@@ -369,6 +369,58 @@ describe('Phase 2 & 3 review fix UI checks', () => {
 
     await user.click(screen.getByRole('tab', { name: /Past & cancelled/i }))
     expect(await screen.findByRole('heading', { name: 'Saturday Booked Session' })).toBeInTheDocument()
+
+    // Re-cancelling is idempotent, cancels waitlisted spots, and hides awaiting payments from desk queue
+    const notifOp = demoStore.saveOpenPlay({
+      title: 'Notify Once Session',
+      start_at: new Date(Date.now() + 4 * 86400000).toISOString(),
+      end_at: new Date(Date.now() + 4 * 86400000 + 2 * 3600000).toISOString(),
+      capacity: 8,
+      fee: 150,
+      skill_level: 'all',
+    })
+    addMemberUser('wl_user', 'Waitlisted Player', 'wlplayer@brinely.info')
+    addMemberUser('pay_user', 'Pending Player', 'payplayer@brinely.info')
+    const db = load()
+    db.openPlayRegistrations ??= []
+    db.openPlayRegistrations.push(
+      {
+        id: 'reg_wl_cancel',
+        club_id: db.clubs[0].id,
+        open_play_id: notifOp.id,
+        member_id: 'm_wl_user',
+        status: 'waitlisted',
+        fee_amount: 150,
+        platform_fee_php: 0,
+        waitlist_position: 1,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: 'reg_pay_cancel',
+        club_id: db.clubs[0].id,
+        open_play_id: notifOp.id,
+        member_id: 'm_pay_user',
+        status: 'awaiting_confirmation',
+        fee_amount: 150,
+        platform_fee_php: 0,
+        payment_reference: 'REF-CANCEL-1',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    )
+    save(db)
+
+    expect(demoStore.listPendingEventPayments().some((p) => p.registration_id === 'reg_pay_cancel')).toBe(true)
+    demoStore.cancelOpenPlay(notifOp.id)
+    demoStore.cancelOpenPlay(notifOp.id)
+
+    const after = load()
+    expect(after.openPlayRegistrations?.find((r) => r.id === 'reg_wl_cancel')?.status).toBe('cancelled')
+    expect(
+      after.notifications.filter((n) => n.user_id === 'wl_user' && n.title === 'Open play cancelled'),
+    ).toHaveLength(1)
+    expect(demoStore.listPendingEventPayments().some((p) => p.registration_id === 'reg_pay_cancel')).toBe(false)
   })
 
   it('paginates OpenPlayManage with Upcoming / Past tabs and Show more button', async () => {

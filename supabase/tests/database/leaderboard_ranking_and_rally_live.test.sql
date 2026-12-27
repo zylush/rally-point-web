@@ -109,6 +109,7 @@ values
 
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"1f000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select set_config('request.headers', '{"x-club-id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}', true);
 
 select public.rally_start_or_update(:'op_id'::uuid, '{"mode":"fair_rotation","team_size":2,"scoring_target":11,"counts_for_rating":false}'::jsonb) as rs_json \gset
 

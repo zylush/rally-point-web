@@ -32,7 +32,7 @@ create or replace function private.point_ratio_value(
   p_against integer
 )
 returns numeric
-language sql immutable set search_path = ''
+language sql immutable security definer set search_path = ''
 as $$
   select case
     when coalesce(p_against, 0) > 0 then round(coalesce(p_for, 0)::numeric / p_against::numeric, 2)
@@ -45,7 +45,7 @@ create or replace function private.point_ratio_sort_key(
   p_against integer
 )
 returns numeric
-language sql immutable set search_path = ''
+language sql immutable security definer set search_path = ''
 as $$
   select case
     when coalesce(p_against, 0) > 0 then coalesce(p_for, 0)::numeric / p_against::numeric
@@ -287,6 +287,14 @@ begin
       live_scorer_id = auth.uid()
   where id = v_m.id;
 
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_live_start',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'match_id', v_m.id, 'scoring_mode', v_mode)
+    );
+  end if;
+
   return private.rally_payload(v_op.id, false);
 end;
 $$;
@@ -412,6 +420,14 @@ begin
       live_scorer_id = auth.uid()
   where id = v_m.id;
 
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_live_point',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'match_id', v_m.id, 'action', v_action)
+    );
+  end if;
+
   return private.rally_payload(v_op.id, false);
 end;
 $$;
@@ -460,6 +476,14 @@ begin
       live_scorer_id = auth.uid()
   where id = v_m.id;
 
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_live_undo',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'match_id', v_m.id)
+    );
+  end if;
+
   return private.rally_payload(v_op.id, false);
 end;
 $$;
@@ -497,6 +521,14 @@ begin
       live_updated_at = clock_timestamp(),
       live_scorer_id = auth.uid()
   where id = v_m.id;
+
+  if private.is_platform_superadmin() then
+    perform private.platform_audit(
+      'open_play.rally_live_reset',
+      v_op.club_id,
+      jsonb_build_object('open_play_id', v_op.id, 'match_id', v_m.id)
+    );
+  end if;
 
   return private.rally_payload(v_op.id, false);
 end;

@@ -1040,7 +1040,7 @@ export const openPlayOperations = {
       .filter((r) => r.club_id === clubId && r.status === 'awaiting_confirmation')
       .map((r) => {
         const op = db.openPlays.find((x) => x.id === r.open_play_id && x.club_id === clubId)
-        if (!op || (venueId && op.venue_id !== venueId) || !canSeeVenue(op.venue_id)) return null
+        if (!op || op.status === 'cancelled' || (venueId && op.venue_id !== venueId) || !canSeeVenue(op.venue_id)) return null
         const m = db.members.find((row) => row.id === r.member_id)
         return {
           kind: 'open_play' as const,
@@ -1489,6 +1489,9 @@ export const openPlayOperations = {
     if (!isSuper && clubRoleFor(db, userId, op.club_id) !== 'admin') {
       throw new Error('Club admin access required')
     }
+    if (op.status === 'cancelled') {
+      return { id: op.id, status: 'cancelled' }
+    }
     op.status = 'cancelled'
     op.is_published = false
     const notifiedUsers = new Set<string>()
@@ -1501,7 +1504,7 @@ export const openPlayOperations = {
           notifyMember(db, op.club_id, op.venue_id, member.id, 'Open play cancelled', `${op.title} has been cancelled by the club.`)
         }
       }
-      if (r.status === 'holding' || r.status === 'offered') {
+      if (r.status === 'holding' || r.status === 'offered' || r.status === 'waitlisted') {
         r.status = 'cancelled'
         r.hold_expires_at = null
         r.offer_expires_at = null

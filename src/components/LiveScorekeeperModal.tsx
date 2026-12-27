@@ -14,6 +14,7 @@ import type {
   TournamentMatch,
   TournamentMatchFormat,
 } from '../types'
+import { formatPickleballScoreCall } from '../types'
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message
@@ -59,7 +60,7 @@ export function LiveScorekeeperModal({
   onDetailChange: (updated: TournamentDetail) => Promise<void> | void
   onToast: (message: string) => void
 }) {
-  const [scoringMode, setScoringMode] = useState<LiveScoringMode>('rally')
+  const [scoringMode, setScoringMode] = useState<LiveScoringMode>('side_out')
   const [targetPoints, setTargetPoints] = useState<LiveTargetPoints>(11)
   const [winByTwo, setWinByTwo] = useState(true)
   const [firstServe, setFirstServe] = useState<MatchSide>('a')
@@ -78,7 +79,7 @@ export function LiveScorekeeperModal({
 
   useEffect(() => {
     if (!open || !matchId) return
-    setScoringMode(match?.live_scoring_mode ?? 'rally')
+    setScoringMode(match?.status === 'playing' ? (match.live_scoring_mode ?? 'side_out') : 'side_out')
     setTargetPoints((match?.live_target_points ?? 11) as LiveTargetPoints)
     setWinByTwo(match?.live_win_by_two ?? true)
     setFirstServe(match?.live_serving_side ?? 'a')
@@ -117,6 +118,8 @@ export function LiveScorekeeperModal({
   const completedSets = match.live_completed_sets ?? []
   const servingSide = match.live_serving_side ?? 'a'
   const serverNum = Number(match.live_server_number ?? (mode === 'side_out' && teamSize === 2 ? 2 : 1))
+  const showServerNum = mode === 'side_out' && teamSize === 2
+  const scoreCall = formatPickleballScoreCall(scoreA, scoreB, servingSide, (serverNum === 2 ? 2 : 1), showServerNum)
   const historyCount = Number(match.live_history_count ?? 0)
   const featured = Boolean(match.is_featured_on_tv)
 
@@ -179,6 +182,7 @@ export function LiveScorekeeperModal({
 
   async function handlePoint(action: LivePointAction) {
     if (!match || typeof api.recordLivePoint !== 'function') return
+    if (action !== 'end_set' && currentSetWon) return
     setConfirmReset(false)
     setConfirmFinish(false)
     await runAction(
@@ -238,13 +242,13 @@ export function LiveScorekeeperModal({
 
   const serveBadge = (side: MatchSide) => {
     if (servingSide !== side) return null
-    if (mode === 'side_out' && teamSize === 2) {
+    if (showServerNum) {
       return (
         <span
-          className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-full bg-emerald-600 px-2.5 text-subtitle font-black tabular-nums text-white"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-caption font-black tabular-nums text-white whitespace-nowrap"
           aria-label={`Serving · ${serverNum === 2 ? '2nd server' : '1st server'}`}
         >
-          {serverNum}
+          Server {serverNum}
         </span>
       )
     }
@@ -307,17 +311,17 @@ export function LiveScorekeeperModal({
                 <div className="segmented" role="group" aria-labelledby="live-mode-label">
                   <button
                     type="button"
-                    aria-pressed={scoringMode === 'rally'}
-                    onClick={() => setScoringMode('rally')}
-                  >
-                    Rally scoring
-                  </button>
-                  <button
-                    type="button"
                     aria-pressed={scoringMode === 'side_out'}
                     onClick={() => setScoringMode('side_out')}
                   >
                     Side-out (official)
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={scoringMode === 'rally'}
+                    onClick={() => setScoringMode('rally')}
+                  >
+                    Rally scoring
                   </button>
                 </div>
               </div>
@@ -406,6 +410,9 @@ export function LiveScorekeeperModal({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
+                  <span className="pill bg-brand-900 text-white font-black tabular-nums" aria-label={`Score call ${scoreCall}`}>
+                    Call: {scoreCall}
+                  </span>
                   <span className="pill bg-slate-100 text-ink font-semibold">
                     {mode === 'side_out' ? `Side-out to ${target}` : `Rally to ${target}`}
                     {useWinByTwo ? ' · Win by 2' : ''}
@@ -480,14 +487,14 @@ export function LiveScorekeeperModal({
                 </button>
               ) : thresholdReached ? (
                 <p className="notice notice-ok text-body font-semibold" role="status">
-                  Match threshold reached — tap Finish &amp; save match below.
+                  Match threshold reached — tap Finish &amp; save match below, or Undo point to adjust.
                 </p>
               ) : null}
 
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || currentSetWon}
                   aria-busy={busy === 'point-rally_a'}
                   onClick={() => void handlePoint('rally_a')}
                   className="btn-primary min-h-20 flex-col gap-0.5 px-3 py-3 text-center"
@@ -499,7 +506,7 @@ export function LiveScorekeeperModal({
 
                 <button
                   type="button"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || currentSetWon}
                   aria-busy={busy === 'point-rally_b'}
                   onClick={() => void handlePoint('rally_b')}
                   className="btn-primary min-h-20 flex-col gap-0.5 px-3 py-3 text-center"
@@ -523,7 +530,7 @@ export function LiveScorekeeperModal({
                 </button>
                 <button
                   type="button"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || currentSetWon}
                   aria-busy={busy === 'point-switch_serve'}
                   onClick={() => void handlePoint('switch_serve')}
                   className="btn-secondary"
@@ -534,7 +541,7 @@ export function LiveScorekeeperModal({
                   <>
                     <button
                       type="button"
-                      disabled={Boolean(busy)}
+                      disabled={Boolean(busy) || currentSetWon}
                       onClick={() => void handlePoint('point_a')}
                       className="btn-compact"
                     >
@@ -542,7 +549,7 @@ export function LiveScorekeeperModal({
                     </button>
                     <button
                       type="button"
-                      disabled={Boolean(busy)}
+                      disabled={Boolean(busy) || currentSetWon}
                       onClick={() => void handlePoint('point_b')}
                       className="btn-compact"
                     >

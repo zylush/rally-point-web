@@ -234,6 +234,13 @@ export function ScheduleBoard({
           : 'schedule'
     : 'schedule'
   const tvTournamentParam = tv ? searchParams.get('tournament') ?? '' : ''
+  const tvLiveLayout: 'standard' | 'wall' =
+    tv && tvView === 'live' && searchParams.get('layout') === 'wall' ? 'wall' : 'standard'
+  const tvWallTheme: 'night' | 'day' =
+    searchParams.get('theme') === 'day' ? 'day' : 'night'
+  const tvWallEvent = tv && tvView === 'live' ? searchParams.get('event') ?? '' : ''
+  const tvWallDivision = tv && tvView === 'live' ? searchParams.get('division') ?? '' : ''
+  const isBigScreenWall = tv && tvView === 'live' && tvLiveLayout === 'wall'
 
   const [lbPeriod, setLbPeriod] = useState<LeaderboardPeriod>('month')
   const [lbFormat, setLbFormat] = useState<LeaderboardFormatFilter>('all')
@@ -269,6 +276,10 @@ export function ScheduleBoard({
     nextVenue: string,
     nextView: 'schedule' | 'leaderboard' | 'tournament' | 'live',
     nextTournamentId?: string,
+    nextLayout?: 'standard' | 'wall',
+    nextTheme?: 'night' | 'day',
+    nextEvent?: string,
+    nextDivision?: string,
   ) {
     if (nextView === 'leaderboard' && !lbSnapshot) setLbLoading(true)
     if (nextView === 'tournament' && !trDetail) setTrLoading(true)
@@ -276,7 +287,19 @@ export function ScheduleBoard({
     const next: Record<string, string> = {}
     if (nextVenue) next.venue = nextVenue
     if (nextView === 'leaderboard') next.view = 'leaderboard'
-    if (nextView === 'live') next.view = 'live'
+    if (nextView === 'live') {
+      next.view = 'live'
+      const resolvedLayout = nextLayout ?? (tvView === 'live' ? tvLiveLayout : 'standard')
+      if (resolvedLayout === 'wall') {
+        next.layout = 'wall'
+        const resolvedTheme = nextTheme ?? tvWallTheme
+        if (resolvedTheme === 'day') next.theme = 'day'
+        const resolvedEvent = nextEvent !== undefined ? nextEvent : tvWallEvent
+        const resolvedDivision = nextDivision !== undefined ? nextDivision : tvWallDivision
+        if (resolvedEvent) next.event = resolvedEvent
+        if (resolvedDivision) next.division = resolvedDivision
+      }
+    }
     if (nextView === 'tournament') {
       next.view = 'tournament'
       const chosen = nextTournamentId ?? tvTournamentParam
@@ -635,6 +658,10 @@ export function ScheduleBoard({
           loading={liveLoading}
           error={liveError}
           onRetry={() => void reloadLiveScoreboard(false)}
+          layout="standard"
+          onLayoutChange={(next) => updateTvParams(tvVenueId, 'live', undefined, next)}
+          venues={venues}
+          club={club}
         />
       ) : tv && tvView === 'tournament' ? (
         trDetail || trLoading || trError ? (
@@ -789,6 +816,30 @@ export function ScheduleBoard({
       )}
     </div>
   )
+
+  if (isBigScreenWall) {
+    return (
+      <LiveScoreboardTvView
+        board={liveBoard}
+        loading={liveLoading}
+        error={liveError}
+        onRetry={() => void reloadLiveScoreboard(false)}
+        layout="wall"
+        onLayoutChange={(next) => updateTvParams(tvVenueId, 'live', undefined, next)}
+        wallTheme={tvWallTheme}
+        onWallThemeChange={(next) => updateTvParams(tvVenueId, 'live', undefined, 'wall', next)}
+        wallEvent={tvWallEvent}
+        onWallEventChange={(nextEvent) => updateTvParams(tvVenueId, 'live', undefined, 'wall', tvWallTheme, nextEvent, '')}
+        wallDivision={tvWallDivision}
+        onWallDivisionChange={(nextDivision) => updateTvParams(tvVenueId, 'live', undefined, 'wall', tvWallTheme, tvWallEvent, nextDivision)}
+        venues={venues}
+        wallVenueId={tvVenueId}
+        onWallVenueChange={(nextVenue) => updateTvParams(nextVenue, 'live', undefined, 'wall', tvWallTheme, '', '')}
+        club={club}
+        clockText={clock.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: APP_TIME_ZONE })}
+      />
+    )
+  }
 
   if (tv || !role) return body
 

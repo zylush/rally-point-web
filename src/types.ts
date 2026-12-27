@@ -1786,6 +1786,21 @@ export type LiveScoringMode = 'rally' | 'side_out'
 export type LiveTargetPoints = 11 | 15 | 21
 export type LivePointAction = 'rally_a' | 'rally_b' | 'point_a' | 'point_b' | 'switch_serve' | 'end_set'
 
+/** Official pickleball score announcement with serving team's score first (e.g. "1–0–2"). */
+export function formatPickleballScoreCall(
+  scoreA: number,
+  scoreB: number,
+  servingSide: MatchSide,
+  serverNumber: 1 | 2,
+  includeServerNumber: boolean,
+): string {
+  const servingScore = servingSide === 'b' ? scoreB : scoreA
+  const receivingScore = servingSide === 'b' ? scoreA : scoreB
+  return includeServerNumber
+    ? `${servingScore}–${receivingScore}–${serverNumber}`
+    : `${servingScore}–${receivingScore}`
+}
+
 export interface TournamentRegistration {
   id: string
   club_id: string
@@ -2212,6 +2227,7 @@ export interface PublicLiveScoreboardMatch {
   court_id?: string | null
   court_name?: string | null
   venue_id?: string | null
+  venue_name?: string | null
   team_a_name?: string | null
   team_b_name?: string | null
   team_a_seed?: number | null

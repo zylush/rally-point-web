@@ -47,7 +47,7 @@ import type {
   UpdateTournamentShareSettingsInput,
   UpsertTournamentTeamInput,
 } from '../../types'
-import { DEFAULT_WAITLIST_OFFER_MINUTES, EVENT_HOLD_MINUTES, fmtDateTime } from '../../types'
+import { computePointRatio, DEFAULT_WAITLIST_OFFER_MINUTES, EVENT_HOLD_MINUTES, fmtDateTime, pointRatioSortKey } from '../../types'
 import { getPlatformScopeClubId } from '../clubContext'
 import { activeClub, clubRoleFor } from './access'
 import { todayISO, uid } from './common'
@@ -774,27 +774,28 @@ function computeStandings(db: DemoDB, tournament: DemoTournament): LeaderboardEn
       || b.id.localeCompare(a.id),
     )
 
-  const stats = new Map<string, { wins: number; losses: number; diff: number; outcomes: boolean[] }>()
+  const stats = new Map<string, { wins: number; losses: number; pf: number; pa: number; diff: number; outcomes: boolean[] }>()
   for (const e of entries) {
-    stats.set(e.id, { wins: 0, losses: 0, diff: 0, outcomes: [] })
+    stats.set(e.id, { wins: 0, losses: 0, pf: 0, pa: 0, diff: 0, outcomes: [] })
   }
 
-  const record = (entryId: string, won: boolean, diff: number) => {
-    const cur = stats.get(entryId) ?? { wins: 0, losses: 0, diff: 0, outcomes: [] }
+  const record = (entryId: string, won: boolean, pf: number, pa: number) => {
+    const cur = stats.get(entryId) ?? { wins: 0, losses: 0, pf: 0, pa: 0, diff: 0, outcomes: [] }
     if (won) cur.wins += 1
     else cur.losses += 1
-    cur.diff += diff
+    cur.pf += pf
+    cur.pa += pa
+    cur.diff += pf - pa
     cur.outcomes.push(won)
     stats.set(entryId, cur)
   }
 
   for (const m of completed) {
     const ptsA = matchPointsForSide(m, 'a')
-    const diffA = ptsA.pf - ptsA.pa
     const aIds = m.team_a_entry_ids ?? []
     const bIds = m.team_b_entry_ids ?? []
-    for (const id of aIds) record(id, m.winner_side === 'a', diffA)
-    for (const id of bIds) record(id, m.winner_side === 'b', -diffA)
+    for (const id of aIds) record(id, m.winner_side === 'a', ptsA.pf, ptsA.pa)
+    for (const id of bIds) record(id, m.winner_side === 'b', ptsA.pa, ptsA.pf)
   }
 
   const rows: LeaderboardEntry[] = []
@@ -821,16 +822,19 @@ function computeStandings(db: DemoDB, tournament: DemoTournament): LeaderboardEn
       losses: stat.losses,
       games_played: gamesPlayed,
       win_pct: gamesPlayed === 0 ? 0 : Math.round((stat.wins * 100) / gamesPlayed),
+      points_for: stat.pf,
+      points_against: stat.pa,
       score_diff: stat.diff,
+      point_ratio: computePointRatio(stat.pf, stat.pa),
       streak,
     })
   }
 
   rows.sort((a, b) =>
-    b.points - a.points
-    || b.wins - a.wins
-    || (b.wins / Math.max(b.games_played, 1)) - (a.wins / Math.max(a.games_played, 1))
+    b.wins - a.wins
     || b.score_diff - a.score_diff
+    || pointRatioSortKey(b.points_for ?? 0, b.points_against ?? 0) - pointRatioSortKey(a.points_for ?? 0, a.points_against ?? 0)
+    || (b.points_for ?? 0) - (a.points_for ?? 0)
     || b.games_played - a.games_played
     || a.full_name.toLowerCase().localeCompare(b.full_name.toLowerCase())
     || (a.entry_id ?? a.member_id).localeCompare(b.entry_id ?? b.member_id),
@@ -873,7 +877,6 @@ function computeTeamStandings(
     gamesPlayed: number
     pf: number
     pa: number
-    h2hVs: Map<string, number>
   }
 
   const accums = new Map<string, TeamAccum>()
@@ -886,7 +889,6 @@ function computeTeamStandings(
       gamesPlayed: 0,
       pf: 0,
       pa: 0,
-      h2hVs: new Map(),
     })
   }
 
@@ -905,50 +907,27 @@ function computeTeamStandings(
     const ptsA = matchPointsForSide(m, 'a')
     if (accA) {
       accA.gamesPlayed += 1
-      if (m.winner_side === 'a') {
-        accA.wins += 1
-        accA.h2hVs.set(m.team_b_id, (accA.h2hVs.get(m.team_b_id) ?? 0) + 1)
-      } else {
-        accA.losses += 1
-        accA.h2hVs.set(m.team_b_id, (accA.h2hVs.get(m.team_b_id) ?? 0) - 1)
-      }
+      if (m.winner_side === 'a') accA.wins += 1
+      else accA.losses += 1
       accA.pf += ptsA.pf
       accA.pa += ptsA.pa
     }
     if (accB) {
       accB.gamesPlayed += 1
-      if (m.winner_side === 'b') {
-        accB.wins += 1
-        accB.h2hVs.set(m.team_a_id, (accB.h2hVs.get(m.team_a_id) ?? 0) + 1)
-      } else {
-        accB.losses += 1
-        accB.h2hVs.set(m.team_a_id, (accB.h2hVs.get(m.team_a_id) ?? 0) - 1)
-      }
+      if (m.winner_side === 'b') accB.wins += 1
+      else accB.losses += 1
       accB.pf += ptsA.pa
       accB.pa += ptsA.pf
     }
   }
 
   const list = [...accums.values()]
-  const winCounts = new Map<number, string[]>()
-  for (const acc of list) {
-    const bucket = winCounts.get(acc.wins) ?? []
-    bucket.push(acc.team.id)
-    winCounts.set(acc.wins, bucket)
-  }
-
-  const h2hEdge = (acc: TeamAccum): number => {
-    const tied = winCounts.get(acc.wins)
-    if (!tied || tied.length !== 2) return 0
-    const oppId = tied[0] === acc.team.id ? tied[1] : tied[0]
-    return acc.h2hVs.get(oppId) ?? 0
-  }
 
   list.sort((a, b) =>
     Number(Boolean(a.team.is_withdrawn)) - Number(Boolean(b.team.is_withdrawn))
     || b.wins - a.wins
-    || h2hEdge(b) - h2hEdge(a)
     || (b.pf - b.pa) - (a.pf - a.pa)
+    || pointRatioSortKey(b.pf, b.pa) - pointRatioSortKey(a.pf, a.pa)
     || b.pf - a.pf
     || a.team.seed - b.team.seed
     || a.team.id.localeCompare(b.team.id),
@@ -976,6 +955,7 @@ function computeTeamStandings(
       points_for: acc.pf,
       points_against: acc.pa,
       score_diff: acc.pf - acc.pa,
+      point_ratio: computePointRatio(acc.pf, acc.pa),
       points: acc.wins * 3 + acc.losses,
       players,
     }

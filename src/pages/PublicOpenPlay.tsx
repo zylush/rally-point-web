@@ -28,15 +28,8 @@ import { directionsUrl, placeLine } from '../lib/maps'
 import { memberPhotoUrl } from '../lib/photos'
 import { openPlayShareUrl } from '../lib/shareLink'
 import LoginPage from './LoginPage'
-import type { PublicOpenPlayDetail, SkillLevel } from '../types'
-import { fmtDateTime, fmtDateTimeRange, peso, timeLeftLabel } from '../types'
-
-const LEVELS: Record<SkillLevel, string> = {
-  all: 'All levels',
-  beginner: 'Beginner',
-  intermediate: 'Intermediate',
-  advanced: 'Advanced',
-}
+import type { PublicOpenPlayDetail } from '../types'
+import { fmtDateTime, fmtDateTimeRange, formatOpenPlaySkillLevels, peso, timeLeftLabel } from '../types'
 
 const POLL_MS = 15000
 
@@ -302,7 +295,7 @@ export function PublicOpenPlayPage() {
                 {session.eligibility === 'members_only' ? 'Club members only' : 'Open to everyone'}
               </span>
               <span className="pill bg-slate-100 text-ink">
-                {LEVELS[session.skill_level] ?? session.skill_level}
+                {formatOpenPlaySkillLevels(session)}
               </span>
             </div>
             <ShareLinkButton

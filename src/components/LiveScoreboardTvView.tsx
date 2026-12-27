@@ -15,11 +15,27 @@ function teamDisplay(players: LeaderboardPlayerSummary[], fallbackName?: string 
   return fallbackName?.trim() || 'Team'
 }
 
-function serveText(match: PublicLiveScoreboardMatch, side: MatchSide): string | null {
+function renderServerBadge(match: PublicLiveScoreboardMatch, side: MatchSide, large = false) {
   if (match.live_serving_side !== side) return null
-  return match.live_scoring_mode === 'side_out' && match.team_size === 2
-    ? `Serving · #${match.live_server_number}`
-    : 'Serving'
+  const isSideOutDoubles = match.live_scoring_mode === 'side_out' && match.team_size === 2
+  if (isSideOutDoubles) {
+    const serverNum = match.live_server_number === 2 ? 2 : 1
+    return (
+      <span
+        className={`inline-flex items-center justify-center rounded-full bg-emerald-400 font-black tabular-nums text-emerald-950 ${
+          large ? 'min-h-9 min-w-9 px-3 text-title' : 'min-h-7 min-w-7 px-2 text-body'
+        }`}
+        aria-label={`Serving · ${serverNum === 2 ? '2nd server' : '1st server'}`}
+      >
+        {serverNum}
+      </span>
+    )
+  }
+  return (
+    <span className="pill bg-emerald-500 text-emerald-950 font-bold">
+      Serving
+    </span>
+  )
 }
 
 function scoringRuleLabel(match: PublicLiveScoreboardMatch): string {
@@ -30,8 +46,8 @@ function scoringRuleLabel(match: PublicLiveScoreboardMatch): string {
 function LiveCourtCard({ match }: { match: PublicLiveScoreboardMatch }) {
   const teamA = teamDisplay(match.team_a_players, match.team_a_name)
   const teamB = teamDisplay(match.team_b_players, match.team_b_name)
-  const serveA = serveText(match, 'a')
-  const serveB = serveText(match, 'b')
+  const serveBadgeA = renderServerBadge(match, 'a')
+  const serveBadgeB = renderServerBadge(match, 'b')
 
   return (
     <article className="rounded-2xl border border-emerald-500/40 bg-slate-900 p-4 space-y-3 text-white">
@@ -57,23 +73,23 @@ function LiveCourtCard({ match }: { match: PublicLiveScoreboardMatch }) {
 
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/70 px-3 py-2.5">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="text-subtitle font-bold text-white truncate">{teamA}</p>
-            {serveA ? <span className="text-caption font-semibold text-emerald-400">{serveA}</span> : null}
+          <p className="min-w-0 flex-1 text-subtitle font-bold text-white truncate">{teamA}</p>
+          <div className="flex shrink-0 flex-col items-center gap-1 min-w-12">
+            <span className="text-3xl sm:text-4xl font-black tabular-nums leading-none text-white">
+              {match.live_score_a}
+            </span>
+            {serveBadgeA}
           </div>
-          <span className="text-3xl sm:text-4xl font-black tabular-nums text-white shrink-0">
-            {match.live_score_a}
-          </span>
         </div>
 
         <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/70 px-3 py-2.5">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="text-subtitle font-bold text-white truncate">{teamB}</p>
-            {serveB ? <span className="text-caption font-semibold text-emerald-400">{serveB}</span> : null}
+          <p className="min-w-0 flex-1 text-subtitle font-bold text-white truncate">{teamB}</p>
+          <div className="flex shrink-0 flex-col items-center gap-1 min-w-12">
+            <span className="text-3xl sm:text-4xl font-black tabular-nums leading-none text-white">
+              {match.live_score_b}
+            </span>
+            {serveBadgeB}
           </div>
-          <span className="text-3xl sm:text-4xl font-black tabular-nums text-white shrink-0">
-            {match.live_score_b}
-          </span>
         </div>
       </div>
 
@@ -166,35 +182,27 @@ export function LiveScoreboardTvView({
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="flex items-center justify-between gap-4 rounded-2xl bg-slate-950/80 p-4 border border-slate-800">
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-title sm:text-heading-2 font-extrabold text-white break-words">
-                  {teamDisplay(featured.team_a_players, featured.team_a_name)}
-                </p>
-                {serveText(featured, 'a') ? (
-                  <span className="pill bg-emerald-500 text-emerald-950 font-bold">
-                    {serveText(featured, 'a')}
-                  </span>
-                ) : null}
+              <p className="min-w-0 flex-1 text-title sm:text-heading-2 font-extrabold text-white break-words">
+                {teamDisplay(featured.team_a_players, featured.team_a_name)}
+              </p>
+              <div className="flex shrink-0 flex-col items-center gap-1.5 min-w-16">
+                <span className="text-5xl sm:text-7xl font-black tabular-nums leading-none text-white">
+                  {featured.live_score_a}
+                </span>
+                {renderServerBadge(featured, 'a', true)}
               </div>
-              <span className="text-5xl sm:text-7xl font-black tabular-nums text-white shrink-0">
-                {featured.live_score_a}
-              </span>
             </div>
 
             <div className="flex items-center justify-between gap-4 rounded-2xl bg-slate-950/80 p-4 border border-slate-800">
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-title sm:text-heading-2 font-extrabold text-white break-words">
-                  {teamDisplay(featured.team_b_players, featured.team_b_name)}
-                </p>
-                {serveText(featured, 'b') ? (
-                  <span className="pill bg-emerald-500 text-emerald-950 font-bold">
-                    {serveText(featured, 'b')}
-                  </span>
-                ) : null}
+              <p className="min-w-0 flex-1 text-title sm:text-heading-2 font-extrabold text-white break-words">
+                {teamDisplay(featured.team_b_players, featured.team_b_name)}
+              </p>
+              <div className="flex shrink-0 flex-col items-center gap-1.5 min-w-16">
+                <span className="text-5xl sm:text-7xl font-black tabular-nums leading-none text-white">
+                  {featured.live_score_b}
+                </span>
+                {renderServerBadge(featured, 'b', true)}
               </div>
-              <span className="text-5xl sm:text-7xl font-black tabular-nums text-white shrink-0">
-                {featured.live_score_b}
-              </span>
             </div>
           </div>
 

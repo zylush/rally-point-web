@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Award, Ban, ChevronRight, Flame, Trophy, X } from 'lucide-react'
 import { MemberAvatar } from './MemberIdentity'
 import { LoadingShapes, SkeletonBlock, SkeletonCard, SkeletonLine, SkeletonRows } from './Skeleton'
+import { StandingsTable } from './StandingsTable'
 import { stagger } from '../lib/motion'
 import { useModalDialog } from '../lib/useModalDialog'
 import type {
@@ -14,7 +15,7 @@ import type {
   LeaderboardPeriod,
   LeaderboardPlayerSummary,
 } from '../types'
-import { fmtDateTime } from '../types'
+import { fmtDateTime, formatPointRatio } from '../types'
 
 export interface LeaderboardViewProps {
   snapshot: ClubLeaderboardSnapshot | null
@@ -57,9 +58,12 @@ function signed(value: number) {
   return value > 0 ? `+${value}` : String(value)
 }
 
-/** One player's row in a standings list: rank, photo, name with the record under it, and points on the right. */
+/** One player's row in a compact standings list: rank, photo, name with W–L, Scored/Allowed, Diff & Ratio. */
 export function StandingDetails({ entry, isMe = false, dark = false }: { entry: LeaderboardEntry; isMe?: boolean; dark?: boolean }) {
   const streak = streakLabel(entry.streak)
+  const pf = entry.points_for ?? 0
+  const pa = entry.points_against ?? 0
+  const ratio = formatPointRatio(pf, pa, entry.point_ratio)
   return (
     <>
       <span className={`play-rank ${rankBadgeClass(entry.rank, dark)}`}>#{entry.rank}</span>
@@ -72,12 +76,12 @@ export function StandingDetails({ entry, isMe = false, dark = false }: { entry: 
           {isMe ? <span className={`pill ${dark ? 'bg-brand-500 text-white' : 'pill-brand'}`}>You</span> : null}
         </span>
         <span className={`flex flex-wrap gap-x-2 text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
-          <span>{entry.wins}W–{entry.losses}L · {entry.win_pct}% · Diff&nbsp;{signed(entry.score_diff)}</span>
+          <span>{entry.wins}W–{entry.losses}L · {pf}–{pa} · Diff&nbsp;{signed(entry.score_diff)} · Ratio&nbsp;{ratio}</span>
           {streak ? <span className={entry.streak > 0 ? (dark ? 'text-emerald-300' : 'text-ok') : ''}>{streak}</span> : null}
         </span>
       </span>
       <span className={`shrink-0 text-right text-subtitle font-bold tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
-        {entry.points} pts
+        {ratio}
       </span>
     </>
   )
@@ -88,6 +92,7 @@ export function MatchTeamRow({
   name,
   seed,
   score,
+  serverBadge,
   won = false,
   waiting = false,
   voided = false,
@@ -96,6 +101,7 @@ export function MatchTeamRow({
   name: string
   seed?: number | null
   score?: number | null
+  serverBadge?: ReactNode
   won?: boolean
   /** No players yet: waiting on a winner, or a bye. */
   waiting?: boolean
@@ -111,7 +117,14 @@ export function MatchTeamRow({
       </p>
       {won ? <span className={`pill shrink-0 ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Winner</span> : null}
       {score != null ? (
-        <span className={`play-score ${won ? 'font-bold' : 'font-medium'}`}>{score}</span>
+        serverBadge ? (
+          <div className="flex shrink-0 flex-col items-end gap-0.5">
+            <span className={`play-score ${won ? 'font-bold' : 'font-medium'}`}>{score}</span>
+            {serverBadge}
+          </div>
+        ) : (
+          <span className={`play-score ${won ? 'font-bold' : 'font-medium'}`}>{score}</span>
+        )
       ) : null}
     </div>
   )
@@ -287,7 +300,7 @@ function PlayerMatchesDialog({
                 <p className="text-body text-muted">Goes by {entry.nickname}</p>
               ) : null}
               <p className="text-body text-muted">
-                Rank #{entry.rank} · {entry.points} pts · {entry.wins}W–{entry.losses}L ({entry.win_pct}%)
+                Rank #{entry.rank} · {entry.wins}W–{entry.losses}L · Ratio {formatPointRatio(entry.points_for ?? 0, entry.points_against ?? 0, entry.point_ratio)}
               </p>
             </div>
           </div>
@@ -303,19 +316,29 @@ function PlayerMatchesDialog({
         </div>
 
         <div className="overflow-y-auto p-4 space-y-3">
-          <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="grid grid-cols-3 gap-2 text-center sm:grid-cols-5">
             <div className="rounded-xl border border-line bg-slate-50 p-2.5">
-              <p className="text-caption text-slate-500">Points</p>
-              <p className="text-title font-bold text-ink tabular-nums">{entry.points}</p>
+              <p className="text-caption text-slate-500">Wins–Losses</p>
+              <p className="text-subtitle font-bold text-ink tabular-nums">{entry.wins}–{entry.losses}</p>
             </div>
             <div className="rounded-xl border border-line bg-slate-50 p-2.5">
-              <p className="text-caption text-slate-500">Record</p>
-              <p className="text-title font-bold text-ink tabular-nums">{entry.wins}–{entry.losses}</p>
+              <p className="text-caption text-slate-500">Scored</p>
+              <p className="text-subtitle font-bold text-ink tabular-nums">{entry.points_for ?? 0}</p>
             </div>
             <div className="rounded-xl border border-line bg-slate-50 p-2.5">
-              <p className="text-caption text-slate-500">Point diff</p>
-              <p className="text-title font-bold text-ink tabular-nums">
-                {entry.score_diff >= 0 ? `+${entry.score_diff}` : entry.score_diff}
+              <p className="text-caption text-slate-500">Allowed</p>
+              <p className="text-subtitle font-bold text-ink tabular-nums">{entry.points_against ?? 0}</p>
+            </div>
+            <div className="rounded-xl border border-line bg-slate-50 p-2.5">
+              <p className="text-caption text-slate-500">Diff</p>
+              <p className="text-subtitle font-bold text-ink tabular-nums">
+                {signed(entry.score_diff)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-line bg-slate-50 p-2.5">
+              <p className="text-caption text-slate-500">Ratio</p>
+              <p className="text-subtitle font-bold text-brand-800 tabular-nums">
+                {formatPointRatio(entry.points_for ?? 0, entry.points_against ?? 0, entry.point_ratio)}
               </p>
             </div>
           </div>
@@ -547,12 +570,12 @@ export function LeaderboardView({
                     <p className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>{entry.full_name}</p>
                   ) : null}
                   <p className={`text-body font-semibold mt-0.5 tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
-                    {entry.points} pts
+                    {entry.wins}W–{entry.losses}L · Ratio {formatPointRatio(entry.points_for ?? 0, entry.points_against ?? 0, entry.point_ratio)}
                   </p>
                 </div>
               </div>
               <p className={`text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
-                {entry.wins}W–{entry.losses}L · {entry.win_pct}% win · Diff {signed(entry.score_diff)}
+                Scored {entry.points_for ?? 0} · Allowed {entry.points_against ?? 0} · Diff {signed(entry.score_diff)}
               </p>
             </button>
           )
@@ -568,27 +591,52 @@ export function LeaderboardView({
             {snapshot?.total_matches ?? 0} {snapshot?.total_matches === 1 ? 'match' : 'matches'}
           </span>
         </div>
-        <div className={dark ? 'divide-y divide-slate-800' : 'divide-y divide-line'}>
-          {entries.map((entry) => {
+        <StandingsTable
+          tone={dark ? 'dark' : 'light'}
+          entityHeader="Player"
+          caption="Club player rankings"
+          rows={entries.map((entry) => {
             const isMe = snapshot?.my_member_id != null && entry.member_id === snapshot.my_member_id
-            return (
-              <button
-                key={entry.member_id}
-                type="button"
-                onClick={() => void openPlayer(entry)}
-                className={`control-feedback play-standing w-full text-left ${
-                  isMe ? (dark ? 'bg-slate-800/80' : 'bg-brand-50') : ''
-                }`}
-              >
-                <StandingDetails entry={entry} isMe={isMe} dark={dark} />
-              </button>
-            )
+            const streak = streakLabel(entry.streak)
+            return {
+              key: entry.member_id,
+              rank: entry.rank,
+              wins: entry.wins,
+              losses: entry.losses,
+              pointsFor: entry.points_for ?? 0,
+              pointsAgainst: entry.points_against ?? 0,
+              scoreDiff: entry.score_diff,
+              pointRatio: entry.point_ratio,
+              highlighted: isMe,
+              onSelect: dark ? undefined : () => void openPlayer(entry),
+              selectLabel: `View match history for ${playerLabel(entry)}`,
+              label: (
+                <>
+                  <span className="play-avatar shrink-0">
+                    <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="sm" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-x-1.5">
+                      <span className={`text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>
+                        {playerLabel(entry)}
+                      </span>
+                      {isMe ? <span className={`pill ${dark ? 'bg-brand-500 text-white' : 'pill-brand'}`}>You</span> : null}
+                    </span>
+                    {streak ? (
+                      <span className={`block text-caption tabular-nums ${entry.streak > 0 ? (dark ? 'text-emerald-300' : 'text-ok') : (dark ? 'text-slate-300' : 'text-muted')}`}>
+                        {streak}
+                      </span>
+                    ) : null}
+                  </span>
+                </>
+              ),
+            }
           })}
-        </div>
+        />
       </section>
 
       <p className={`text-body px-1 ${dark ? 'text-slate-300' : 'text-muted'}`}>
-        3 points for a win, 1 point for a loss. Ties are decided by wins, then win %, score difference and games played.
+        Ranked by overall wins. Ties are decided by points difference, then points ratio (points scored ÷ points allowed).
       </p>
     </div>
   )

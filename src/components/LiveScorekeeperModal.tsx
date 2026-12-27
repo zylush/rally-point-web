@@ -238,10 +238,19 @@ export function LiveScorekeeperModal({
 
   const serveBadge = (side: MatchSide) => {
     if (servingSide !== side) return null
-    const text = mode === 'side_out' && teamSize === 2 ? `Serving · #${serverNum}` : 'Serving'
+    if (mode === 'side_out' && teamSize === 2) {
+      return (
+        <span
+          className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-full bg-emerald-600 px-2.5 text-subtitle font-black tabular-nums text-white"
+          aria-label={`Serving · ${serverNum === 2 ? '2nd server' : '1st server'}`}
+        >
+          {serverNum}
+        </span>
+      )
+    }
     return (
       <span className="pill pill-ok text-caption font-bold">
-        {text}
+        Serving
       </span>
     )
   }

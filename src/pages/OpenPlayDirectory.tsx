@@ -9,15 +9,17 @@ import { LoadingShapes, SkeletonBlock, SkeletonCard, SkeletonLine } from '../com
 import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
 import { memberPhotoUrl } from '../lib/photos'
-import type { PublicOpenPlayListing, PublicOpenPlayRosterPlayer, SkillLevel } from '../types'
-import { fmtDateTimeRange, peso, ymdLocal } from '../types'
+import type { PublicOpenPlayListing, PublicOpenPlayRosterPlayer } from '../types'
+import { fmtDateTimeRange, formatOpenPlaySkillLevels, openPlayMatchesSkillFilter, peso, ymdLocal } from '../types'
 
-const LEVELS: Record<SkillLevel, string> = {
-  all: 'All levels',
-  beginner: 'Beginner',
-  intermediate: 'Intermediate',
-  advanced: 'Advanced',
-}
+const SKILL_FILTER_OPTIONS = [
+  { value: 'all', label: 'All levels' },
+  { value: 'beginner', label: 'Beginners' },
+  { value: 'novice', label: 'Novice' },
+  { value: 'intermediate', label: 'Intermediate' },
+  { value: 'advanced', label: 'Advanced' },
+  { value: 'other', label: 'Others' },
+]
 
 const PRICE_OPTIONS = [
   { value: '', label: 'Any price' },
@@ -116,7 +118,7 @@ export function OpenPlayDirectoryPage() {
   const query = searchParams.get('q') ?? ''
   const city = searchParams.get('city') ?? ''
   const datePreset = searchParams.get('date') ?? '' // '', 'today', 'tomorrow', 'week', or YYYY-MM-DD
-  const skill = (searchParams.get('skill') ?? '') as '' | SkillLevel
+  const skill = searchParams.get('skill') ?? ''
   const price = searchParams.get('price') ?? ''
   const openOnly = searchParams.get('open') === '1'
   const clubSlug = searchParams.get('club') ?? ''
@@ -186,7 +188,7 @@ export function OpenPlayDirectoryPage() {
       const s = item.session
       if (clubSlug && item.club.slug.toLowerCase() !== clubSlug.toLowerCase()) return false
       if (city && (item.venue?.city ?? '').trim().toLowerCase() !== city.trim().toLowerCase()) return false
-      if (skill && s.skill_level !== skill) return false
+      if (skill && !openPlayMatchesSkillFilter(s, skill)) return false
 
       const totalFee = Number(s.total_fee ?? Number(s.fee ?? 0) + Number(s.platform_fee_php ?? 0))
       if (price === 'free' && totalFee > 0) return false
@@ -203,7 +205,15 @@ export function OpenPlayDirectoryPage() {
       if (openOnly && !isOpen) return false
 
       if (q) {
-        const hay = [s.title, item.club.name, item.venue?.name, item.venue?.city, s.notes]
+        const hay = [
+          s.title,
+          item.club.name,
+          item.venue?.name,
+          item.venue?.city,
+          s.notes,
+          s.skill_level_other,
+          formatOpenPlaySkillLevels(s),
+        ]
           .filter(Boolean)
           .join(' ')
           .toLowerCase()
@@ -304,8 +314,8 @@ export function OpenPlayDirectoryPage() {
               onChange={(e) => setParam('skill', e.target.value)}
             >
               <option value="">Any level</option>
-              {Object.entries(LEVELS).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
+              {SKILL_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
           </div>
@@ -423,7 +433,7 @@ export function OpenPlayDirectoryPage() {
                       {!signupOpen ? 'Closed' : isFull ? 'Full · Waitlist' : `${spotsLeft} left`}
                     </span>
                     <span className="pill bg-slate-100 text-ink">
-                      {LEVELS[s.skill_level] ?? s.skill_level}
+                      {formatOpenPlaySkillLevels(s)}
                     </span>
                     {s.eligibility === 'members_only' ? (
                       <span className="pill bg-slate-100 text-ink">Members only</span>

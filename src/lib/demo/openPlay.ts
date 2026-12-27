@@ -8,6 +8,7 @@ import type {
   OpenPlayRegistration,
   OpenPlayRosterVisibility,
   OpenPlaySession,
+  OpenPlaySkillLevelOption,
   OpenPlaySignup,
   PendingEventPayment,
   PublicOpenPlayDetail,
@@ -18,7 +19,42 @@ import type {
   SkillLevel,
   Venue,
 } from '../../types'
-import { DEFAULT_WAITLIST_OFFER_MINUTES, EVENT_HOLD_MINUTES, fmtDateTime } from '../../types'
+import {
+  DEFAULT_WAITLIST_OFFER_MINUTES,
+  EVENT_HOLD_MINUTES,
+  fmtDateTime,
+  legacySkillLevelFromSelections,
+  openPlayMatchesSkillFilter,
+  resolveOpenPlaySkillLevels,
+} from '../../types'
+
+function normalizeSkillSelection(input: {
+  skill_level?: SkillLevel
+  skill_levels?: OpenPlaySkillLevelOption[]
+  skill_level_other?: string | null
+}): {
+  skill_level: SkillLevel
+  skill_levels: OpenPlaySkillLevelOption[]
+  skill_level_other: string | null
+} {
+  const levels = resolveOpenPlaySkillLevels({
+    skill_level: input.skill_level ?? 'all',
+    skill_levels: input.skill_levels,
+  })
+  const hasOther = levels.includes('other')
+  const trimmedOther = (input.skill_level_other ?? '').trim()
+  if (hasOther && !trimmedOther) {
+    throw new Error('Please specify the other skill level')
+  }
+  if (hasOther && trimmedOther.length > 60) {
+    throw new Error('Other skill level is limited to 60 characters')
+  }
+  return {
+    skill_level: legacySkillLevelFromSelections(levels),
+    skill_levels: levels,
+    skill_level_other: hasOther ? trimmedOther : null,
+  }
+}
 import { activeClubBySlug, activeClubId, clubRoleFor, isPlatformSuperadmin } from './access'
 import { tidyName } from './account'
 import { todayISO, uid } from './common'
@@ -369,6 +405,8 @@ function buildPublicOpenPlayPayload(db: DemoDB, clubId: string, op: OpenPlaySess
       platform_fee_php: plat,
       total_fee: totalFee,
       skill_level: op.skill_level,
+      skill_levels: resolveOpenPlaySkillLevels(op),
+      skill_level_other: op.skill_level_other ?? null,
       status: op.status === 'open' && occupied >= op.capacity ? 'full' : op.status,
       notes: op.notes ?? null,
       is_published: op.is_published ?? true,
@@ -422,6 +460,8 @@ function hydrateStaffOpenPlay(db: DemoDB, op: OpenPlaySession): OpenPlaySession 
   const occupied = openPlayOccupiedCount(db, op.id)
   return {
     ...op,
+    skill_levels: resolveOpenPlaySkillLevels(op),
+    skill_level_other: op.skill_level_other ?? null,
     club_slug: club?.slug,
     is_published: op.is_published ?? true,
     eligibility: op.eligibility ?? 'everyone',
@@ -473,7 +513,7 @@ export const openPlayOperations = {
       const venueRow = op.venue_id ? db.venues.find((v) => v.club_id === club.id && v.id === op.venue_id) : undefined
       const resolvedCity = venueRow?.city ?? acct.city ?? null
       if (cityFilter && (resolvedCity ?? '').trim().toLowerCase() !== cityFilter) continue
-      if (skillFilter && op.skill_level.toLowerCase() !== skillFilter) continue
+      if (skillFilter && !openPlayMatchesSkillFilter(op, skillFilter)) continue
 
       const startYmd = manilaTodayYmd(new Date(op.start_at))
       if (dateFrom && startYmd < dateFrom) continue
@@ -523,6 +563,8 @@ export const openPlayOperations = {
           platform_fee_php: Math.max(0, Number(op.platform_fee_php ?? 0)),
           total_fee: totalFee,
           skill_level: op.skill_level,
+          skill_levels: resolveOpenPlaySkillLevels(op),
+          skill_level_other: op.skill_level_other ?? null,
           status: op.status === 'open' && occupied >= op.capacity ? 'full' : op.status,
           notes: op.notes ?? null,
           is_published: op.is_published ?? true,
@@ -635,6 +677,7 @@ export const openPlayOperations = {
     if (input.signup_deadline && new Date(input.signup_deadline).getTime() > new Date(input.end_at).getTime()) {
       throw new Error('Sign-up deadline must be before the session ends')
     }
+    const normalizedSkill = normalizeSkillSelection(input)
     const court = input.court_id
       ? db.courts.find((c) => c.id === input.court_id && c.club_id === clubId)
       : undefined
@@ -658,7 +701,9 @@ export const openPlayOperations = {
       existing.end_at = input.end_at
       existing.capacity = input.capacity
       existing.fee = input.fee
-      existing.skill_level = input.skill_level
+      existing.skill_level = normalizedSkill.skill_level
+      existing.skill_levels = normalizedSkill.skill_levels
+      existing.skill_level_other = normalizedSkill.skill_level_other
       existing.notes = notes
       existing.is_published = input.is_published ?? true
       existing.signup_deadline = input.signup_deadline ?? null
@@ -693,7 +738,9 @@ export const openPlayOperations = {
       end_at: input.end_at,
       capacity: input.capacity,
       fee: input.fee,
-      skill_level: input.skill_level,
+      skill_level: normalizedSkill.skill_level,
+      skill_levels: normalizedSkill.skill_levels,
+      skill_level_other: normalizedSkill.skill_level_other,
       status: 'open',
       notes,
       is_published: input.is_published ?? true,
@@ -993,7 +1040,7 @@ export const openPlayOperations = {
       .filter((r) => r.club_id === clubId && r.status === 'awaiting_confirmation')
       .map((r) => {
         const op = db.openPlays.find((x) => x.id === r.open_play_id && x.club_id === clubId)
-        if (!op || (venueId && op.venue_id !== venueId) || !canSeeVenue(op.venue_id)) return null
+        if (!op || op.status === 'cancelled' || (venueId && op.venue_id !== venueId) || !canSeeVenue(op.venue_id)) return null
         const m = db.members.find((row) => row.id === r.member_id)
         return {
           kind: 'open_play' as const,
@@ -1057,6 +1104,8 @@ export const openPlayOperations = {
     capacity: number
     fee: number
     skill_level: SkillLevel
+    skill_levels?: OpenPlaySkillLevelOption[]
+    skill_level_other?: string | null
     notes?: string | null
     is_published?: boolean
     signup_deadline?: string | null
@@ -1071,6 +1120,7 @@ export const openPlayOperations = {
       ? db.courts.find((candidate) => candidate.id === input.court_id && candidate.club_id === clubId)
       : undefined
     if (input.court_id && !court) throw new Error('Court not found')
+    const normalizedSkill = normalizeSkillSelection(input)
     const op: OpenPlaySession = {
       id: uid('op'),
       club_id: court?.club_id ?? clubId,
@@ -1081,7 +1131,9 @@ export const openPlayOperations = {
       end_at: input.end_at,
       capacity: input.capacity,
       fee: input.fee,
-      skill_level: input.skill_level,
+      skill_level: normalizedSkill.skill_level,
+      skill_levels: normalizedSkill.skill_levels,
+      skill_level_other: normalizedSkill.skill_level_other,
       status: 'open',
       notes: input.notes ?? null,
       is_published: input.is_published ?? true,
@@ -1359,6 +1411,7 @@ export const openPlayOperations = {
     if (!Number.isFinite(weeks) || weeks < 2 || weeks > 26) {
       throw new Error('Repeat weeks must be between 2 and 26')
     }
+    const normalizedSkill = normalizeSkillSelection(input)
     const seriesId = uid('opsr')
     db.openPlaySeries ??= []
     db.openPlaySeries.push({ id: seriesId, club_id: clubId, title: input.title.trim(), session_count: weeks, created_at: todayISO() })
@@ -1382,7 +1435,9 @@ export const openPlayOperations = {
         capacity: input.capacity,
         fee: input.fee,
         platform_fee_php: Number(input.platform_fee_php ?? 0),
-        skill_level: input.skill_level,
+        skill_level: normalizedSkill.skill_level,
+        skill_levels: normalizedSkill.skill_levels,
+        skill_level_other: normalizedSkill.skill_level_other,
         status: 'open',
         notes: input.notes?.trim() || null,
         is_published: input.is_published ?? true,
@@ -1422,5 +1477,82 @@ export const openPlayOperations = {
     }
     save(db)
     return { series_id: seriesId, cancelled_count: count }
+  },
+  cancelOpenPlay(openPlayId: string, clubIdOverride?: string): { id: string; status: 'cancelled' } {
+    const db = load()
+    const userId = db.sessionUserId
+    if (!userId) throw new Error('Please sign in')
+    const isSuper = isPlatformSuperadmin(db, userId)
+    const clubId = clubIdOverride ?? activeClubId(db)
+    const op = db.openPlays.find((x) => x.id === openPlayId && (isSuper ? (!clubIdOverride || x.club_id === clubIdOverride) : x.club_id === clubId))
+    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!isSuper && clubRoleFor(db, userId, op.club_id) !== 'admin') {
+      throw new Error('Club admin access required')
+    }
+    if (op.status === 'cancelled') {
+      return { id: op.id, status: 'cancelled' }
+    }
+    if ((op.status !== 'open' && op.status !== 'full') || new Date(op.end_at).getTime() <= Date.now()) {
+      throw new Error('This session has already ended, so it cannot be cancelled')
+    }
+    op.status = 'cancelled'
+    op.is_published = false
+    const notifiedUsers = new Set<string>()
+    for (const r of ensureOpRegs(db)) {
+      if (r.open_play_id !== op.id || r.club_id !== op.club_id) continue
+      if (['confirmed', 'awaiting_confirmation', 'holding', 'offered', 'waitlisted'].includes(r.status)) {
+        const member = r.member_id ? db.members.find((m) => m.club_id === op.club_id && m.id === r.member_id) : undefined
+        if (member?.user_id && !notifiedUsers.has(member.user_id)) {
+          notifiedUsers.add(member.user_id)
+          notifyMember(db, op.club_id, op.venue_id, member.id, 'Open play cancelled', `${op.title} has been cancelled by the club.`)
+        }
+      }
+      if (r.status === 'holding' || r.status === 'offered' || r.status === 'waitlisted') {
+        r.status = 'cancelled'
+        r.hold_expires_at = null
+        r.offer_expires_at = null
+        r.waitlist_position = null
+        r.decision_reason = 'Session cancelled by club'
+        r.updated_at = todayISO()
+      }
+    }
+    if (isSuper) {
+      audit(db, userId, 'open_play.cancel', op.club_id, { open_play_id: op.id, title: op.title })
+    }
+    save(db)
+    return { id: op.id, status: 'cancelled' }
+  },
+  deleteOpenPlay(openPlayId: string, clubIdOverride?: string): { id: string; deleted: true } {
+    const db = load()
+    const userId = db.sessionUserId
+    if (!userId) throw new Error('Please sign in')
+    const isSuper = isPlatformSuperadmin(db, userId)
+    const clubId = clubIdOverride ?? activeClubId(db)
+    const idx = db.openPlays.findIndex((x) => x.id === openPlayId && (isSuper ? (!clubIdOverride || x.club_id === clubIdOverride) : x.club_id === clubId))
+    if (idx < 0) throw new Error('Open play session not found')
+    const op = db.openPlays[idx]
+    if (!op.club_id) throw new Error('Open play session not found')
+    if (!isSuper && clubRoleFor(db, userId, op.club_id) !== 'admin') {
+      throw new Error('Club admin access required')
+    }
+    const hasRegs = ensureOpRegs(db).some((r) => r.club_id === op.club_id && r.open_play_id === op.id)
+    const hasSignups = db.openPlaySignups.some((s) => s.club_id === op.club_id && s.open_play_id === op.id)
+    const rallyIds = new Set((db.rallySessions ?? []).filter((rs) => rs.club_id === op.club_id && rs.open_play_id === op.id).map((rs) => rs.id))
+    const hasRallyMatches = rallyIds.size > 0 && (db.rallyMatches ?? []).some((rm) => rallyIds.has(rm.rally_session_id))
+    if (hasRegs || hasSignups || hasRallyMatches) {
+      throw new Error('This session already has player registrations or game history. Cancel it instead.')
+    }
+    db.openPlays.splice(idx, 1)
+    if (rallyIds.size > 0) {
+      db.rallySessions = (db.rallySessions ?? []).filter((rs) => !rallyIds.has(rs.id))
+      db.rallyPlayers = (db.rallyPlayers ?? []).filter((rp) => !rallyIds.has(rp.rally_session_id))
+    }
+    db.openPlayManagers = (db.openPlayManagers ?? []).filter((m) => !(m.club_id === op.club_id && m.open_play_id === op.id))
+    db.openPlayMessages = (db.openPlayMessages ?? []).filter((m) => !(m.club_id === op.club_id && m.open_play_id === op.id))
+    if (isSuper) {
+      audit(db, userId, 'open_play.delete', op.club_id, { open_play_id: op.id, title: op.title })
+    }
+    save(db)
+    return { id: op.id, deleted: true }
   },
 }

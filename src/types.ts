@@ -12,6 +12,14 @@ export type OpenPlayStatus = 'open' | 'full' | 'cancelled' | 'completed'
 export type OpenPlaySignupStatus = 'joined' | 'waitlist' | 'cancelled'
 export type ReminderKind = 'booking_confirm' | 'booking_reminder' | 'open_play_reminder'
 export type SkillLevel = 'all' | 'beginner' | 'intermediate' | 'advanced'
+export type OpenPlaySkillLevelOption = 'beginner' | 'novice' | 'intermediate' | 'advanced' | 'other'
+export const OPEN_PLAY_SKILL_OPTIONS: ReadonlyArray<{ value: OpenPlaySkillLevelOption; label: string }> = [
+  { value: 'beginner', label: 'Beginners' },
+  { value: 'novice', label: 'Novice' },
+  { value: 'intermediate', label: 'Intermediate' },
+  { value: 'advanced', label: 'Advanced' },
+  { value: 'other', label: 'Others' },
+]
 export type InquiryCategory = 'booking' | 'membership' | 'payment' | 'technical' | 'other'
 export type InquiryStatus = 'open' | 'in_progress' | 'resolved'
 
@@ -64,7 +72,7 @@ export interface TenantContext {
 
 export type OpenPlayRosterVisibility = 'display_name' | 'hidden'
 export type DoorPaymentMethod = 'cash' | 'gcash' | 'maya' | 'comped'
-export type SelfSkillLevel = 'beginner' | 'intermediate' | 'advanced'
+export type SelfSkillLevel = 'beginner' | 'novice' | 'intermediate' | 'advanced'
 
 export interface Profile {
   id: string
@@ -1175,6 +1183,8 @@ export interface OpenPlaySession {
   platform_fee_php?: number
   total_fee?: number
   skill_level: SkillLevel
+  skill_levels?: OpenPlaySkillLevelOption[]
+  skill_level_other?: string | null
   status: OpenPlayStatus
   notes?: string | null
   is_published?: boolean
@@ -1290,8 +1300,17 @@ export interface RallyPlayer {
   points_for: number
   points_against: number
   score_diff: number
+  point_ratio?: number | null
   win_streak: number
   last_played_round: number
+}
+
+export type RallyLivePointAction = 'rally_a' | 'rally_b' | 'point_a' | 'point_b' | 'switch_serve'
+
+export interface StartRallyLiveInput {
+  scoring_mode?: LiveScoringMode
+  win_by_two?: boolean
+  serving_side?: MatchSide
 }
 
 export interface RallyMatch {
@@ -1308,6 +1327,15 @@ export interface RallyMatch {
   winner_side?: 'a' | 'b' | null
   started_at: string
   completed_at?: string | null
+  live_scoring_mode?: LiveScoringMode
+  live_win_by_two?: boolean
+  live_score_a?: number
+  live_score_b?: number
+  live_serving_side?: MatchSide
+  live_server_number?: 1 | 2
+  live_history_count?: number
+  live_started_at?: string | null
+  live_updated_at?: string | null
 }
 
 export interface RallyCourtOption {
@@ -1435,7 +1463,8 @@ export interface PublicOpenPlayListing {
 
 export interface PublicOpenPlayFilter {
   city?: string | null
-  skill_level?: SkillLevel | null
+  skill_level?: string | null
+  skill_levels?: OpenPlaySkillLevelOption[]
   date_from?: string | null
   date_to?: string | null
   max_fee?: number | null
@@ -1464,6 +1493,8 @@ export interface SaveOpenPlayInput {
   capacity: number
   fee: number
   skill_level: SkillLevel
+  skill_levels?: OpenPlaySkillLevelOption[]
+  skill_level_other?: string | null
   notes?: string | null
   is_published?: boolean
   signup_deadline?: string | null
@@ -1471,6 +1502,60 @@ export interface SaveOpenPlayInput {
   platform_fee_php?: number
   waitlist_offer_minutes?: number
   created_by?: string
+}
+
+const SKILL_OPTION_ORDER: OpenPlaySkillLevelOption[] = ['beginner', 'novice', 'intermediate', 'advanced', 'other']
+const SKILL_OPTION_LABELS: Record<OpenPlaySkillLevelOption, string> = {
+  beginner: 'Beginners',
+  novice: 'Novice',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
+  other: 'Others',
+}
+
+/** Resolves an Open Play session's multi-select skill levels, falling back to legacy skill_level. */
+export function resolveOpenPlaySkillLevels(
+  session: Pick<OpenPlaySession, 'skill_level' | 'skill_levels'>,
+): OpenPlaySkillLevelOption[] {
+  if (Array.isArray(session.skill_levels)) {
+    const valid = new Set(session.skill_levels.filter((x): x is OpenPlaySkillLevelOption => SKILL_OPTION_ORDER.includes(x)))
+    return SKILL_OPTION_ORDER.filter((opt) => valid.has(opt))
+  }
+  if (session.skill_level === 'beginner' || session.skill_level === 'intermediate' || session.skill_level === 'advanced') {
+    return [session.skill_level]
+  }
+  return []
+}
+
+/** Maps multi-select levels back to the legacy Postgres enum column. */
+export function legacySkillLevelFromSelections(levels: readonly OpenPlaySkillLevelOption[]): SkillLevel {
+  if (levels.length === 1 && (levels[0] === 'beginner' || levels[0] === 'intermediate' || levels[0] === 'advanced')) {
+    return levels[0]
+  }
+  return 'all'
+}
+
+/** Formats an Open Play session's skill levels cleanly (e.g. "Beginners · Novice · DUPR 3.0+"). */
+export function formatOpenPlaySkillLevels(
+  session: Pick<OpenPlaySession, 'skill_level' | 'skill_levels' | 'skill_level_other'>,
+): string {
+  const resolved = resolveOpenPlaySkillLevels(session)
+  if (resolved.length === 0) return 'All levels'
+  const otherText = (session.skill_level_other ?? '').trim()
+  return resolved
+    .map((lvl) => (lvl === 'other' && otherText ? otherText : SKILL_OPTION_LABELS[lvl]))
+    .join(' · ')
+}
+
+/** Checks whether an Open Play session matches the selected directory filter. */
+export function openPlayMatchesSkillFilter(
+  session: Pick<OpenPlaySession, 'skill_level' | 'skill_levels'>,
+  filter: string,
+): boolean {
+  if (!filter) return true
+  const resolved = resolveOpenPlaySkillLevels(session)
+  if (filter === 'all') return resolved.length === 0
+  return resolved.includes(filter as OpenPlaySkillLevelOption)
 }
 
 export interface PendingEventPayment {
@@ -1557,8 +1642,48 @@ export interface LeaderboardEntry extends LeaderboardPlayerSummary {
   losses: number
   games_played: number
   win_pct: number
+  points_for?: number
+  points_against?: number
   score_diff: number
+  point_ratio?: number | null
   streak: number
+}
+
+/**
+ * Computes points ratio = points_for / points_against, rounded to 2 decimal places.
+ * Returns null when no points have been allowed yet (0/0 unplayed or shutout).
+ */
+export function computePointRatio(pointsFor: number, pointsAgainst: number): number | null {
+  const pf = Number.isFinite(pointsFor) ? pointsFor : 0
+  const pa = Number.isFinite(pointsAgainst) ? pointsAgainst : 0
+  if (pa <= 0) return null
+  return Math.round((pf / pa) * 100) / 100
+}
+
+/**
+ * Numeric tie-break key for sorting by points ratio DESC:
+ * shutout (points_for > 0, points_against = 0) ranks above finite ratios; 0/0 ranks last.
+ */
+export function pointRatioSortKey(pointsFor: number, pointsAgainst: number): number {
+  const pf = Number.isFinite(pointsFor) ? pointsFor : 0
+  const pa = Number.isFinite(pointsAgainst) ? pointsAgainst : 0
+  if (pa > 0) return pf / pa
+  return pf > 0 ? Number.POSITIVE_INFINITY : -1
+}
+
+/**
+ * Plain-English display of points ratio: 2 decimals (e.g. "7.33"),
+ * "Perfect" for a shutout (points scored with 0 allowed), or "—" for 0–0.
+ */
+export function formatPointRatio(pointsFor: number, pointsAgainst: number, precomputed?: number | null): string {
+  const pf = Number.isFinite(pointsFor) ? pointsFor : 0
+  const pa = Number.isFinite(pointsAgainst) ? pointsAgainst : 0
+  if (pa > 0) {
+    const value = typeof precomputed === 'number' && Number.isFinite(precomputed) ? precomputed : pf / pa
+    return value.toFixed(2)
+  }
+  if (pf > 0) return 'Perfect'
+  return '—'
 }
 
 /** One recorded club match (completed or voided). */
@@ -1805,6 +1930,7 @@ export interface TournamentTeamStanding {
   points_for: number
   points_against: number
   score_diff: number
+  point_ratio?: number | null
   points: number
   players: TournamentEntry[]
 }

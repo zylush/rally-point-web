@@ -2,15 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useParams } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
-import { Check, Copy, Download, Play, QrCode, RefreshCw, Shuffle, StopCircle, Trash2, X } from 'lucide-react'
+import { Check, Copy, Download, Play, QrCode, Radio, RefreshCw, Shuffle, StopCircle, Trash2, X } from 'lucide-react'
 import { BackButton } from '../components/BackButton'
+import { RallyLiveScorekeeperModal } from '../components/RallyLiveScorekeeperModal'
 import { AppHeader, AppShell, LoadingBlock } from '../components/Shell'
+import { StandingsTable } from '../components/StandingsTable'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { downloadCsv, slugPart, toCsv } from '../lib/csv'
 import { generateNextRallyMatches } from '../lib/rallyMatchmaker'
 import { useModalDialog } from '../lib/useModalDialog'
-import type { RallyMode, RallyPlayer, RallyScoringTarget, RallySnapshot } from '../types'
+import type { RallyMatch, RallyMode, RallyPlayer, RallyScoringTarget, RallySnapshot } from '../types'
+import { formatPointRatio } from '../types'
 
 function teamLabel(ids: string[], map: Map<string, RallyPlayer>): string {
   return ids.map((id) => map.get(id)?.display_name ?? 'Player').join(' / ')
@@ -36,6 +39,7 @@ export function RallyRunnerPage() {
 
   // Score inputs per match
   const [scores, setScores] = useState<Record<string, { a: string; b: string }>>({})
+  const [liveMatchId, setLiveMatchId] = useState<string | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const qrDialogRef = useRef<HTMLDivElement>(null)
@@ -83,6 +87,10 @@ export function RallyRunnerPage() {
 
   const playerMap = useMemo(() => new Map((snap?.players ?? []).map((p) => [p.id, p])), [snap?.players])
   const playingMatches = useMemo(() => (snap?.matches ?? []).filter((m) => m.status === 'playing'), [snap?.matches])
+  const activeLiveMatch: RallyMatch | null = useMemo(
+    () => (liveMatchId ? playingMatches.find((m) => m.id === liveMatchId) ?? null : null),
+    [liveMatchId, playingMatches],
+  )
   const completedMatches = useMemo(() => (snap?.matches ?? []).filter((m) => m.status === 'completed'), [snap?.matches])
   const activeCourts = useMemo(() => {
     if (!snap) return []
@@ -243,16 +251,17 @@ export function RallyRunnerPage() {
   function exportCsv() {
     if (!snap) return
     const rows = [
-      ['Rank', 'Player', 'Games', 'Wins', 'Losses', 'Points For', 'Points Against', 'Diff', 'Win Streak'],
+      ['Rank', 'Player', 'Wins', 'Losses', 'Points Scored', 'Points Allowed', 'Points Diff', 'Points Ratio', 'Games', 'Win Streak'],
       ...snap.players.map((p, idx) => [
         idx + 1,
         p.display_name,
-        p.games_played,
         p.wins,
         p.losses,
         p.points_for,
         p.points_against,
         p.score_diff,
+        formatPointRatio(p.points_for, p.points_against, p.point_ratio),
+        p.games_played,
         p.win_streak,
       ]),
     ]
@@ -425,42 +434,103 @@ export function RallyRunnerPage() {
                     <div className="grid gap-3 md:grid-cols-2">
                       {playingMatches.map((m) => {
                         const s = scores[m.id] ?? { a: '', b: '' }
+                        const liveActive = Boolean(m.live_started_at)
+                        const liveMode = m.live_scoring_mode ?? 'side_out'
+                        const showServerNum = liveMode === 'side_out' && snap.session!.team_size === 2
+                        const serverNum = m.live_server_number ?? 2
+                        const serveSide = m.live_serving_side ?? 'a'
                         return (
                           <article key={m.id} className="card p-4 space-y-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="pill pill-ok">{m.court_name}</span>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="pill pill-ok">{m.court_name}</span>
+                                {liveActive ? (
+                                  <span className="pill pill-brand inline-flex items-center gap-1">
+                                    <Radio size={12} aria-hidden /> Live
+                                  </span>
+                                ) : null}
+                              </div>
                               <span className="text-body text-muted">Round {m.round_number}</span>
                             </div>
-                            <div className="space-y-2">
-                              <div className="flex items-center gap-2">
-                                <p className="min-w-0 flex-1 text-subtitle font-semibold text-ink">{teamLabel(m.team_a_player_ids, playerMap)}</p>
-                                <input
-                                  aria-label={`${m.court_name} Team A score`}
-                                  type="number"
-                                  min={0}
-                                  max={99}
-                                  className="input w-20 text-center font-bold tabular-nums"
-                                  value={s.a}
-                                  onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, a: e.target.value } }))}
-                                />
+
+                            {liveActive ? (
+                              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50/40 p-3 text-center">
+                                <div className="space-y-1 min-w-0">
+                                  <p className="text-body font-semibold text-ink truncate">{teamLabel(m.team_a_player_ids, playerMap)}</p>
+                                  <p className="text-3xl font-black tabular-nums text-ink">{Number(m.live_score_a ?? 0)}</p>
+                                  <div className="min-h-7 flex items-center justify-center">
+                                    {serveSide === 'a' ? (
+                                      <span
+                                        className={showServerNum
+                                          ? 'inline-flex min-h-7 min-w-7 items-center justify-center rounded-full bg-emerald-600 px-2 text-body font-black tabular-nums text-white'
+                                          : 'pill pill-ok text-caption font-bold'}
+                                        aria-label={showServerNum ? `Serving · ${serverNum === 2 ? '2nd server' : '1st server'}` : 'Serving'}
+                                      >
+                                        {showServerNum ? serverNum : 'Serving'}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </div>
+                                <div className="space-y-1 min-w-0">
+                                  <p className="text-body font-semibold text-ink truncate">{teamLabel(m.team_b_player_ids, playerMap)}</p>
+                                  <p className="text-3xl font-black tabular-nums text-ink">{Number(m.live_score_b ?? 0)}</p>
+                                  <div className="min-h-7 flex items-center justify-center">
+                                    {serveSide === 'b' ? (
+                                      <span
+                                        className={showServerNum
+                                          ? 'inline-flex min-h-7 min-w-7 items-center justify-center rounded-full bg-emerald-600 px-2 text-body font-black tabular-nums text-white'
+                                          : 'pill pill-ok text-caption font-bold'}
+                                        aria-label={showServerNum ? `Serving · ${serverNum === 2 ? '2nd server' : '1st server'}` : 'Serving'}
+                                      >
+                                        {showServerNum ? serverNum : 'Serving'}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </div>
                               </div>
-                              <div className="flex items-center gap-2">
-                                <p className="min-w-0 flex-1 text-subtitle font-semibold text-ink">{teamLabel(m.team_b_player_ids, playerMap)}</p>
-                                <input
-                                  aria-label={`${m.court_name} Team B score`}
-                                  type="number"
-                                  min={0}
-                                  max={99}
-                                  className="input w-20 text-center font-bold tabular-nums"
-                                  value={s.b}
-                                  onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, b: e.target.value } }))}
-                                />
+                            ) : (
+                              <div className="space-y-2">
+                                <div className="flex items-center gap-2">
+                                  <p className="min-w-0 flex-1 text-subtitle font-semibold text-ink">{teamLabel(m.team_a_player_ids, playerMap)}</p>
+                                  <input
+                                    aria-label={`${m.court_name} Team A score`}
+                                    type="number"
+                                    min={0}
+                                    max={99}
+                                    className="input w-20 text-center font-bold tabular-nums"
+                                    value={s.a}
+                                    onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, a: e.target.value } }))}
+                                  />
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <p className="min-w-0 flex-1 text-subtitle font-semibold text-ink">{teamLabel(m.team_b_player_ids, playerMap)}</p>
+                                  <input
+                                    aria-label={`${m.court_name} Team B score`}
+                                    type="number"
+                                    min={0}
+                                    max={99}
+                                    className="input w-20 text-center font-bold tabular-nums"
+                                    value={s.b}
+                                    onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, b: e.target.value } }))}
+                                  />
+                                </div>
                               </div>
-                            </div>
+                            )}
+
                             <div className="flex flex-wrap gap-2">
-                              <button type="button" disabled={busy} onClick={() => void recordScore(m.id)} className="btn-primary flex-1 min-h-12">
-                                Finish game
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setLiveMatchId(m.id)}
+                                className={liveActive ? 'btn-primary flex-1 min-h-12' : 'btn-secondary flex-1 min-h-12'}
+                              >
+                                {liveActive ? 'Open live scorekeeper' : 'Live score'}
                               </button>
+                              {!liveActive ? (
+                                <button type="button" disabled={busy} onClick={() => void recordScore(m.id)} className="btn-primary flex-1 min-h-12">
+                                  Finish game
+                                </button>
+                              ) : null}
                               <button type="button" disabled={busy} aria-label={`Void ${m.court_name} game`} onClick={() => void voidMatch(m.id)} className="btn-secondary min-h-12 min-w-12 px-3!">
                                 <Trash2 size={16} aria-hidden />
                               </button>
@@ -473,49 +543,54 @@ export function RallyRunnerPage() {
                 </section>
 
                 {/* Live standings */}
-                <section className="card p-4 space-y-3" aria-labelledby="rally-standings-heading">
-                  <h2 id="rally-standings-heading" className="text-subtitle font-bold text-ink">
-                    Live standings ({snap.players.length} players)
-                  </h2>
-                  {snap.players.length === 0 ? (
-                    <p className="text-body text-muted">No players synced yet. Check players in via Door &amp; walk-ins, then tap Sync roster.</p>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-body">
-                        <thead>
-                          <tr className="border-b border-line text-muted">
-                            <th className="py-2 pr-2">#</th>
-                            <th className="py-2 pr-2">Player</th>
-                            <th className="py-2 px-2 tabular-nums">W–L</th>
-                            <th className="py-2 px-2 tabular-nums">Diff</th>
-                            <th className="py-2 px-2 tabular-nums">Streak</th>
-                            <th className="py-2 pl-2 text-right">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-line">
-                          {snap.players.map((p, idx) => (
-                            <tr key={p.id}>
-                              <td className="py-2 pr-2 font-bold tabular-nums">{idx + 1}</td>
-                              <td className="py-2 pr-2 font-semibold text-ink">{p.display_name}</td>
-                              <td className="py-2 px-2 tabular-nums">{p.wins}–{p.losses}</td>
-                              <td className="py-2 px-2 tabular-nums">{p.score_diff > 0 ? `+${p.score_diff}` : p.score_diff}</td>
-                              <td className="py-2 px-2 tabular-nums">{p.win_streak >= 2 ? `${p.win_streak}W` : '—'}</td>
-                              <td className="py-2 pl-2 text-right">
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void togglePlayer(p)}
-                                  className={`min-h-12 rounded-xl border px-3 text-body font-semibold ${p.is_active ? 'border-brand-700 bg-brand-50 text-brand-900' : 'border-field bg-slate-100 text-muted'}`}
-                                >
-                                  {p.is_active ? 'Active' : 'Resting'}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                <section className="card overflow-hidden" aria-labelledby="rally-standings-heading">
+                  <div className="border-b border-line px-4 py-3 space-y-0.5">
+                    <h2 id="rally-standings-heading" className="text-subtitle font-bold text-ink">
+                      Live standings ({snap.players.length} players)
+                    </h2>
+                    <p className="text-caption text-muted">
+                      Ranked by wins, then points difference, then points ratio.
+                    </p>
+                  </div>
+                  <StandingsTable
+                    entityHeader="Player"
+                    caption="Open Play live standings"
+                    emptyMessage="No players synced yet. Check players in via Door & walk-ins, then tap Sync roster."
+                    trailingHeaders={(
+                      <>
+                        <th scope="col" className="py-2.5 px-2 text-right font-semibold whitespace-nowrap">Streak</th>
+                        <th scope="col" className="py-2.5 pl-2 pr-3 text-right font-semibold whitespace-nowrap">Status</th>
+                      </>
+                    )}
+                    rows={snap.players.map((p, idx) => ({
+                      key: p.id,
+                      rank: idx + 1,
+                      label: <span className="text-subtitle font-semibold text-ink">{p.display_name}</span>,
+                      wins: p.wins,
+                      losses: p.losses,
+                      pointsFor: p.points_for,
+                      pointsAgainst: p.points_against,
+                      scoreDiff: p.score_diff,
+                      pointRatio: p.point_ratio,
+                      trailingCells: (
+                        <>
+                          <td className="py-2.5 px-2 text-right align-middle tabular-nums whitespace-nowrap text-ink">
+                            {p.win_streak >= 2 ? `${p.win_streak}W` : '—'}
+                          </td>
+                          <td className="py-2.5 pl-2 pr-3 text-right align-middle whitespace-nowrap">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void togglePlayer(p)}
+                              className={`min-h-12 rounded-xl border px-3 text-body font-semibold ${p.is_active ? 'border-brand-700 bg-brand-50 text-brand-900' : 'border-field bg-slate-100 text-muted'}`}
+                            >
+                              {p.is_active ? 'Active' : 'Resting'}
+                            </button>
+                          </td>
+                        </>
+                      ),
+                    }))}
+                  />
                 </section>
 
                 {/* Completed games */}
@@ -542,6 +617,19 @@ export function RallyRunnerPage() {
           </>
         ) : null}
       </main>
+
+      {snap?.session ? (
+        <RallyLiveScorekeeperModal
+          open={Boolean(activeLiveMatch)}
+          match={activeLiveMatch}
+          players={snap.players}
+          teamSize={snap.session.team_size}
+          targetPoints={snap.session.scoring_target}
+          onClose={() => setLiveMatchId(null)}
+          onSnapshotChange={applySnap}
+          onToast={setNotice}
+        />
+      ) : null}
 
       {qrOpen && snap ? createPortal(
         <div

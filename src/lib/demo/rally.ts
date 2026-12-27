@@ -1,13 +1,19 @@
 import type {
   CreateRallyMatchDraft,
+  LiveScoringMode,
+  MatchSide,
   RallyConfigInput,
+  RallyLivePointAction,
+  RallyMatch,
   RallyPlayer,
   RallySnapshot,
+  StartRallyLiveInput,
 } from '../../types'
+import { computePointRatio, pointRatioSortKey } from '../../types'
 import { activeClubBySlug } from './access'
 import { tidyName } from './account'
 import { todayISO, uid } from './common'
-import type { DemoDB } from './model'
+import type { DemoDB, DemoRallyMatch } from './model'
 import { canManageOpenPlayInDemo } from './openPlayExtras'
 import { load, save } from './persistence'
 import { applyRatedMatchOutcomeInDemo } from './playerStats'
@@ -109,6 +115,50 @@ function syncRosterInternal(db: DemoDB, rallySessionId: string, openPlayId: stri
   }
 }
 
+function sanitizeRallyMatch(m: DemoRallyMatch): RallyMatch {
+  const { live_history, ...rest } = m
+  return {
+    ...rest,
+    live_scoring_mode: rest.live_scoring_mode ?? 'side_out',
+    live_win_by_two: rest.live_win_by_two ?? true,
+    live_score_a: Number(rest.live_score_a ?? 0),
+    live_score_b: Number(rest.live_score_b ?? 0),
+    live_serving_side: rest.live_serving_side ?? 'a',
+    live_server_number: (rest.live_server_number ?? 2) as 1 | 2,
+    live_history_count: Array.isArray(live_history) ? live_history.length : Number(rest.live_history_count ?? 0),
+    live_started_at: rest.live_started_at ?? null,
+    live_updated_at: rest.live_updated_at ?? null,
+  }
+}
+
+function applyMatchScoreAndRatings(
+  db: DemoDB,
+  m: DemoRallyMatch,
+  scoreA: number,
+  scoreB: number,
+) {
+  const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
+  if (!rs) return
+  if (!Number.isFinite(scoreA) || !Number.isFinite(scoreB) || scoreA < 0 || scoreB < 0 || scoreA > 99 || scoreB > 99) {
+    throw new Error('Scores must be between 0 and 99')
+  }
+  if (scoreA === scoreB) throw new Error('Games cannot end in a tie')
+  const wasPlaying = m.status === 'playing'
+  m.status = 'completed'
+  m.score_a = Math.round(scoreA)
+  m.score_b = Math.round(scoreB)
+  m.winner_side = scoreA > scoreB ? 'a' : 'b'
+  m.completed_at = todayISO()
+  recomputeRallyStandings(db, rs.id)
+
+  if (rs.counts_for_rating && wasPlaying) {
+    const players = db.rallyPlayers ?? []
+    const usersA = m.team_a_player_ids.map((id) => players.find((p) => p.id === id)?.user_id).filter((u): u is string => Boolean(u))
+    const usersB = m.team_b_player_ids.map((id) => players.find((p) => p.id === id)?.user_id).filter((u): u is string => Boolean(u))
+    applyRatedMatchOutcomeInDemo(db, usersA, usersB, m.winner_side, rs.mode === 'king_of_the_court')
+  }
+}
+
 function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallySnapshot | null {
   const op = db.openPlays.find((x) => x.id === openPlayId)
   if (!op || !op.club_id) return null
@@ -123,16 +173,27 @@ function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallyS
   const players = session
     ? (db.rallyPlayers ?? [])
       .filter((p) => p.rally_session_id === session.id)
-      .sort((a, b) => b.wins - a.wins || b.score_diff - a.score_diff || b.points_for - a.points_for || a.games_played - b.games_played || a.display_name.localeCompare(b.display_name))
-      .map((p) => isPublic
-        ? { ...p, registration_id: null, member_id: null, user_id: null, skill_rating: null, display_name: p.public_display_name }
-        : { ...p })
+      .sort((a, b) =>
+        b.wins - a.wins
+        || b.score_diff - a.score_diff
+        || pointRatioSortKey(b.points_for, b.points_against) - pointRatioSortKey(a.points_for, a.points_against)
+        || b.points_for - a.points_for
+        || a.games_played - b.games_played
+        || a.display_name.localeCompare(b.display_name),
+      )
+      .map((p) => {
+        const enriched = { ...p, point_ratio: computePointRatio(p.points_for, p.points_against) }
+        return isPublic
+          ? { ...enriched, registration_id: null, member_id: null, user_id: null, skill_rating: null, display_name: p.public_display_name }
+          : enriched
+      })
     : []
 
   const matches = session
     ? (db.rallyMatches ?? [])
       .filter((m) => m.rally_session_id === session.id && (!isPublic || m.status !== 'voided'))
       .sort((a, b) => (a.status === 'playing' ? 0 : 1) - (b.status === 'playing' ? 0 : 1) || +new Date(b.started_at) - +new Date(a.started_at))
+      .map(sanitizeRallyMatch)
     : []
 
   return {
@@ -272,6 +333,16 @@ export const rallyOperations = {
         winner_side: null,
         started_at: todayISO(),
         completed_at: null,
+        live_scoring_mode: 'side_out',
+        live_win_by_two: true,
+        live_score_a: 0,
+        live_score_b: 0,
+        live_serving_side: 'a',
+        live_server_number: rs.team_size === 2 ? 2 : 1,
+        live_history: [],
+        live_history_count: 0,
+        live_started_at: null,
+        live_updated_at: null,
       })
     }
     save(db)
@@ -290,25 +361,193 @@ export const rallyOperations = {
     if (m.status === 'voided') {
       throw new Error('Cannot score a voided match')
     }
-    if (!Number.isFinite(scoreA) || !Number.isFinite(scoreB) || scoreA < 0 || scoreB < 0 || scoreA > 99 || scoreB > 99) {
+    applyMatchScoreAndRatings(db, m, scoreA, scoreB)
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  startRallyLiveScoring(matchId: string, input: StartRallyLiveInput = {}): RallySnapshot {
+    const db = load()
+    const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
+    if (!m) throw new Error('Match not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to score Rally matches')
+    }
+    if (m.status !== 'playing') {
+      throw new Error('Only an active game can start live scoring')
+    }
+    if (m.live_started_at && (Number(m.live_score_a ?? 0) > 0 || Number(m.live_score_b ?? 0) > 0)) {
+      throw new Error('This game already has a live score. Reset it first to start again.')
+    }
+    const mode: LiveScoringMode = input.scoring_mode ?? 'side_out'
+    if (mode !== 'rally' && mode !== 'side_out') {
+      throw new Error('Choose rally or side-out scoring')
+    }
+    const serve: MatchSide = input.serving_side ?? 'a'
+    if (serve !== 'a' && serve !== 'b') {
+      throw new Error('Choose Team A or Team B to serve first')
+    }
+    const now = todayISO()
+    m.live_scoring_mode = mode
+    m.live_win_by_two = input.win_by_two ?? true
+    m.live_score_a = 0
+    m.live_score_b = 0
+    m.live_serving_side = serve
+    m.live_server_number = mode === 'side_out' && rs.team_size === 2 ? 2 : 1
+    m.live_history = []
+    m.live_started_at = now
+    m.live_updated_at = now
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  recordRallyLivePoint(matchId: string, action: RallyLivePointAction): RallySnapshot {
+    const db = load()
+    const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
+    if (!m) throw new Error('Match not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to score Rally matches')
+    }
+    if (m.status !== 'playing' || !m.live_started_at) {
+      throw new Error('Start live scoring before updating the score')
+    }
+    if (!['rally_a', 'rally_b', 'point_a', 'point_b', 'switch_serve'].includes(action)) {
+      throw new Error('Unknown live score action')
+    }
+
+    let a = Number(m.live_score_a ?? 0)
+    let b = Number(m.live_score_b ?? 0)
+    let serve: MatchSide = m.live_serving_side ?? 'a'
+    let server: 1 | 2 = (m.live_server_number ?? 1) as 1 | 2
+    const mode: LiveScoringMode = m.live_scoring_mode ?? 'side_out'
+    const history = (m.live_history ?? []).slice()
+    const snapshot = { a, b, serving_side: serve, server_number: server }
+
+    if (action === 'rally_a') {
+      if (mode === 'rally') {
+        a += 1
+        serve = 'a'
+        server = 1
+      } else if (serve === 'a') {
+        a += 1
+      } else if (rs.team_size === 2 && server === 1) {
+        server = 2
+      } else {
+        serve = 'a'
+        server = 1
+      }
+    } else if (action === 'rally_b') {
+      if (mode === 'rally') {
+        b += 1
+        serve = 'b'
+        server = 1
+      } else if (serve === 'b') {
+        b += 1
+      } else if (rs.team_size === 2 && server === 1) {
+        server = 2
+      } else {
+        serve = 'b'
+        server = 1
+      }
+    } else if (action === 'point_a') {
+      a += 1
+    } else if (action === 'point_b') {
+      b += 1
+    } else if (action === 'switch_serve') {
+      if (mode === 'side_out' && rs.team_size === 2) {
+        if (serve === 'a' && server === 1) server = 2
+        else if (serve === 'a' && server === 2) { serve = 'b'; server = 1 }
+        else if (serve === 'b' && server === 1) server = 2
+        else { serve = 'a'; server = 1 }
+      } else {
+        serve = serve === 'a' ? 'b' : 'a'
+        server = 1
+      }
+    }
+
+    if (a > 99 || b > 99) {
       throw new Error('Scores must be between 0 and 99')
     }
-    if (scoreA === scoreB) throw new Error('Games cannot end in a tie')
-    const wasPlaying = m.status === 'playing'
-    m.status = 'completed'
-    m.score_a = Math.round(scoreA)
-    m.score_b = Math.round(scoreB)
-    m.winner_side = scoreA > scoreB ? 'a' : 'b'
-    m.completed_at = todayISO()
-    recomputeRallyStandings(db, rs.id)
 
-    if (rs.counts_for_rating && wasPlaying) {
-      const players = db.rallyPlayers ?? []
-      const usersA = m.team_a_player_ids.map((id) => players.find((p) => p.id === id)?.user_id).filter((u): u is string => Boolean(u))
-      const usersB = m.team_b_player_ids.map((id) => players.find((p) => p.id === id)?.user_id).filter((u): u is string => Boolean(u))
-      applyRatedMatchOutcomeInDemo(db, usersA, usersB, m.winner_side, rs.mode === 'king_of_the_court')
+    history.push(snapshot)
+    if (history.length > 200) history.shift()
+
+    m.live_score_a = a
+    m.live_score_b = b
+    m.live_serving_side = serve
+    m.live_server_number = server
+    m.live_history = history
+    m.live_updated_at = todayISO()
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  undoRallyLivePoint(matchId: string): RallySnapshot {
+    const db = load()
+    const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
+    if (!m) throw new Error('Match not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to score Rally matches')
     }
+    if (m.status !== 'playing' || !m.live_started_at) {
+      throw new Error('Start live scoring before undoing a point')
+    }
+    const history = (m.live_history ?? []).slice()
+    const prev = history.pop()
+    if (!prev) throw new Error('Nothing to undo')
+    m.live_score_a = prev.a
+    m.live_score_b = prev.b
+    m.live_serving_side = prev.serving_side
+    m.live_server_number = prev.server_number
+    m.live_history = history
+    m.live_updated_at = todayISO()
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
 
+  resetRallyLiveScore(matchId: string): RallySnapshot {
+    const db = load()
+    const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
+    if (!m) throw new Error('Match not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to score Rally matches')
+    }
+    if (m.status !== 'playing') {
+      throw new Error('Only an active game can reset live scoring')
+    }
+    m.live_score_a = 0
+    m.live_score_b = 0
+    m.live_server_number = (m.live_scoring_mode ?? 'side_out') === 'side_out' && rs.team_size === 2 ? 2 : 1
+    m.live_history = []
+    m.live_updated_at = todayISO()
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  finalizeRallyLiveMatch(matchId: string): RallySnapshot {
+    const db = load()
+    const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
+    if (!m) throw new Error('Match not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to score Rally matches')
+    }
+    if (m.status !== 'playing' || !m.live_started_at) {
+      throw new Error('Start live scoring before finishing this game')
+    }
+    const sa = Number(m.live_score_a ?? 0)
+    const sb = Number(m.live_score_b ?? 0)
+    if (sa === sb) throw new Error('Games cannot end in a tie')
+    applyMatchScoreAndRatings(db, m, sa, sb)
     save(db)
     return buildPayload(db, op.id, false)!
   },

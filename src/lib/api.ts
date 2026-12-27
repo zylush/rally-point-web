@@ -65,7 +65,11 @@ import type {
   PublicOpenPlayRosterPlayer,
   PublicPlayerProfile,
   RallyConfigInput,
+  RallyLivePointAction,
+  RallyMatch,
+  RallyPlayer,
   RallySnapshot,
+  StartRallyLiveInput,
   Role,
   UpdatePlayerProfileInput,
   SaveOpenPlayInput,
@@ -137,8 +141,8 @@ import type {
   UpsertTournamentTeamInput,
 } from '../types'
 import {
-  CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, DEFAULT_BOOKING_FEE, MANAGED_STATE_LABEL, checkoutState, fmtDateTime, fmtTime, isCourtType,
-  localRangeISO, managedBookingState, timeSlot, venueHours,
+  CLUB_CLOSE_HOUR, CLUB_OPEN_HOUR, DEFAULT_BOOKING_FEE, MANAGED_STATE_LABEL, checkoutState, computePointRatio, fmtDateTime, fmtTime, isCourtType,
+  localRangeISO, managedBookingState, resolveOpenPlaySkillLevels, timeSlot, venueHours,
 } from '../types'
 import {
   CLUB_HEADER,
@@ -2199,6 +2203,8 @@ export const api = {
         p_eligibility: input.eligibility ?? 'everyone',
         p_platform_fee_php: input.platform_fee_php ?? 0,
         p_waitlist_offer_minutes: input.waitlist_offer_minutes ?? 120,
+        p_skill_levels: input.skill_levels ?? null,
+        p_skill_level_other: input.skill_level_other ?? null,
       })
       if (error) throw error
       const session = data ? normalizeOpenPlaySession(data as OpenPlaySession) : (data as unknown as OpenPlaySession)
@@ -2522,6 +2528,34 @@ export const api = {
       return data as { series_id: string; cancelled_count: number }
     },
 
+    async cancelOpenPlay(openPlayId: string, clubSlug?: string): Promise<{ id: string; status: 'cancelled' }> {
+      if (isDemoMode) {
+        const res = demoStore.cancelOpenPlay(openPlayId, getPlatformScopeClubId() ?? undefined)
+        emitClubLiveUpdate([getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('club_manage_cancel_open_play', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      emitClubLiveUpdate([getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return data as { id: string; status: 'cancelled' }
+    },
+
+    async deleteOpenPlay(openPlayId: string, clubSlug?: string): Promise<{ id: string; deleted: true }> {
+      if (isDemoMode) {
+        const res = demoStore.deleteOpenPlay(openPlayId, getPlatformScopeClubId() ?? undefined)
+        emitClubLiveUpdate([getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return res
+      }
+      const { data, error } = await supabase!.rpc('club_manage_delete_open_play', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      emitClubLiveUpdate([getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return data as { id: string; deleted: true }
+    },
+
     // ---- Phase 3: Session managers & group chat ----
     async listOpenPlayManagers(openPlayId: string): Promise<OpenPlayManager[]> {
       if (isDemoMode) return demoStore.listOpenPlayManagers(openPlayId)
@@ -2598,76 +2632,200 @@ export const api = {
 
     // ---- Phase 4: Rally game runner & public watch board ----
     async getRallyState(openPlayId: string): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.getRallyState(openPlayId)
+      if (isDemoMode) return normalizeRallySnapshot(demoStore.getRallyState(openPlayId))
       const { data, error } = await supabase!.rpc('rally_get_state', { p_open_play_id: openPlayId })
       if (error) throw error
-      return data as RallySnapshot
+      return normalizeRallySnapshot(data as RallySnapshot)
     },
 
     async startOrUpdateRally(openPlayId: string, config: RallyConfigInput): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.startOrUpdateRally(openPlayId, config)
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.startOrUpdateRally(openPlayId, config))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
       const { data, error } = await supabase!.rpc('rally_start_or_update', {
         p_open_play_id: openPlayId,
         p_config: config,
       })
       if (error) throw error
-      return data as RallySnapshot
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
     },
 
     async syncRallyRoster(openPlayId: string): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.syncRallyRoster(openPlayId)
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.syncRallyRoster(openPlayId))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
       const { data, error } = await supabase!.rpc('rally_sync_roster', { p_open_play_id: openPlayId })
       if (error) throw error
-      return data as RallySnapshot
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
     },
 
     async toggleRallyPlayer(rallyPlayerId: string, isActive: boolean): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.toggleRallyPlayer(rallyPlayerId, isActive)
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.toggleRallyPlayer(rallyPlayerId, isActive))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
       const { data, error } = await supabase!.rpc('rally_toggle_player', {
         p_rally_player_id: rallyPlayerId,
         p_is_active: isActive,
       })
       if (error) throw error
-      return data as RallySnapshot
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
     },
 
     async createRallyMatches(openPlayId: string, drafts: CreateRallyMatchDraft[]): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.createRallyMatches(openPlayId, drafts)
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.createRallyMatches(openPlayId, drafts))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
       const { data, error } = await supabase!.rpc('rally_create_matches', {
         p_open_play_id: openPlayId,
         p_matches: drafts,
       })
       if (error) throw error
-      return data as RallySnapshot
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
     },
 
     async recordRallyScore(matchId: string, scoreA: number, scoreB: number): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.recordRallyScore(matchId, scoreA, scoreB)
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.recordRallyScore(matchId, scoreA, scoreB))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
       const { data, error } = await supabase!.rpc('rally_record_score', {
         p_match_id: matchId,
         p_score_a: scoreA,
         p_score_b: scoreB,
       })
       if (error) throw error
-      return data as RallySnapshot
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async startRallyLiveScoring(matchId: string, input: StartRallyLiveInput = {}): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.startRallyLiveScoring(matchId, input))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_start_live_scoring', {
+        p_match_id: matchId,
+        p_scoring_mode: input.scoring_mode ?? 'side_out',
+        p_win_by_two: input.win_by_two ?? true,
+        p_serving_side: input.serving_side ?? 'a',
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async recordRallyLivePoint(matchId: string, action: RallyLivePointAction): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.recordRallyLivePoint(matchId, action))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_record_live_point', {
+        p_match_id: matchId,
+        p_action: action,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async undoRallyLivePoint(matchId: string): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.undoRallyLivePoint(matchId))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_undo_live_point', {
+        p_match_id: matchId,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async resetRallyLiveScore(matchId: string): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.resetRallyLiveScore(matchId))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_reset_live_score', {
+        p_match_id: matchId,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async finalizeRallyLiveMatch(matchId: string): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.finalizeRallyLiveMatch(matchId))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_finalize_live_match', {
+        p_match_id: matchId,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
     },
 
     async voidRallyMatch(matchId: string): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.voidRallyMatch(matchId)
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.voidRallyMatch(matchId))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
       const { data, error } = await supabase!.rpc('rally_void_match', { p_match_id: matchId })
       if (error) throw error
-      return data as RallySnapshot
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
     },
 
     async endRallySession(openPlayId: string): Promise<RallySnapshot> {
-      if (isDemoMode) return demoStore.endRallySession(openPlayId)
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.endRallySession(openPlayId))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
       const { data, error } = await supabase!.rpc('rally_end_session', { p_open_play_id: openPlayId })
       if (error) throw error
-      return data as RallySnapshot
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
     },
 
     async publicRallyWatch(clubSlug: string, openPlayId: string): Promise<RallySnapshot | null> {
-      if (isDemoMode) return demoStore.publicRallyWatch(clubSlug, openPlayId)
+      if (isDemoMode) {
+        const raw = demoStore.publicRallyWatch(clubSlug, openPlayId)
+        return raw ? normalizeRallySnapshot(raw) : null
+      }
       const { data, error } = await supabase!.rpc('get_public_rally_watch', {
         p_club_slug: clubSlug,
         p_open_play_id: openPlayId,
@@ -2676,7 +2834,7 @@ export const api = {
         if (isMissingFunction(error)) return null
         throw error
       }
-      return (data as RallySnapshot | null) ?? null
+      return data ? normalizeRallySnapshot(data as RallySnapshot) : null
     },
 
     async platformTournamentRoster(clubId: string): Promise<Member[]> {
@@ -4813,6 +4971,8 @@ function normalizeLeaderboardPlayer(player: LeaderboardPlayerSummary): Leaderboa
 }
 
 function normalizeLeaderboardEntry(entry: LeaderboardEntry): LeaderboardEntry {
+  const pf = Number(entry.points_for ?? 0)
+  const pa = Number(entry.points_against ?? 0)
   return {
     ...normalizeLeaderboardPlayer(entry),
     rank: Number(entry.rank),
@@ -4821,8 +4981,56 @@ function normalizeLeaderboardEntry(entry: LeaderboardEntry): LeaderboardEntry {
     losses: Number(entry.losses),
     games_played: Number(entry.games_played),
     win_pct: Number(entry.win_pct),
+    points_for: pf,
+    points_against: pa,
     score_diff: Number(entry.score_diff),
+    point_ratio: entry.point_ratio === undefined ? computePointRatio(pf, pa) : (entry.point_ratio == null ? null : Number(entry.point_ratio)),
     streak: Number(entry.streak),
+  }
+}
+
+function normalizeRallyPlayer(player: RallyPlayer): RallyPlayer {
+  const pf = Number(player.points_for ?? 0)
+  const pa = Number(player.points_against ?? 0)
+  const path = player.photo_path ?? null
+  return {
+    ...player,
+    photo_url: player.photo_url ?? (path ? memberPhotoUrl(path) : null),
+    skill_rating: player.skill_rating == null ? null : Number(player.skill_rating),
+    games_played: Number(player.games_played ?? 0),
+    wins: Number(player.wins ?? 0),
+    losses: Number(player.losses ?? 0),
+    points_for: pf,
+    points_against: pa,
+    score_diff: Number(player.score_diff ?? pf - pa),
+    point_ratio: player.point_ratio === undefined ? computePointRatio(pf, pa) : (player.point_ratio == null ? null : Number(player.point_ratio)),
+    win_streak: Number(player.win_streak ?? 0),
+    last_played_round: Number(player.last_played_round ?? 0),
+  }
+}
+
+function normalizeRallyMatch(match: RallyMatch): RallyMatch {
+  return {
+    ...match,
+    score_a: match.score_a == null ? null : Number(match.score_a),
+    score_b: match.score_b == null ? null : Number(match.score_b),
+    live_scoring_mode: match.live_scoring_mode ?? 'side_out',
+    live_win_by_two: match.live_win_by_two ?? true,
+    live_score_a: Number(match.live_score_a ?? 0),
+    live_score_b: Number(match.live_score_b ?? 0),
+    live_serving_side: match.live_serving_side ?? 'a',
+    live_server_number: (match.live_server_number ?? 2) as 1 | 2,
+    live_history_count: Number(match.live_history_count ?? 0),
+    live_started_at: match.live_started_at ?? null,
+    live_updated_at: match.live_updated_at ?? null,
+  }
+}
+
+function normalizeRallySnapshot(raw: RallySnapshot): RallySnapshot {
+  return {
+    ...raw,
+    players: (raw.players ?? []).map(normalizeRallyPlayer),
+    matches: (raw.matches ?? []).map(normalizeRallyMatch),
   }
 }
 
@@ -4869,8 +5077,11 @@ function normalizeOpenPlayRegistration(raw: OpenPlayRegistration): OpenPlayRegis
 }
 
 function normalizeOpenPlaySession(raw: OpenPlaySession): OpenPlaySession {
+  const skillLevels = resolveOpenPlaySkillLevels(raw)
   return {
     ...raw,
+    skill_levels: skillLevels,
+    skill_level_other: skillLevels.includes('other') ? (raw.skill_level_other?.trim() || null) : null,
     fee: Number(raw.fee ?? 0),
     platform_fee_php: Number(raw.platform_fee_php ?? 0),
     total_fee: raw.total_fee == null ? Number(raw.fee ?? 0) + Number(raw.platform_fee_php ?? 0) : Number(raw.total_fee),
@@ -5088,6 +5299,9 @@ function normalizeTournamentTeamStanding(raw: TournamentTeamStanding): Tournamen
     points_for: Number(raw.points_for ?? 0),
     points_against: Number(raw.points_against ?? 0),
     score_diff: Number(raw.score_diff ?? 0),
+    point_ratio: raw.point_ratio === undefined
+      ? computePointRatio(Number(raw.points_for ?? 0), Number(raw.points_against ?? 0))
+      : (raw.point_ratio == null ? null : Number(raw.point_ratio)),
     points: Number(raw.points ?? 0),
     players: (raw.players ?? []).map(normalizeTournamentEntry),
   }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckCircle2, Copy, DoorOpen, Edit3, MessageSquare, Play, Plus, Repeat, ShieldCheck, Shuffle, Trophy, XCircle } from 'lucide-react'
+import { CheckCircle2, Copy, DoorOpen, Edit3, MessageSquare, Play, Plus, Repeat, ShieldCheck, Shuffle, Trash2, Trophy, XCircle } from 'lucide-react'
 import { OpenPlayChatPanel } from '../components/OpenPlayChatPanel'
 import { OpenPlayDoorModal } from '../components/OpenPlayDoorModal'
 import { OpenPlayManagersModal } from '../components/OpenPlayManagersPanel'
@@ -17,29 +17,26 @@ import type {
   EventEligibility,
   OpenPlayRegistration,
   OpenPlaySession,
+  OpenPlaySkillLevelOption,
   Role,
-  SkillLevel,
   Venue,
 } from '../types'
 import {
   DEFAULT_WAITLIST_OFFER_MINUTES,
+  OPEN_PLAY_SKILL_OPTIONS,
   appHour,
   fmtDateTime,
   fmtDateTimeRange,
+  formatOpenPlaySkillLevels,
   friendlyStatus,
   hourLabel,
+  legacySkillLevelFromSelections,
   localRangeISO,
   peso,
+  resolveOpenPlaySkillLevels,
   timeLeftLabel,
   ymdLocal,
 } from '../types'
-
-const LEVELS: Record<SkillLevel, string> = {
-  all: 'All levels',
-  beginner: 'Beginner',
-  intermediate: 'Intermediate',
-  advanced: 'Advanced',
-}
 
 /** Sessions start on the hour, 6:00 AM to 9:00 PM, and run 1 to 4 hours. */
 const START_HOURS = Array.from({ length: 16 }, (_, i) => i + 6)
@@ -131,7 +128,7 @@ function SessionDetails({ op, hideWaitlist = false }: { op: OpenPlaySession; hid
       </div>
       <p className="text-subtitle text-ink">{fmtDateTimeRange(op.start_at, op.end_at)} (PH)</p>
       <p className="text-body text-muted">
-        {op.court?.name ?? 'Open floor'} · {LEVELS[op.skill_level] ?? op.skill_level} · {spotsLeft} of {op.capacity} left
+        {op.court?.name ?? 'Open floor'} · {formatOpenPlaySkillLevels(op)} · {spotsLeft} of {op.capacity} left
         {!hideWaitlist && (op.waitlist_count ?? 0) > 0 ? ` · ${op.waitlist_count} waiting` : ''}
       </p>
       {op.signup_deadline ? (
@@ -334,7 +331,9 @@ export function OpenPlayManage({
   const [capacity, setCapacity] = useState(8)
   const [fee, setFee] = useState(250)
   const [platformFee, setPlatformFee] = useState(0)
-  const [skill, setSkill] = useState<SkillLevel>('all')
+  const [skillLevels, setSkillLevels] = useState<OpenPlaySkillLevelOption[]>([])
+  const [skillLevelOther, setSkillLevelOther] = useState('')
+  const [skillError, setSkillError] = useState<string | null>(null)
   const [eligibility, setEligibility] = useState<EventEligibility>('everyone')
   const [signupDeadline, setSignupDeadline] = useState('')
   const [waitlistOfferMinutes, setWaitlistOfferMinutes] = useState(DEFAULT_WAITLIST_OFFER_MINUTES)
@@ -352,6 +351,12 @@ export function OpenPlayManage({
   const [rejectReason, setRejectReason] = useState('')
   const [cancellingSeriesOpId, setCancellingSeriesOpId] = useState<string | null>(null)
   const [busySeriesId, setBusySeriesId] = useState<string | null>(null)
+  const [cancellingOpId, setCancellingOpId] = useState<string | null>(null)
+  const [deletingOpId, setDeletingOpId] = useState<string | null>(null)
+  const [busyOpId, setBusyOpId] = useState<string | null>(null)
+  const [listTab, setListTab] = useState<'upcoming' | 'past'>('upcoming')
+  const [tabPicked, setTabPicked] = useState(false)
+  const [visibleLimit, setVisibleLimit] = useState(10)
   const latestRequest = useRef(0)
 
   const canManageForm = role === 'admin' || Boolean(platformClubId)
@@ -402,6 +407,13 @@ export function OpenPlayManage({
     void reload()
   }, [reload])
 
+  function toggleSkillLevel(opt: OpenPlaySkillLevelOption) {
+    setSkillError(null)
+    setSkillLevels((current) =>
+      current.includes(opt) ? current.filter((item) => item !== opt) : [...current, opt],
+    )
+  }
+
   function startNew() {
     setEditingId(null)
     setTitle('Evening Open Play')
@@ -411,7 +423,9 @@ export function OpenPlayManage({
     setCapacity(8)
     setFee(250)
     setPlatformFee(0)
-    setSkill('all')
+    setSkillLevels([])
+    setSkillLevelOther('')
+    setSkillError(null)
     setEligibility('everyone')
     setSignupDeadline('')
     setWaitlistOfferMinutes(DEFAULT_WAITLIST_OFFER_MINUTES)
@@ -441,7 +455,9 @@ export function OpenPlayManage({
     setCapacity(latest.capacity)
     setFee(Number(latest.fee ?? 0))
     setPlatformFee(Number(latest.platform_fee_php ?? 0))
-    setSkill(latest.skill_level)
+    setSkillLevels(resolveOpenPlaySkillLevels(latest))
+    setSkillLevelOther(latest.skill_level_other ?? '')
+    setSkillError(null)
     setEligibility(latest.eligibility ?? 'everyone')
     setSignupDeadline('')
     setWaitlistOfferMinutes(latest.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES)
@@ -465,7 +481,9 @@ export function OpenPlayManage({
     setCapacity(op.capacity)
     setFee(Number(op.fee ?? 0))
     setPlatformFee(Number(op.platform_fee_php ?? 0))
-    setSkill(op.skill_level)
+    setSkillLevels(resolveOpenPlaySkillLevels(op))
+    setSkillLevelOther(op.skill_level_other ?? '')
+    setSkillError(null)
     setEligibility(op.eligibility ?? 'everyone')
     setSignupDeadline(isoToManilaInput(op.signup_deadline))
     setWaitlistOfferMinutes(op.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES)
@@ -476,6 +494,12 @@ export function OpenPlayManage({
 
   async function saveSession(e: FormEvent) {
     e.preventDefault()
+    const otherTrimmed = skillLevelOther.trim()
+    if (skillLevels.includes('other') && !otherTrimmed) {
+      setSkillError('Please specify the other skill level.')
+      return
+    }
+    setSkillError(null)
     try {
       const { start_at, end_at } = localRangeISO(date, startH, hours)
       const payload = {
@@ -489,7 +513,9 @@ export function OpenPlayManage({
         capacity,
         fee,
         platform_fee_php: platformFee,
-        skill_level: skill,
+        skill_level: legacySkillLevelFromSelections(skillLevels),
+        skill_levels: skillLevels,
+        skill_level_other: skillLevels.includes('other') ? otherTrimmed : null,
         eligibility,
         signup_deadline: manilaInputToIso(signupDeadline),
         waitlist_offer_minutes: waitlistOfferMinutes,
@@ -560,6 +586,37 @@ export function OpenPlayManage({
     }
   }
 
+  async function cancelSession(op: OpenPlaySession) {
+    setBusyOpId(op.id)
+    try {
+      await api.cancelOpenPlay(op.id, platformClubSlug ?? activeClub?.slug)
+      setCancellingOpId(null)
+      setMsg('Open play session cancelled')
+      await reload(true)
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not cancel session')
+    } finally {
+      setBusyOpId(null)
+      setTimeout(() => setMsg(null), 3000)
+    }
+  }
+
+  async function deleteSession(op: OpenPlaySession) {
+    setBusyOpId(op.id)
+    try {
+      await api.deleteOpenPlay(op.id, platformClubSlug ?? activeClub?.slug)
+      setDeletingOpId(null)
+      setMsg('Open play session deleted')
+      await reload(true)
+    } catch (err) {
+      setDeletingOpId(null)
+      setMsg(err instanceof Error ? err.message : 'Could not delete session')
+    } finally {
+      setBusyOpId(null)
+      setTimeout(() => setMsg(null), 4000)
+    }
+  }
+
   const primaryToggleButton = canManageForm ? (
     <button
       type="button"
@@ -586,6 +643,20 @@ export function OpenPlayManage({
   const activeDoorSession = doorSessionId ? list.find((item) => item.id === doorSessionId) ?? null : null
   const activeManagersSession = managersSessionId ? list.find((item) => item.id === managersSessionId) ?? null : null
 
+  const nowMs = Date.now()
+  const upcomingList = list
+    .filter((op) => op.status !== 'cancelled' && new Date(op.end_at).getTime() >= nowMs)
+    .slice()
+    .sort((a, b) => +new Date(a.start_at) - +new Date(b.start_at))
+  const archiveList = list
+    .filter((op) => op.status === 'cancelled' || new Date(op.end_at).getTime() < nowMs)
+    .slice()
+    .sort((a, b) => +new Date(b.start_at) - +new Date(a.start_at))
+  const effectiveTab = !tabPicked && upcomingList.length === 0 && archiveList.length > 0 ? 'past' : listTab
+  const activeList = effectiveTab === 'upcoming' ? upcomingList : archiveList
+  const visibleSessions = activeList.slice(0, visibleLimit)
+  const remainingCount = Math.max(activeList.length - visibleSessions.length, 0)
+
   const body = (
     <>
       {embedded ? (
@@ -600,7 +671,15 @@ export function OpenPlayManage({
       {venues.length > 1 || (!embedded && copyLastButton) ? (
         <div className="flex flex-wrap items-end justify-between gap-2">
           {venues.length > 1 ? (
-            <VenuePicker id="manage-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
+            <VenuePicker
+              id="manage-open-play-venue"
+              venues={venues}
+              value={venueId}
+              onChange={(next) => {
+                setVenueId(next)
+                setVisibleLimit(10)
+              }}
+            />
           ) : <div />}
           {!embedded ? copyLastButton : null}
         </div>
@@ -677,12 +756,64 @@ export function OpenPlayManage({
                 ))}
               </select>
             </div>
-            <div>
-              <label className="label" htmlFor="open-play-level">Level</label>
-              <select id="open-play-level" className="input" value={skill} onChange={(e) => setSkill(e.target.value as SkillLevel)}>
-                {Object.entries(LEVELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </div>
+            <fieldset className="sm:col-span-2 space-y-2">
+              <legend className="label">Level (select one or more)</legend>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  aria-pressed={skillLevels.length === 0}
+                  onClick={() => {
+                    setSkillLevels([])
+                    setSkillError(null)
+                  }}
+                  className={`min-h-12 rounded-lg border px-4 text-body font-medium transition-colors ${
+                    skillLevels.length === 0
+                      ? 'border-brand-700 bg-brand-700 text-white'
+                      : 'border-line bg-white text-ink hover:bg-slate-50'
+                  }`}
+                >
+                  All levels
+                </button>
+                {OPEN_PLAY_SKILL_OPTIONS.map((opt) => {
+                  const selected = skillLevels.includes(opt.value)
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleSkillLevel(opt.value)}
+                      className={`min-h-12 rounded-lg border px-4 text-body font-medium transition-colors ${
+                        selected
+                          ? 'border-brand-700 bg-brand-700 text-white'
+                          : 'border-line bg-white text-ink hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+              {skillLevels.includes('other') ? (
+                <div className="pt-1">
+                  <label className="label" htmlFor="open-play-level-other">Specify other level</label>
+                  <input
+                    id="open-play-level-other"
+                    className="input"
+                    maxLength={60}
+                    placeholder="e.g. DUPR 3.25+, Ladies only"
+                    value={skillLevelOther}
+                    onChange={(e) => {
+                      setSkillLevelOther(e.target.value)
+                      if (skillError) setSkillError(null)
+                    }}
+                    required
+                  />
+                </div>
+              ) : null}
+              {skillError ? (
+                <p className="text-body font-medium text-red-700" role="alert">{skillError}</p>
+              ) : null}
+            </fieldset>
             <div>
               <label className="label" htmlFor="open-play-eligibility">Who may join</label>
               <select
@@ -781,9 +912,44 @@ export function OpenPlayManage({
           {loadFailed ? "Couldn't load open play sessions. Please try again later." : 'No open play sessions yet.'}
         </section>
       ) : (
-        list.map((op, index) => {
+        <>
+          <div className="segmented" role="tablist" aria-label="Filter open play sessions">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === 'upcoming'}
+              onClick={() => {
+                setTabPicked(true)
+                setListTab('upcoming')
+                setVisibleLimit(10)
+              }}
+            >
+              Upcoming ({upcomingList.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === 'past'}
+              onClick={() => {
+                setTabPicked(true)
+                setListTab('past')
+                setVisibleLimit(10)
+              }}
+            >
+              Past &amp; cancelled ({archiveList.length})
+            </button>
+          </div>
+          {activeList.length === 0 ? (
+            <section className="enter-rise card p-4 text-body text-muted">
+              {effectiveTab === 'upcoming'
+                ? 'No upcoming open play sessions right now.'
+                : 'No past or cancelled sessions yet.'}
+            </section>
+          ) : null}
+          {visibleSessions.map((op, index) => {
           const regs = op.registrations ?? []
           const signups = (op.signups ?? []).filter((s) => s.status !== 'cancelled')
+          const canDeleteThis = canManageForm && regs.length === 0 && (op.signups ?? []).length === 0
           const totalFee = Number(op.fee ?? 0) + Number(op.platform_fee_php ?? 0)
           const slug = op.club_slug ?? platformClubSlug ?? activeClub?.slug ?? ''
           const shareUrl = slug && (op.is_published ?? true) ? openPlayShareUrl(slug, op.id) : null
@@ -863,6 +1029,72 @@ export function OpenPlayManage({
                 <Link to={`/open-play/${op.id}/rally`} className="btn-primary min-h-12 gap-1.5">
                   <Play size={15} aria-hidden /> Run Rally
                 </Link>
+                {canManageForm && (op.status === 'open' || op.status === 'full') && new Date(op.end_at).getTime() > nowMs ? (
+                  cancellingOpId === op.id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact btn-compact-danger min-h-12"
+                        onClick={() => void cancelSession(op)}
+                      >
+                        Confirm cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact min-h-12"
+                        onClick={() => setCancellingOpId(null)}
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-compact btn-compact-danger min-h-12"
+                      onClick={() => {
+                        setDeletingOpId(null)
+                        setCancellingOpId(op.id)
+                      }}
+                    >
+                      Cancel session
+                    </button>
+                  )
+                ) : null}
+                {canDeleteThis ? (
+                  deletingOpId === op.id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact btn-compact-danger min-h-12"
+                        onClick={() => void deleteSession(op)}
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact min-h-12"
+                        onClick={() => setDeletingOpId(null)}
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-compact btn-compact-danger min-h-12 gap-1.5"
+                      onClick={() => {
+                        setCancellingOpId(null)
+                        setDeletingOpId(op.id)
+                      }}
+                    >
+                      <Trash2 size={15} aria-hidden /> Delete
+                    </button>
+                  )
+                ) : null}
               </div>
               {chatOpenId === op.id ? <OpenPlayChatPanel openPlayId={op.id} /> : null}
 
@@ -981,7 +1213,17 @@ export function OpenPlayManage({
               ) : null}
             </section>
           )
-        })
+        })}
+          {remainingCount > 0 ? (
+            <button
+              type="button"
+              className="btn-secondary min-h-12 w-full"
+              onClick={() => setVisibleLimit((prev) => prev + 10)}
+            >
+              Show more sessions ({remainingCount} remaining)
+            </button>
+          ) : null}
+        </>
       )}
       {!embedded ? <RelatedPages role={role} /> : null}
       <OpenPlayDoorModal

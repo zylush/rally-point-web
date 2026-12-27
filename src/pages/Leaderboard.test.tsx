@@ -211,10 +211,12 @@ describe('Leaderboard pages & public views', () => {
 
     expect(await screen.findByRole('heading', { name: 'Rally Point Gensan leaderboard' })).toBeInTheDocument()
     expect(screen.getAllByText('Mia Member').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('6 pts').length).toBeGreaterThan(0)
+    for (const col of ['Wins', 'Losses', 'Scored', 'Allowed', 'Diff', 'Ratio']) {
+      expect(screen.getByRole('columnheader', { name: col })).toBeInTheDocument()
+    }
 
-    // Same rule as the database and the demo: 3 for a win, 1 for a loss (so 2 wins are 6 points, not 8).
-    expect(screen.getByText(/^3 points for a win, 1 point for a loss\./)).toBeInTheDocument()
+    // Confirmed ranking rule: Wins -> Points Difference -> Points Ratio.
+    expect(screen.getByText(/^Ranked by overall wins\./)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'All time' }))
     await waitFor(() => expect(api.publicClubLeaderboard).toHaveBeenCalledWith('rally-point-gensan', 'all', 'all', 50))

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { demoStore } from '../demoStore'
 import { setActiveClubId, setPlatformScopeClubId } from '../clubContext'
+import { formatPointRatio } from '../../types'
 import { DEMO_CLUB_ID, DEMO_DAVAO_CLUB_ID } from '../tenant'
 
 describe('leaderboard demo operations', () => {
@@ -20,25 +21,35 @@ describe('leaderboard demo operations', () => {
     expect(board!.total_matches).toBe(6)
     expect(board!.entries.length).toBeGreaterThanOrEqual(6)
 
-    // Jonah Cruz: 2W-1L = 7 pts, diff +4, streak +2 beats Kyla Tan (7 pts, diff +3)
+    // Ranked by overall Wins -> Points Diff -> Points Ratio (Mia Member: 2W-0L, diff +7 leads Jonah Cruz: 2W-1L, diff +4)
     expect(board!.entries[0]).toMatchObject({
-      member_id: 'mem_002',
-      full_name: 'Jonah Cruz',
+      member_id: 'mem_001',
+      full_name: 'Mia Member',
       rank: 1,
-      points: 7,
       wins: 2,
-      losses: 1,
-      games_played: 3,
-      win_pct: 67,
-      score_diff: 4,
+      losses: 0,
+      games_played: 2,
+      win_pct: 100,
+      score_diff: 7,
       streak: 2,
     })
+    expect(board!.entries[0].points_for).toBeGreaterThan(board!.entries[0].points_against ?? 0)
+    expect(board!.entries[0].point_ratio).toBeTypeOf('number')
     expect(board!.entries[1]).toMatchObject({
-      member_id: 'mem_005',
-      full_name: 'Kyla Tan',
+      member_id: 'mem_006',
+      full_name: 'Paolo Lim',
       rank: 2,
-      points: 7,
-      score_diff: 3,
+      wins: 2,
+      losses: 0,
+      score_diff: 6,
+    })
+    expect(board!.entries[2]).toMatchObject({
+      member_id: 'mem_002',
+      full_name: 'Jonah Cruz',
+      rank: 3,
+      wins: 2,
+      losses: 1,
+      score_diff: 4,
     })
 
     for (const entry of board!.entries) {
@@ -306,5 +317,46 @@ describe('leaderboard demo operations', () => {
     // Switching scope to Davao isolates data
     setPlatformScopeClubId(DEMO_DAVAO_CLUB_ID)
     expect(demoStore.clubLeaderboard('all', 'all', 100).club?.id).toBe(DEMO_DAVAO_CLUB_ID)
+  })
+
+  it('breaks Wins and Points Difference ties using Points Ratio (including shutouts)', () => {
+    demoStore.login('davao.admin@brinely.info', 'davao123')
+    for (const name of ['Ratio A', 'Ratio B', 'Ratio C', 'Ratio D']) {
+      demoStore.upsertMember({ full_name: name, membership_type: 'standard' })
+    }
+    const roster = demoStore.members().filter((m) => m.full_name.startsWith('Ratio '))
+    const [m1, m2, m3, m4] = roster
+
+    // m1 beats m3 15-7 (1W, diff +8, ratio 2.14)
+    demoStore.recordClubMatch({
+      format: 'singles',
+      team_a: [m1.id],
+      team_b: [m3.id],
+      winner_side: 'a',
+      score_a: 15,
+      score_b: 7,
+    })
+    // m2 beats m4 11-3 (1W, diff +8, ratio 3.67) -> ranks ahead of m1!
+    demoStore.recordClubMatch({
+      format: 'singles',
+      team_a: [m2.id],
+      team_b: [m4.id],
+      winner_side: 'a',
+      score_a: 11,
+      score_b: 3,
+    })
+
+    const board = demoStore.clubLeaderboard('all', 'singles', 100)
+    expect(board.entries[0].member_id).toBe(m2.id)
+    expect(board.entries[0].points_for).toBe(11)
+    expect(board.entries[0].points_against).toBe(3)
+    expect(board.entries[0].point_ratio).toBe(3.67)
+    expect(board.entries[1].member_id).toBe(m1.id)
+    expect(board.entries[1].point_ratio).toBe(2.14)
+
+    expect(formatPointRatio(22, 3)).toBe('7.33')
+    expect(formatPointRatio(22, 5)).toBe('4.40')
+    expect(formatPointRatio(11, 0)).toBe('Perfect')
+    expect(formatPointRatio(0, 0)).toBe('—')
   })
 })

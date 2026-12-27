@@ -35,6 +35,7 @@ vi.mock('../lib/api', () => ({
     updateMyAccount: vi.fn(),
     setMyPhoto: vi.fn(),
     setMyOpenPlayPrivacy: vi.fn(),
+    updateMyPlayerProfile: vi.fn(),
   },
 }))
 
@@ -294,5 +295,21 @@ describe('MemberAccount', () => {
     await user.click(hideBtn)
     expect(api.setMyOpenPlayPrivacy).toHaveBeenCalledWith('u-member', 'hidden')
     await waitFor(() => expect(state.refresh).toHaveBeenCalled())
+  })
+
+  it('allows selecting Novice as member skill level', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.updateMyPlayerProfile).mockResolvedValue(undefined)
+    renderAccount()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit skill' }))
+    await user.selectOptions(screen.getByLabelText('Skill level'), 'novice')
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
+
+    await waitFor(() => {
+      expect(api.updateMyPlayerProfile).toHaveBeenCalledWith('u-member', expect.objectContaining({
+        self_skill_level: 'novice',
+      }))
+    })
   })
 })

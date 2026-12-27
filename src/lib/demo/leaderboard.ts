@@ -9,7 +9,7 @@ import type {
   LeaderboardScorerStaff,
   RecordMatchInput,
 } from '../../types'
-import { ymdLocal } from '../../types'
+import { computePointRatio, pointRatioSortKey, ymdLocal } from '../../types'
 import { getPlatformScopeClubId } from '../clubContext'
 import { activeClub, activeClubBySlug, clubRoleFor, isPlatformSuperadmin } from './access'
 import { todayISO, uid } from './common'
@@ -181,23 +181,29 @@ function buildPayload(
   const statsMap = new Map<string, {
     wins: number
     losses: number
+    pointsFor: number
+    pointsAgainst: number
     scoreDiff: number
     outcomes: boolean[]
   }>()
 
-  const recordOutcome = (memberId: string, won: boolean, diff: number) => {
-    const cur = statsMap.get(memberId) ?? { wins: 0, losses: 0, scoreDiff: 0, outcomes: [] }
+  const recordOutcome = (memberId: string, won: boolean, pf: number, pa: number) => {
+    const cur = statsMap.get(memberId) ?? { wins: 0, losses: 0, pointsFor: 0, pointsAgainst: 0, scoreDiff: 0, outcomes: [] }
     if (won) cur.wins += 1
     else cur.losses += 1
-    cur.scoreDiff += diff
+    cur.pointsFor += pf
+    cur.pointsAgainst += pa
+    cur.scoreDiff += pf - pa
     cur.outcomes.push(won)
     statsMap.set(memberId, cur)
   }
 
   for (const match of completed) {
-    const diffA = match.score_a != null && match.score_b != null ? match.score_a - match.score_b : 0
-    for (const id of match.team_a_ids) recordOutcome(id, match.winner_side === 'a', diffA)
-    for (const id of match.team_b_ids) recordOutcome(id, match.winner_side === 'b', -diffA)
+    const hasScore = match.score_a != null && match.score_b != null
+    const sa = hasScore ? match.score_a! : 0
+    const sb = hasScore ? match.score_b! : 0
+    for (const id of match.team_a_ids) recordOutcome(id, match.winner_side === 'a', sa, sb)
+    for (const id of match.team_b_ids) recordOutcome(id, match.winner_side === 'b', sb, sa)
   }
 
   const ranked: LeaderboardEntry[] = []
@@ -220,16 +226,19 @@ function buildPayload(
       losses: stat.losses,
       games_played: gamesPlayed,
       win_pct: Math.round((stat.wins * 100) / Math.max(gamesPlayed, 1)),
+      points_for: stat.pointsFor,
+      points_against: stat.pointsAgainst,
       score_diff: stat.scoreDiff,
+      point_ratio: computePointRatio(stat.pointsFor, stat.pointsAgainst),
       streak: firstWon ? streakLen : -streakLen,
     })
   }
 
   ranked.sort((a, b) =>
-    b.points - a.points
-    || b.wins - a.wins
-    || (b.wins / Math.max(b.games_played, 1)) - (a.wins / Math.max(a.games_played, 1))
+    b.wins - a.wins
     || b.score_diff - a.score_diff
+    || pointRatioSortKey(b.points_for ?? 0, b.points_against ?? 0) - pointRatioSortKey(a.points_for ?? 0, a.points_against ?? 0)
+    || (b.points_for ?? 0) - (a.points_for ?? 0)
     || b.games_played - a.games_played
     || a.full_name.toLowerCase().localeCompare(b.full_name.toLowerCase())
     || a.member_id.localeCompare(b.member_id),

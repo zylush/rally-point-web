@@ -381,7 +381,10 @@ describe('Tournaments pages & TV views (Phase 2)', () => {
     await user.click(screen.getByRole('tab', { name: /Players \(4\)/i }))
     expect(await screen.findByText(/Seed #1/i)).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /Standings/i }))
-    expect(await screen.findByText(/0 pts/i)).toBeInTheDocument()
+    for (const col of ['Wins', 'Losses', 'Scored', 'Allowed', 'Diff', 'Ratio']) {
+      expect(await screen.findByRole('columnheader', { name: col })).toBeInTheDocument()
+    }
+    expect(screen.getByText('Mia Member')).toBeInTheDocument()
   })
 
   it('switches TV board to Tournament view while preserving venue query parameter', async () => {
@@ -943,7 +946,7 @@ describe('Tournaments pages & TV views (Phase 2)', () => {
     await user.click(screen.getByRole('button', { name: /Try again/i }))
     await user.click(await screen.findByRole('tab', { name: /Standings/i }))
     expect(screen.getByText('2 losses in a row')).toBeInTheDocument()
-    expect(screen.getByText(/Diff -4/i)).toBeInTheDocument()
+    expect(screen.getByText('-4')).toBeInTheDocument()
     pubDetailErr.unmount()
 
     auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
@@ -1458,7 +1461,11 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     )
     expect(await screen.findByRole('heading', { name: 'Round 1' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /Standings/i }))
-    expect(await screen.findByText(/Diff \+10 · PF 22/i)).toBeInTheDocument()
+    expect(await screen.findByRole('columnheader', { name: 'Ratio' })).toBeInTheDocument()
+    expect(screen.getByText('+10')).toBeInTheDocument()
+    expect(screen.getByText('22')).toBeInTheDocument()
+    expect(screen.getByText('12')).toBeInTheDocument()
+    expect(screen.getByText('1.83')).toBeInTheDocument()
     rrView.unmount()
 
     const kotcDetail: TournamentDetail = {
@@ -2266,7 +2273,7 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
         court_id: 'c-1',
       }, 'rally-point-gensan'),
     )
-    expect(within(dialog).getByText(/Serving · #2/i)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/Serving · 2nd server/i)).toHaveTextContent('2')
 
     await user.click(within(dialog).getByRole('button', { name: /\+1 Mia Member \/ Jonah Cruz/i }))
     await waitFor(() => expect(api.recordLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally_a', 'rally-point-gensan'))
@@ -2318,6 +2325,33 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     expect(screen.queryByRole('button', { name: /Open live scorekeeper/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Live score$/i })).not.toBeInTheDocument()
     pubView.unmount()
+
+    const sideOutDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: { ...bracketDetail.tournament, team_size: 2 },
+      can_score: false,
+      can_manage: false,
+      matches: [{
+        ...bracketDetail.matches[0],
+        status: 'playing',
+        live_scoring_mode: 'side_out',
+        live_target_points: 11,
+        live_score_a: 4,
+        live_score_b: 2,
+        live_serving_side: 'a',
+        live_server_number: 2,
+      }],
+    }
+    vi.mocked(api.publicTournament).mockResolvedValueOnce(sideOutDetail)
+    const sideOutView = render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByLabelText('Serving · 2nd server')).toHaveTextContent('2')
+    sideOutView.unmount()
   })
 
   it('renders TvBoard Live scores view with featured spotlight, multi-court grid, up next, recent results, and empty state', async () => {

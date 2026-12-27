@@ -20,6 +20,7 @@ const publicFiles = [
   'src/components/BookingSteps.tsx',
   'src/components/CallDayPicker.tsx',
   'src/components/LeaderboardView.tsx',
+  'src/components/StandingsTable.tsx',
   'src/components/TournamentView.tsx',
   'src/components/PhotoCredits.tsx',
   'src/components/ErrorBoundary.tsx',

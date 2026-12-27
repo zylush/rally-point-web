@@ -4,6 +4,7 @@ import type {
   OpenPlayMessage,
   OpenPlaySession,
 } from '../../types'
+import { resolveOpenPlaySkillLevels } from '../../types'
 import { activeClubId, clubRoleFor, isPlatformSuperadmin } from './access'
 import { tidyName } from './account'
 import { todayISO, uid } from './common'
@@ -168,6 +169,8 @@ export const openPlayExtrasOperations = {
         const walkInCount = allRegs.filter((r) => r.status === 'confirmed' && Boolean(r.is_walk_in)).length
         return {
           ...op,
+          skill_levels: resolveOpenPlaySkillLevels(op),
+          skill_level_other: op.skill_level_other ?? null,
           club_slug: club?.slug,
           can_confirm_payments: a.can_confirm_payments,
           confirmed_seats: confirmedCount,

@@ -3,7 +3,9 @@ import { Link, useParams } from 'react-router-dom'
 import { ChevronLeft, Radio, Trophy } from 'lucide-react'
 import { PublicFrame } from '../components/PublicFrame'
 import { LoadingBlock } from '../components/Shell'
+import { StandingsTable } from '../components/StandingsTable'
 import { api } from '../lib/api'
+import { useClubLiveRefresh } from '../lib/livePulse'
 import type { RallyPlayer, RallySnapshot } from '../types'
 
 function teamLabel(ids: string[], map: Map<string, RallyPlayer>): string {
@@ -36,6 +38,10 @@ export function RallyWatchPage() {
     const timer = window.setInterval(() => void load(), 10000)
     return () => window.clearInterval(timer)
   }, [load])
+
+  useClubLiveRefresh([snap?.club?.id, slug], () => {
+    void load()
+  }, 15000)
 
   const playerMap = useMemo(() => new Map((snap?.players ?? []).map((p) => [p.id, p])), [snap?.players])
   const playing = useMemo(() => (snap?.matches ?? []).filter((m) => m.status === 'playing'), [snap?.matches])
@@ -91,17 +97,77 @@ export function RallyWatchPage() {
               </p>
             ) : (
               <div className="grid gap-3 md:grid-cols-2">
-                {playing.map((m) => (
-                  <article key={m.id} className={`rounded-2xl border p-4 space-y-2 ${dark ? 'border-emerald-500/40 bg-slate-900 text-white' : 'border-line bg-white text-ink'}`}>
-                    <div className="flex items-center justify-between">
-                      <span className="pill pill-ok">{m.court_name}</span>
-                      <span className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>Round {m.round_number}</span>
-                    </div>
-                    <p className="text-subtitle font-bold">{teamLabel(m.team_a_player_ids, playerMap)}</p>
-                    <p className={`text-body font-semibold ${dark ? 'text-slate-400' : 'text-muted'}`}>vs</p>
-                    <p className="text-subtitle font-bold">{teamLabel(m.team_b_player_ids, playerMap)}</p>
-                  </article>
-                ))}
+                {playing.map((m) => {
+                  const liveActive = Boolean(m.live_started_at)
+                  const liveMode = m.live_scoring_mode ?? 'side_out'
+                  const showServerNum = liveMode === 'side_out' && snap.session!.team_size === 2
+                  const serveSide = m.live_serving_side ?? 'a'
+                  const serverNum = m.live_server_number ?? 2
+                  const renderServerBadge = (side: 'a' | 'b') => {
+                    if (!liveActive || serveSide !== side) return null
+                    if (showServerNum) {
+                      return (
+                        <span
+                          className={`inline-flex min-h-7 min-w-7 items-center justify-center rounded-full px-2 text-body font-black tabular-nums ${
+                            dark ? 'bg-emerald-400 text-emerald-950' : 'bg-emerald-600 text-white'
+                          }`}
+                          aria-label={`Serving · ${serverNum === 2 ? '2nd server' : '1st server'}`}
+                          data-testid={`watch-server-${side}`}
+                        >
+                          {serverNum}
+                        </span>
+                      )
+                    }
+                    return (
+                      <span
+                        className={`pill ${dark ? 'bg-emerald-500 text-emerald-950 font-bold' : 'pill-ok'}`}
+                        data-testid={`watch-server-${side}`}
+                      >
+                        Serving
+                      </span>
+                    )
+                  }
+                  return (
+                    <article key={m.id} className={`rounded-2xl border p-4 space-y-3 ${dark ? 'border-emerald-500/40 bg-slate-900 text-white' : 'border-line bg-white text-ink'}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="pill pill-ok">{m.court_name}</span>
+                          {liveActive ? (
+                            <span className={`pill font-semibold ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-ink'}`}>
+                              {liveMode === 'side_out' ? `Side-out to ${snap.session!.scoring_target}` : `Rally to ${snap.session!.scoring_target}`}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>Round {m.round_number}</span>
+                      </div>
+
+                      {liveActive ? (
+                        <div className="space-y-2">
+                          <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 ${dark ? 'bg-slate-950/70' : 'bg-slate-50 border border-line'}`}>
+                            <p className="min-w-0 flex-1 text-subtitle font-bold truncate">{teamLabel(m.team_a_player_ids, playerMap)}</p>
+                            <div className="flex shrink-0 flex-col items-center gap-1 min-w-12">
+                              <span className="text-3xl sm:text-4xl font-black tabular-nums leading-none">{Number(m.live_score_a ?? 0)}</span>
+                              {renderServerBadge('a')}
+                            </div>
+                          </div>
+                          <div className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 ${dark ? 'bg-slate-950/70' : 'bg-slate-50 border border-line'}`}>
+                            <p className="min-w-0 flex-1 text-subtitle font-bold truncate">{teamLabel(m.team_b_player_ids, playerMap)}</p>
+                            <div className="flex shrink-0 flex-col items-center gap-1 min-w-12">
+                              <span className="text-3xl sm:text-4xl font-black tabular-nums leading-none">{Number(m.live_score_b ?? 0)}</span>
+                              {renderServerBadge('b')}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-subtitle font-bold">{teamLabel(m.team_a_player_ids, playerMap)}</p>
+                          <p className={`text-body font-semibold ${dark ? 'text-slate-400' : 'text-muted'}`}>vs</p>
+                          <p className="text-subtitle font-bold">{teamLabel(m.team_b_player_ids, playerMap)}</p>
+                        </>
+                      )}
+                    </article>
+                  )
+                })}
               </div>
             )}
           </section>
@@ -121,23 +187,32 @@ export function RallyWatchPage() {
             )}
           </section>
 
-          <section className={`rounded-2xl border p-4 space-y-2 ${dark ? 'border-slate-800 bg-slate-900' : 'border-line bg-white'}`} aria-labelledby="watch-standings-heading">
-            <h2 id="watch-standings-heading" className="flex items-center gap-2 text-subtitle font-bold">
-              <Trophy size={18} className="text-amber-500" aria-hidden /> Standings
-            </h2>
-            <ul className={`divide-y ${dark ? 'divide-slate-800' : 'divide-line'}`}>
-              {snap.players.map((p, idx) => (
-                <li key={p.id} className="flex items-center justify-between gap-2 py-2 text-body">
-                  <span className="font-semibold">
-                    <span className="mr-2 tabular-nums">#{idx + 1}</span>
-                    {p.public_display_name}
-                  </span>
-                  <span className="tabular-nums font-bold">
-                    {p.wins}W–{p.losses}L · {p.score_diff > 0 ? `+${p.score_diff}` : p.score_diff}
-                  </span>
-                </li>
-              ))}
-            </ul>
+          <section className={`rounded-2xl border overflow-hidden ${dark ? 'border-slate-800 bg-slate-900' : 'border-line bg-white'}`} aria-labelledby="watch-standings-heading">
+            <div className={`border-b px-4 py-3 space-y-0.5 ${dark ? 'border-slate-800' : 'border-line'}`}>
+              <h2 id="watch-standings-heading" className="flex items-center gap-2 text-subtitle font-bold">
+                <Trophy size={18} className="text-amber-500" aria-hidden /> Standings
+              </h2>
+              <p className={`text-caption ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                Ranked by wins, then points difference, then points ratio.
+              </p>
+            </div>
+            <StandingsTable
+              tone={dark ? 'dark' : 'light'}
+              entityHeader="Player"
+              caption="Open Play live standings"
+              emptyMessage="No players ranked yet."
+              rows={snap.players.map((p, idx) => ({
+                key: p.id,
+                rank: idx + 1,
+                label: <span className={`text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>{p.public_display_name}</span>,
+                wins: p.wins,
+                losses: p.losses,
+                pointsFor: p.points_for,
+                pointsAgainst: p.points_against,
+                scoreDiff: p.score_diff,
+                pointRatio: p.point_ratio,
+              }))}
+            />
           </section>
         </div>
       )}

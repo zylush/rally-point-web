@@ -459,6 +459,7 @@ function PlayerSettingsCard({ onSaved, onToast }: { onSaved: () => Promise<void>
               <select id="profile-skill-level" className="input" value={skill} onChange={(e) => setSkill(e.target.value as '' | SelfSkillLevel)}>
                 <option value="">Not set</option>
                 <option value="beginner">Beginner</option>
+                <option value="novice">Novice</option>
                 <option value="intermediate">Intermediate</option>
                 <option value="advanced">Advanced</option>
               </select>

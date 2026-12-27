@@ -289,4 +289,149 @@ describe('Phase 2 & 3 review fix UI checks', () => {
     })
     expect(await screen.findByText(/Cancelled 3 upcoming sessions in series/i)).toBeInTheDocument()
   })
+
+  it('lets admins delete empty sessions, cancel sessions with players, and guards staff/history', async () => {
+    const user = userEvent.setup()
+    const adminUser = demoStore.login('admin@brinely.info', 'admin123')
+    const start = new Date(Date.now() + 86400000).toISOString()
+    const end = new Date(Date.now() + 86400000 + 2 * 3600000).toISOString()
+
+    const emptyOp = demoStore.saveOpenPlay({
+      title: 'Accidental Draft',
+      start_at: start,
+      end_at: end,
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+      is_published: false,
+    })
+    const bookedOp = demoStore.saveOpenPlay({
+      title: 'Saturday Booked Session',
+      start_at: new Date(Date.now() + 2 * 86400000).toISOString(),
+      end_at: new Date(Date.now() + 2 * 86400000 + 2 * 3600000).toISOString(),
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+    })
+    demoStore.addOpenPlayWalkIn({
+      open_play_id: bookedOp.id,
+      guest_name: 'Walk In Player',
+      payment_method: 'comped',
+    })
+    expect(() => demoStore.deleteOpenPlay(bookedOp.id)).toThrow(/Cancel it instead/i)
+
+    const rallyOp = demoStore.saveOpenPlay({
+      title: 'Rally History Session',
+      start_at: new Date(Date.now() + 3 * 86400000).toISOString(),
+      end_at: new Date(Date.now() + 3 * 86400000 + 2 * 3600000).toISOString(),
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+    })
+    demoStore.addOpenPlayWalkIn({ open_play_id: rallyOp.id, guest_name: 'P1', payment_method: 'comped' })
+    demoStore.addOpenPlayWalkIn({ open_play_id: rallyOp.id, guest_name: 'P2', payment_method: 'comped' })
+    const rs = demoStore.startOrUpdateRally(rallyOp.id, {
+      mode: 'fair_rotation',
+      team_size: 1,
+      scoring_target: 11,
+      kotc_streak_cap: 3,
+      skill_balanced: false,
+      counts_for_rating: false,
+      court_ids: [],
+    })
+    demoStore.createRallyMatches(rallyOp.id, [
+      { court_name: 'Court 1', team_a_player_ids: [rs.players[0].id], team_b_player_ids: [rs.players[1].id] },
+    ])
+    expect(() => demoStore.deleteOpenPlay(rallyOp.id)).toThrow(/Cancel it instead/i)
+
+    demoStore.login('staff@brinely.info', 'staff123')
+    expect(() => demoStore.deleteOpenPlay(emptyOp.id)).toThrow(/admin/i)
+    expect(() => demoStore.cancelOpenPlay(emptyOp.id)).toThrow(/admin/i)
+
+    demoStore.login('admin@brinely.info', 'admin123')
+    renderWithAuth(adminUser, <OpenPlayManage role="admin" />)
+
+    // Delete empty session via 2-step confirmation
+    const emptyHeading = await screen.findByRole('heading', { name: 'Accidental Draft' })
+    const emptyCard = emptyHeading.closest('section')!
+    await user.click(within(emptyCard).getByRole('button', { name: /Delete/i }))
+    await user.click(within(emptyCard).getByRole('button', { name: 'Confirm delete' }))
+    expect(await screen.findByText('Open play session deleted')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Accidental Draft' })).not.toBeInTheDocument()
+
+    // Cancel booked session via 2-step confirmation -> moves to Past & cancelled tab
+    const bookedHeading = await screen.findByRole('heading', { name: 'Saturday Booked Session' })
+    const bookedCard = bookedHeading.closest('section')!
+    await user.click(within(bookedCard).getByRole('button', { name: 'Cancel session' }))
+    await user.click(within(bookedCard).getByRole('button', { name: 'Confirm cancel' }))
+    expect(await screen.findByText('Open play session cancelled')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Saturday Booked Session' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: /Past & cancelled/i }))
+    expect(await screen.findByRole('heading', { name: 'Saturday Booked Session' })).toBeInTheDocument()
+  })
+
+  it('paginates OpenPlayManage with Upcoming / Past tabs and Show more button', async () => {
+    const user = userEvent.setup()
+    const adminUser = demoStore.login('admin@brinely.info', 'admin123')
+    for (let i = 1; i <= 12; i += 1) {
+      demoStore.saveOpenPlay({
+        title: `Upcoming Session ${i}`,
+        start_at: new Date(Date.now() + (i + 10) * 86400000).toISOString(),
+        end_at: new Date(Date.now() + (i + 10) * 86400000 + 2 * 3600000).toISOString(),
+        capacity: 8,
+        fee: 0,
+        skill_level: 'all',
+      })
+    }
+
+    renderWithAuth(adminUser, <OpenPlayManage role="admin" />)
+    expect(await screen.findByRole('tab', { name: /Upcoming/i })).toHaveAttribute('aria-selected', 'true')
+    const showMore = await screen.findByRole('button', { name: /Show more sessions/i })
+    await user.click(showMore)
+    expect(await screen.findByRole('heading', { name: 'Upcoming Session 12' })).toBeInTheDocument()
+  })
+
+  it('supports multi-select skill levels including Novice and required Others text', async () => {
+    const user = userEvent.setup()
+    const adminUser = demoStore.login('admin@brinely.info', 'admin123')
+    const start = new Date(Date.now() + 3 * 86400000).toISOString()
+    const end = new Date(Date.now() + 3 * 86400000 + 2 * 3600000).toISOString()
+
+    expect(() =>
+      demoStore.saveOpenPlay({
+        title: 'Invalid Other Level',
+        start_at: start,
+        end_at: end,
+        capacity: 8,
+        fee: 0,
+        skill_level: 'all',
+        skill_levels: ['beginner', 'other'],
+        skill_level_other: '   ',
+      }),
+    ).toThrow(/specify the other skill level/i)
+
+    renderWithAuth(adminUser, <OpenPlayManage role="admin" />)
+    await user.click(await screen.findByRole('button', { name: /New session/i }))
+
+    const titleInput = screen.getByLabelText('Title')
+    await user.clear(titleInput)
+    await user.type(titleInput, 'Mixed Ladder Night')
+
+    await user.click(screen.getByRole('button', { name: 'Beginners' }))
+    await user.click(screen.getByRole('button', { name: 'Novice' }))
+    await user.click(screen.getByRole('button', { name: 'Others' }))
+
+    const otherInput = screen.getByLabelText('Specify other level')
+    // Use fireEvent/submit validation via clicking publish with whitespace
+    await user.type(otherInput, '   ')
+    await user.click(screen.getByRole('button', { name: 'Publish session' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/specify the other skill level/i)
+
+    await user.clear(otherInput)
+    await user.type(otherInput, 'DUPR 3.25+')
+    await user.click(screen.getByRole('button', { name: 'Publish session' }))
+
+    expect(await screen.findByText(/Beginners · Novice · DUPR 3\.25\+/)).toBeInTheDocument()
+  })
 })

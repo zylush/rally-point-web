@@ -86,7 +86,7 @@ export interface DemoDB {
   openPlayMessages?: Array<OpenPlayMessage & { club_id: string; deleted_at?: string | null }>
   rallySessions?: RallySession[]
   rallyPlayers?: RallyPlayer[]
-  rallyMatches?: RallyMatch[]
+  rallyMatches?: DemoRallyMatch[]
   playerSeasonRatings?: PlayerSeasonRating[]
   playerBadges?: Array<PlayerBadge & { user_id: string }>
   reminders: Reminder[]
@@ -144,6 +144,19 @@ export interface DemoDB {
   feeQr?: PlatformFeeQr | null
   feeProofs?: DemoFeeProof[]
   sessionUserId: string | null
+}
+
+/** Internal undo snapshot for Open Play Rally live scoring. */
+export interface DemoRallyLiveSnapshot {
+  a: number
+  b: number
+  serving_side: MatchSide
+  server_number: 1 | 2
+}
+
+/** A Rally match as stored in the demo store (strips live_history before returning to callers). */
+export interface DemoRallyMatch extends RallyMatch {
+  live_history?: DemoRallyLiveSnapshot[]
 }
 
 /** A recorded club match as stored in the demo store. */

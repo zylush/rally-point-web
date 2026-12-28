@@ -21,6 +21,7 @@ const publicFiles = [
   'src/components/CallDayPicker.tsx',
   'src/components/LeaderboardView.tsx',
   'src/components/StandingsTable.tsx',
+  'src/components/BigScreenCourtWall.tsx',
   'src/components/TournamentView.tsx',
   'src/components/PhotoCredits.tsx',
   'src/components/ErrorBoundary.tsx',

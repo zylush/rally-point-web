@@ -5039,6 +5039,11 @@ export const tournamentOperations = {
         .filter((c) => c.club_id === club.id)
         .map((c) => [c.id, c]),
     )
+    const venuesById = new Map(
+      (db.venues ?? [])
+        .filter((v) => v.club_id === club.id)
+        .map((v) => [v.id, v]),
+    )
 
     const roundsByTour = new Map<string, { main: number; loser: number }>()
     for (const [tourId] of relevantTournaments) {
@@ -5066,6 +5071,8 @@ export const tournamentOperations = {
       const aEntries = m.team_a_entry_ids ?? []
       const bEntries = m.team_b_entry_ids ?? []
 
+      const resolvedVenueId = court?.venue_id ?? t.venue_id ?? null
+
       return {
         id: m.id,
         tournament_id: t.id,
@@ -5081,7 +5088,8 @@ export const tournamentOperations = {
         pool_label: m.pool_label ?? null,
         court_id: m.court_id,
         court_name: court?.name ?? null,
-        venue_id: court?.venue_id ?? t.venue_id ?? null,
+        venue_id: resolvedVenueId,
+        venue_name: (resolvedVenueId ? venuesById.get(resolvedVenueId)?.name : null) ?? null,
         team_a_name: teamA?.name ?? null,
         team_b_name: teamB?.name ?? null,
         team_a_seed: teamA?.seed ?? null,

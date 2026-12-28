@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from '../context/AuthProvider'
@@ -265,5 +265,223 @@ describe('Phase 4 Rally runner & public Watch board', () => {
     expect(finished.players[0].points_against).toBe(1)
     expect(finished.players[0].score_diff).toBe(1)
     expect(finished.players[0].point_ratio).toBe(2)
+  })
+
+  it('switches RallyWatchPage to Big screen court wall with privacy-safe names, server badge, waiting strip, and standings toggle', async () => {
+    const user = userEvent.setup()
+    demoStore.login('admin@brinely.info', 'admin123')
+    const start = new Date(Date.now() + 86400000).toISOString()
+    const end = new Date(Date.now() + 86400000 + 2 * 3600000).toISOString()
+    const op = demoStore.saveOpenPlay({
+      title: 'Friday LED Wall',
+      start_at: start,
+      end_at: end,
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+    })
+    for (const name of ['Ana Reyes', 'Ben Cruz', 'Cara Diaz', 'Dan Lim', 'Eva Ramos']) {
+      demoStore.addOpenPlayWalkIn({ open_play_id: op.id, guest_name: name, payment_method: 'comped' })
+    }
+    const started = demoStore.startOrUpdateRally(op.id, {
+      mode: 'fair_rotation',
+      team_size: 2,
+      scoring_target: 11,
+      kotc_streak_cap: 3,
+      skill_balanced: false,
+      counts_for_rating: false,
+      court_ids: [],
+    })
+    const withMatch = demoStore.createRallyMatches(op.id, [
+      {
+        court_name: 'Court 1',
+        team_a_player_ids: [started.players[0].id, started.players[1].id],
+        team_b_player_ids: [started.players[2].id, started.players[3].id],
+      },
+    ])
+    const matchId = withMatch.matches[0].id
+    demoStore.startRallyLiveScoring(matchId, { scoring_mode: 'side_out', win_by_two: true, serving_side: 'a' })
+    demoStore.recordRallyLivePoint(matchId, 'rally_a')
+    demoStore.logout()
+
+    render(
+      <MemoryRouter initialEntries={[`/clubs/rally-point-gensan/open-play/${op.id}/watch`]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/clubs/:slug/open-play/:openPlayId/watch" element={<RallyWatchPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Big screen' }))
+    expect(await screen.findByLabelText('Big screen live court wall')).toBeInTheDocument()
+    expect(screen.getByText('Court 1')).toBeInTheDocument()
+    expect(screen.getByTestId('watch-server-a')).toHaveTextContent('Server 2')
+    expect(screen.getByLabelText('Score call 1–0–2')).toBeInTheDocument()
+    expect(screen.getByText(/Ana R\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Ana Reyes/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Up next \(1\)/i)).toHaveTextContent('Eva R.')
+    expect(screen.queryByRole('heading', { name: 'Standings' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Standings' }))
+    expect(screen.getByRole('heading', { name: 'Standings' })).toBeInTheDocument()
+
+    expect(screen.getByLabelText('Big screen live court wall')).toHaveAttribute('data-wall-theme', 'night')
+    await user.click(screen.getByRole('button', { name: 'Day mode' }))
+    expect(screen.getByLabelText('Big screen live court wall')).toHaveAttribute('data-wall-theme', 'day')
+    await user.click(screen.getByRole('button', { name: 'Night mode' }))
+    expect(screen.getByLabelText('Big screen live court wall')).toHaveAttribute('data-wall-theme', 'night')
+
+    await user.click(screen.getByRole('button', { name: 'Standard view' }))
+    expect(await screen.findByRole('button', { name: 'Big screen' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Big screen live court wall')).not.toBeInTheDocument()
+  })
+
+  it('pops a privacy-safe winner spotlight on RallyWatchPage Big screen when a match finishes', async () => {
+    const user = userEvent.setup()
+    demoStore.login('admin@brinely.info', 'admin123')
+    const start = new Date(Date.now() + 86400000).toISOString()
+    const end = new Date(Date.now() + 86400000 + 2 * 3600000).toISOString()
+    const op = demoStore.saveOpenPlay({
+      title: 'Friday Spotlight Night',
+      start_at: start,
+      end_at: end,
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+    })
+    for (const name of ['Ana Reyes', 'Ben Cruz', 'Cara Diaz', 'Dan Lim']) {
+      demoStore.addOpenPlayWalkIn({ open_play_id: op.id, guest_name: name, payment_method: 'comped' })
+    }
+    const started = demoStore.startOrUpdateRally(op.id, {
+      mode: 'fair_rotation',
+      team_size: 2,
+      scoring_target: 11,
+      kotc_streak_cap: 3,
+      skill_balanced: false,
+      counts_for_rating: false,
+      court_ids: [],
+    })
+    const withMatch = demoStore.createRallyMatches(op.id, [
+      {
+        court_id: started.available_courts[0]?.id ?? null,
+        court_name: 'Court 1',
+        team_a_player_ids: [started.players[0].id, started.players[1].id],
+        team_b_player_ids: [started.players[2].id, started.players[3].id],
+      },
+    ])
+    const matchId = withMatch.matches[0].id
+    demoStore.startRallyLiveScoring(matchId, { scoring_mode: 'side_out', win_by_two: true, serving_side: 'a' })
+
+    const intervalCallbacks: (() => void)[] = []
+    vi.spyOn(window, 'setInterval').mockImplementation(((cb: TimerHandler) => {
+      if (typeof cb === 'function') intervalCallbacks.push(cb as () => void)
+      return intervalCallbacks.length as unknown as number
+    }) as typeof window.setInterval)
+
+    render(
+      <MemoryRouter initialEntries={[`/clubs/rally-point-gensan/open-play/${op.id}/watch?view=wall`]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/clubs/:slug/open-play/:openPlayId/watch" element={<RallyWatchPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByLabelText('Big screen live court wall')).toBeInTheDocument()
+    const liveCourts = screen.getByLabelText('Live courts')
+    expect(await within(liveCourts).findByText(/Gensan Main|Rally Point Gensan|Rally Point Lagao/i)).toBeInTheDocument()
+    expect(screen.queryByTestId('big-screen-winner-spotlight')).not.toBeInTheDocument()
+
+    demoStore.recordRallyScore(matchId, 11, 7)
+
+    await act(async () => {
+      for (const cb of intervalCallbacks) cb()
+    })
+
+    const spotlight = await screen.findByTestId('big-screen-winner-spotlight')
+    expect(within(spotlight).getByText('Court 1')).toBeInTheDocument()
+    expect(within(spotlight).getByText(/Gensan Main|Rally Point Gensan|Rally Point Lagao/i)).toBeInTheDocument()
+    expect(within(spotlight).getByText(/Ana R\./)).toBeInTheDocument()
+    expect(within(spotlight).queryByText(/Ana Reyes/)).not.toBeInTheDocument()
+    expect(within(spotlight).getByText('11')).toBeInTheDocument()
+    expect(within(spotlight).getByText('7')).toBeInTheDocument()
+
+    await user.click(within(spotlight).getByRole('button', { name: 'Dismiss winner announcement' }))
+    expect(screen.queryByTestId('big-screen-winner-spotlight')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Last winner' }))
+    expect(screen.getByTestId('big-screen-winner-spotlight')).toBeInTheDocument()
+  })
+
+  it('locks Open Play live scoring buttons once configured target points are won and unlocks on Undo', async () => {
+    const user = userEvent.setup()
+    demoStore.login('admin@brinely.info', 'admin123')
+    const start = new Date(Date.now() + 86400000).toISOString()
+    const end = new Date(Date.now() + 86400000 + 2 * 3600000).toISOString()
+    const op = demoStore.saveOpenPlay({
+      title: 'Target Lock Night',
+      start_at: start,
+      end_at: end,
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+    })
+    for (const name of ['Ana Reyes', 'Ben Cruz', 'Cara Diaz', 'Dan Lim']) {
+      demoStore.addOpenPlayWalkIn({ open_play_id: op.id, guest_name: name, payment_method: 'comped' })
+    }
+    const started = demoStore.startOrUpdateRally(op.id, {
+      mode: 'fair_rotation',
+      team_size: 2,
+      scoring_target: 11,
+      kotc_streak_cap: 3,
+      skill_balanced: false,
+      counts_for_rating: false,
+      court_ids: [],
+    })
+    const withMatch = demoStore.createRallyMatches(op.id, [
+      {
+        court_name: 'Court 1',
+        team_a_player_ids: [started.players[0].id, started.players[1].id],
+        team_b_player_ids: [started.players[2].id, started.players[3].id],
+      },
+    ])
+    const matchId = withMatch.matches[0].id
+    demoStore.startRallyLiveScoring(matchId, { scoring_mode: 'rally', win_by_two: true, serving_side: 'a' })
+    for (let i = 0; i < 10; i += 1) demoStore.recordRallyLivePoint(matchId, 'rally_a')
+    for (let i = 0; i < 9; i += 1) demoStore.recordRallyLivePoint(matchId, 'rally_b')
+
+    render(
+      <MemoryRouter initialEntries={[`/open-play/${op.id}/rally`]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/open-play/:openPlayId/rally" element={<RallyRunnerPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Live score/i }))
+    const scoreA = await screen.findByRole('button', { name: /\+1 Ana Reyes \/ Ben Cruz/i })
+    const scoreB = screen.getByRole('button', { name: /\+1 Cara Diaz \/ Dan Lim/i })
+    const switchBtn = screen.getByRole('button', { name: /Switch serve/i })
+    expect(scoreA).toBeEnabled()
+
+    // 11–9 reaches target 11 with win-by-2 -> locks scoring buttons
+    await user.click(scoreA)
+    expect(await screen.findByRole('status')).toHaveTextContent(/Game point reached/i)
+    expect(scoreA).toBeDisabled()
+    expect(scoreB).toBeDisabled()
+    expect(switchBtn).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Finish & save game/i })).toBeEnabled()
+
+    // Undo drops back to 10–9 -> re-enables scoring buttons
+    await user.click(screen.getByRole('button', { name: /^Undo$/i }))
+    await user.hover(scoreA)
+    expect(scoreA).toBeEnabled()
+    expect(scoreB).toBeEnabled()
+    expect(switchBtn).toBeEnabled()
   })
 })

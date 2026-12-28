@@ -11,6 +11,7 @@ import type {
   RallyPlayer,
   RallySnapshot,
 } from '../types'
+import { formatPickleballScoreCall } from '../types'
 
 function teamLabel(ids: string[], map: Map<string, RallyPlayer>): string {
   return ids.map((id) => map.get(id)?.display_name ?? 'Player').join(' / ')
@@ -89,6 +90,7 @@ export function RallyLiveScorekeeperModal({
   const serverNum: 1 | 2 = (match.live_server_number ?? (mode === 'side_out' && teamSize === 2 ? 2 : 1)) as 1 | 2
   const historyCount = Number(match.live_history_count ?? 0)
   const showServerNum = mode === 'side_out' && teamSize === 2
+  const scoreCall = formatPickleballScoreCall(scoreA, scoreB, servingSide, serverNum, showServerNum)
   const thresholdReached = started && isSetWon(scoreA, scoreB, targetPoints, useWinByTwo)
 
   async function runAction(key: string, fn: () => Promise<RallySnapshot>, fallback: string, toastMsg?: string) {
@@ -121,7 +123,7 @@ export function RallyLiveScorekeeperModal({
   }
 
   async function handlePoint(action: RallyLivePointAction) {
-    if (!match) return
+    if (!match || thresholdReached) return
     setConfirmReset(false)
     await runAction(
       `point-${action}`,
@@ -163,11 +165,11 @@ export function RallyLiveScorekeeperModal({
     if (showServerNum) {
       return (
         <span
-          className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-full bg-emerald-600 px-2.5 text-subtitle font-black tabular-nums text-white"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-caption font-black tabular-nums text-white whitespace-nowrap"
           aria-label={`Serving · ${serverOrdinal(serverNum)}`}
           data-testid={`rally-server-${side}`}
         >
-          {serverNum}
+          Server {serverNum}
         </span>
       )
     }
@@ -291,6 +293,9 @@ export function RallyLiveScorekeeperModal({
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2">
+                <span className="pill bg-brand-900 text-white font-black tabular-nums" aria-label={`Score call ${scoreCall}`}>
+                  Call: {scoreCall}
+                </span>
                 <span className="pill bg-slate-100 text-ink font-semibold">
                   {mode === 'side_out' ? `Side-out to ${targetPoints}` : `Rally to ${targetPoints}`}
                   {useWinByTwo ? ' · Win by 2' : ''}
@@ -330,14 +335,14 @@ export function RallyLiveScorekeeperModal({
 
               {thresholdReached ? (
                 <p className="notice notice-ok text-body font-semibold" role="status">
-                  Game point reached — tap Finish &amp; save game below.
+                  Game point reached — tap Finish &amp; save game below, or Undo to adjust.
                 </p>
               ) : null}
 
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || thresholdReached}
                   aria-busy={busy === 'point-rally_a'}
                   onClick={() => void handlePoint('rally_a')}
                   className="btn-primary min-h-20 flex-col gap-0.5 px-3 py-3 text-center"
@@ -349,7 +354,7 @@ export function RallyLiveScorekeeperModal({
 
                 <button
                   type="button"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || thresholdReached}
                   aria-busy={busy === 'point-rally_b'}
                   onClick={() => void handlePoint('rally_b')}
                   className="btn-primary min-h-20 flex-col gap-0.5 px-3 py-3 text-center"
@@ -363,7 +368,7 @@ export function RallyLiveScorekeeperModal({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || thresholdReached}
                   onClick={() => void handlePoint('switch_serve')}
                   className="btn-secondary min-h-12 flex-1"
                 >

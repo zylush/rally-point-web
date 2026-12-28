@@ -2021,3 +2021,235 @@ input[type='checkbox'] {
 .lesson-row > details[open] {
   flex-basis: 100%;
 }
+
+/* Big-screen TV "Up next" endless broadcast ticker. */
+@keyframes big-screen-ticker {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.big-screen-ticker-track {
+  display: flex;
+  width: max-content;
+  animation: big-screen-ticker 28s linear infinite;
+  will-change: transform;
+}
+
+.big-screen-ticker-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .big-screen-ticker-track {
+    animation: none;
+  }
+}
+
+/* Big-screen TV championship winner spotlight & celebration effects. */
+@keyframes big-screen-winner-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes big-screen-winner-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.9);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes big-screen-winner-sheen {
+  0% {
+    transform: translate3d(-130%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.5;
+  }
+  45% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes big-screen-trophy-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+@keyframes big-screen-confetti-fall {
+  0% {
+    transform: translate3d(0, -16px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(var(--confetti-drift, 18px), 460px, 0) rotate(var(--confetti-rot, 320deg));
+    opacity: 0;
+  }
+}
+
+@keyframes big-screen-winner-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.big-screen-winner-backdrop {
+  background: rgba(2, 8, 22, 0.88);
+  animation: big-screen-winner-fade 220ms ease-out both;
+}
+
+.big-screen-winner-backdrop[data-theme='day'] {
+  background: rgba(11, 42, 91, 0.72);
+}
+
+.big-screen-winner-backdrop[data-tier='champion'] {
+  background: rgba(2, 8, 22, 0.9);
+}
+
+.big-screen-winner-backdrop[data-tier='champion'][data-theme='day'] {
+  background: rgba(11, 42, 91, 0.76);
+}
+
+.big-screen-winner-card {
+  position: relative;
+  overflow: hidden;
+  border: 3px solid #38bdf8;
+  background: #07152c;
+  box-shadow: 0 24px 64px rgba(2, 8, 22, 0.72);
+  animation: big-screen-winner-pop 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.big-screen-winner-card[data-theme='day'] {
+  border-color: #0284c7;
+  background: #ffffff;
+  box-shadow: 0 24px 56px rgba(11, 42, 91, 0.34);
+}
+
+.big-screen-winner-card[data-tier='champion'] {
+  border-color: #fbbf24;
+  box-shadow: 0 24px 64px rgba(2, 8, 22, 0.72);
+}
+
+.big-screen-winner-card[data-tier='champion'][data-theme='day'] {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  box-shadow: 0 24px 56px rgba(11, 42, 91, 0.36);
+}
+
+.big-screen-winner-card::after {
+  content: '';
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 38%;
+  background: rgba(56, 189, 248, 0.14);
+  pointer-events: none;
+  animation: big-screen-winner-sheen 4.5s ease-in-out 0.25s infinite;
+}
+
+.big-screen-winner-card[data-tier='champion']::after {
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.big-screen-trophy-crest {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 5rem;
+  height: 5rem;
+  border-radius: 9999px;
+  border: 2px solid #7dd3fc;
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.big-screen-trophy-crest[data-tier='champion'] {
+  border-color: #fde68a;
+  background: #fbbf24;
+  color: #451a03;
+}
+
+.big-screen-trophy-ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 3px solid rgba(56, 189, 248, 0.85);
+  pointer-events: none;
+  animation: big-screen-trophy-pulse 1.9s ease-out infinite;
+}
+
+.big-screen-trophy-ring[data-tier='champion'] {
+  border-color: rgba(251, 191, 36, 0.85);
+}
+
+.big-screen-confetti-piece {
+  position: absolute;
+  top: -12px;
+  width: 9px;
+  height: 18px;
+  border-radius: 3px;
+  pointer-events: none;
+  animation: big-screen-confetti-fall 3.1s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+}
+
+.big-screen-winner-progress {
+  height: 4px;
+  width: 100%;
+  background: #38bdf8;
+  transform-origin: left center;
+  animation: big-screen-winner-countdown linear forwards;
+}
+
+.big-screen-winner-progress[data-tier='champion'] {
+  background: #fbbf24;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .big-screen-winner-backdrop,
+  .big-screen-winner-card,
+  .big-screen-winner-card::after,
+  .big-screen-trophy-ring,
+  .big-screen-winner-progress {
+    animation: none;
+  }
+
+  .big-screen-confetti-piece {
+    display: none;
+  }
+}

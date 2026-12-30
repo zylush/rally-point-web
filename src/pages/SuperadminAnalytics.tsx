@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Building2, Coins, Landmark, MapPin, PhoneCall, ReceiptText, Trophy } from 'lucide-react'
 import { LoadingShapes, SkeletonBlock } from '../components/Skeleton'
@@ -18,7 +18,14 @@ import {
   type Tone,
 } from '../components/dashboard'
 import { api } from '../lib/api'
-import { parsePeriod, rangeLabel, type PlatformAnalytics } from '../lib/analytics'
+import {
+  formatPhShortTime,
+  parseAnalyticsSelection,
+  periodDescription,
+  rangeLabel,
+  selectionToSearchParams,
+  type PlatformAnalytics,
+} from '../lib/analytics'
 import { platformAnalyticsCsv, platformAnalyticsFilename } from '../lib/analyticsCsv'
 import { downloadCsv } from '../lib/csv'
 import { useFeeLoad } from '../lib/useFeeLoad'
@@ -56,28 +63,30 @@ function Loading() {
  */
 export function PlatformAnalyticsView({ refreshKey = 0 }: { refreshKey?: number }) {
   const [params, setParams] = useSearchParams()
-  const period = parsePeriod(params.get('period'))
-  // Each period is its own read, so a late answer or the old period's figures never show under a new one.
-  const read = useCallback(() => api.platformAnalytics(period), [period])
+  const rawPeriod = params.get('period')
+  const rawFrom = params.get('from')
+  const rawTo = params.get('to')
+  const selection = useMemo(() => {
+    const query = new URLSearchParams()
+    if (rawPeriod) query.set('period', rawPeriod)
+    if (rawFrom) query.set('from', rawFrom)
+    if (rawTo) query.set('to', rawTo)
+    return parseAnalyticsSelection(query)
+  }, [rawPeriod, rawFrom, rawTo])
+
+  // Each selection is its own read, so a late answer or the old period's figures never show under a new one.
+  const read = useCallback(() => api.platformAnalytics(selection), [selection])
   const load = useFeeLoad(read, refreshKey)
   const { data, loading } = load
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <PeriodSwitch
-          value={period}
-          onChange={(next) =>
-            setParams(
-              (current) => {
-                const copy = new URLSearchParams(current)
-                copy.set('period', String(next))
-                return copy
-              },
-              { replace: true },
-            )
-          }
+          value={selection}
+          onChange={(next) => setParams((current) => selectionToSearchParams(next, current), { replace: true })}
           rangeText={data ? rangeLabel(data.period) : undefined}
+          comparisonText={data ? `Compared with ${rangeLabel(data.previous_period)}` : undefined}
         />
         <DownloadCsvButton
           disabled={!data || loading}
@@ -86,7 +95,7 @@ export function PlatformAnalyticsView({ refreshKey = 0 }: { refreshKey?: number 
           }}
         />
       </div>
-      <PeriodNotice load={load} days={period} />
+      <PeriodNotice load={load} periodLabel={periodDescription(selection)} />
       {!data ? (
         loading ? <Loading /> : null
       ) : (
@@ -100,19 +109,34 @@ export function PlatformAnalyticsView({ refreshKey = 0 }: { refreshKey?: number 
 
 function Figures({ data }: { data: PlatformAnalytics }) {
   const { current: cur, previous: prev, by_day: days } = data
-  const points = (pick: (day: PlatformAnalytics['by_day'][number]) => number) =>
-    days.map((day) => ({ key: day.day, label: shortDay(day.day), value: pick(day) }))
+  const isHourly = data.period.kind === '24h' && Array.isArray(data.by_hour) && data.by_hour.length > 0
+  const series = <K extends 'commission' | 'gross' | 'new_clubs' | 'requests'>(key: K) =>
+    isHourly ? data.by_hour!.map((hour) => hour[key]) : days.map((day) => day[key])
+  const points = (key: 'commission' | 'gross') =>
+    isHourly
+      ? data.by_hour!.map((hour) => ({ key: hour.hour_start, label: formatPhShortTime(hour.hour_start), value: hour[key] }))
+      : days.map((day) => ({ key: day.day, label: shortDay(day.day), value: day[key] }))
   const topGross = data.top_clubs[0]?.gross ?? 0
+  const incompleteNotes = data.incomplete_notes?.length
+    ? data.incomplete_notes
+    : data.ledger_capped
+      ? ['Showing the latest 1,000 ledger lines, so the earliest days of this period may be missing.']
+      : []
 
   return (
     <>
       <p className="text-body text-slate-600">
         Figures come from charges the clubs recorded. Players pay the clubs directly, so this is not collected money.
       </p>
-      {data.ledger_capped ? (
-        <p role="status" className="rounded-2xl bg-amber-50 p-4 text-body font-semibold text-amber-900">
-          Showing the latest 1,000 ledger lines, so the earliest days of this period may be missing.
-        </p>
+      {incompleteNotes.length > 0 ? (
+        <div role="status" className="rounded-2xl bg-amber-50 p-4 text-body font-semibold text-amber-900">
+          <p>This report is built on incomplete data:</p>
+          <ul className="mt-1 list-disc pl-5 font-normal">
+            {incompleteNotes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
 
       <FigureGrid label="Period figures">
@@ -124,7 +148,7 @@ function Figures({ data }: { data: PlatformAnalytics }) {
           tone="ok"
           current={cur.commission}
           previous={prev.commission}
-          series={days.map((day) => day.commission)}
+          series={series('commission')}
         />
         <StatCard
           label="Court charges recorded"
@@ -133,7 +157,7 @@ function Figures({ data }: { data: PlatformAnalytics }) {
           icon={Coins}
           current={cur.gross}
           previous={prev.gross}
-          series={days.map((day) => day.gross)}
+          series={series('gross')}
         />
         <StatCard
           label="New clubs"
@@ -142,7 +166,7 @@ function Figures({ data }: { data: PlatformAnalytics }) {
           tone="ink"
           current={cur.new_clubs}
           previous={prev.new_clubs}
-          series={days.map((day) => day.new_clubs)}
+          series={series('new_clubs')}
         />
         <StatCard
           label="Owner requests"
@@ -151,16 +175,25 @@ function Figures({ data }: { data: PlatformAnalytics }) {
           tone="warn"
           current={cur.requests}
           previous={prev.requests}
-          series={days.map((day) => day.requests)}
+          series={series('requests')}
         />
       </FigureGrid>
 
-      <Section title="Platform fees per day" icon={Landmark} id="commission-per-day">
-        <BarChart label="Platform fees per day" points={points((day) => day.commission)} format={peso} tone="ok" />
+      <Section title={isHourly ? 'Platform fees per hour' : 'Platform fees per day'} icon={Landmark} id="commission-per-day">
+        <BarChart
+          label={isHourly ? 'Platform fees per hour' : 'Platform fees per day'}
+          points={points('commission')}
+          format={peso}
+          tone="ok"
+        />
       </Section>
 
-      <Section title="Court charges per day" icon={ReceiptText} id="charges-per-day">
-        <BarChart label="Court charges per day" points={points((day) => day.gross)} format={peso} />
+      <Section title={isHourly ? 'Court charges per hour' : 'Court charges per day'} icon={ReceiptText} id="charges-per-day">
+        <BarChart
+          label={isHourly ? 'Court charges per hour' : 'Court charges per day'}
+          points={points('gross')}
+          format={peso}
+        />
       </Section>
 
       <div className="grid gap-5 lg:grid-cols-2">

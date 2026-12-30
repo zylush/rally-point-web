@@ -51,7 +51,15 @@ export function SuperadminOpenPlay() {
           {clubs.map((club) => <option key={club.club_id} value={club.club_id}>{club.name}</option>)}
         </select>
       </section>
-      {clubId ? <OpenPlayManage key={clubId} role="admin" platformClubId={clubId} embedded /> : null}
+      {clubId ? (
+        <OpenPlayManage
+          key={clubId}
+          role="admin"
+          platformClubId={clubId}
+          platformClubSlug={clubs.find((c) => c.club_id === clubId)?.slug}
+          embedded
+        />
+      ) : null}
     </div>
   )
 }

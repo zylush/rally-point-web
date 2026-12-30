@@ -41,6 +41,36 @@ describe('platformFeeApi (live)', () => {
     expect((await platformFeeApi.payTo()).qr_image_url).toBeNull()
   })
 
+  it('sends a screenshot with the payment in one call', async () => {
+    const proof = { mime_type: 'image/png' as const, image_base64: 'iVBORw0KGgo=' }
+    await platformFeeApi.submitPayment('b1', 'OP123456', '', proof)
+    expect(live.rpc.mock.calls).toEqual([['admin_submit_platform_fee_payment_with_proof', {
+      p_bill_id: 'b1', p_reference: 'OP123456', p_note: '', p_proof_base64: 'iVBORw0KGgo=',
+    }]])
+  })
+
+  it('reads the QR and a screenshot, joining broken base64 lines and trusting only the real type', async () => {
+    expect(await platformFeeApi.qr()).toBeNull()
+    live.results.set('platform_fee_qr', { data: [{ id: 'q1', mime_type: 'text/html', image_base64: 'iVBORw0K\nGgo=', updated_at: 'now' }], error: null })
+    expect(await platformFeeApi.qr()).toEqual({ id: 'q1', mime_type: 'image/png', image_base64: 'iVBORw0KGgo=', updated_at: 'now' })
+    live.results.set('platform_fee_proof', { data: [{ mime_type: 'image/png', image_base64: btoa('<svg></svg>') }], error: null })
+    await expect(platformFeeApi.proof('p1')).rejects.toThrow('could not be opened')
+    expect(live.rpc).toHaveBeenLastCalledWith('platform_fee_proof', { p_payment_id: 'p1' })
+    live.results.set('platform_fee_proof', { data: [], error: null })
+    expect(await platformFeeApi.proof('p1')).toBeNull()
+  })
+
+  it('lists the payments with a screenshot, and sets or removes the QR', async () => {
+    live.results.set('platform_fee_proof_ids', { data: [{ payment_id: 'p1' }], error: null })
+    expect(await platformFeeApi.proofIds()).toEqual(['p1'])
+    await platformFeeApi.setQr({ mime_type: 'image/png', image_base64: 'iVBORw0KGgo=' })
+    expect(live.rpc).toHaveBeenLastCalledWith('platform_set_fee_qr', { p_image_base64: 'iVBORw0KGgo=' })
+    await platformFeeApi.setQr(null)
+    expect(live.rpc).toHaveBeenLastCalledWith('platform_set_fee_qr', { p_image_base64: null })
+    live.results.set('platform_set_fee_qr', { data: null, error: { code: '42501', message: 'Platform access required' } })
+    await expect(platformFeeApi.setQr(null)).rejects.toMatchObject({ code: '42501', message: 'Platform access required' })
+  })
+
   it('passes on the database message, and says plainly when the functions are not on the database yet', async () => {
     live.results.set('admin_submit_platform_fee_payment', { data: null, error: { code: '22023', message: 'This week is closed. Nothing more can be paid on it.' } })
     await expect(platformFeeApi.submitPayment('b1', 'GC123456')).rejects.toThrow('This week is closed.')

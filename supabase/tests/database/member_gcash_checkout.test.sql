@@ -73,7 +73,7 @@ select extensions.is(
 select extensions.ok(
   (select count(*) = 5 and bool_and(p.prosecdef and 'search_path=""' = any(p.proconfig))
    from unnest(array[
-     'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)',
+     'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)',
      'public.release_booking_hold(uuid)',
      'public.submit_booking_payment(uuid, text)',
      'public.staff_confirm_booking_payment(uuid)',
@@ -85,7 +85,7 @@ select extensions.ok(
                    and not has_function_privilege('public', f, 'EXECUTE')
                    and has_function_privilege('authenticated', f, 'EXECUTE'))
    from unnest(array[
-     'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)',
+     'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)',
      'public.release_booking_hold(uuid)',
      'public.submit_booking_payment(uuid, text)',
      'public.staff_confirm_booking_payment(uuid)',

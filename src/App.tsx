@@ -14,7 +14,12 @@ import { MemberCoaches } from './pages/MemberCoaches'
 import { CoachPortal } from './pages/CoachPortal'
 import { MemberPass } from './pages/MemberPass'
 import { AdminOpenPlay, MemberOpenPlay, StaffOpenPlay } from './pages/OpenPlay'
-import { OpenPlayJoinPage, PublicClubOpenPlayListPage, PublicOpenPlayDetailPage } from './pages/OpenPlayJoin'
+import { OpenPlayDirectoryPage } from './pages/OpenPlayDirectory'
+import { PlayerProfilePage } from './pages/PlayerProfile'
+import { PublicOpenPlayPage } from './pages/PublicOpenPlay'
+import { LegacyClubOpenPlayRedirect, LegacyMemberOpenPlayRedirect, LegacyOpenPlayShareRedirect } from './pages/LegacyOpenPlayRedirects'
+import { RallyRunnerPage } from './pages/RallyRunner'
+import { RallyWatchPage } from './pages/RallyWatch'
 import { AdminBoard, StaffBoard, TvBoard } from './pages/ScheduleBoard'
 import { StaffCheckIn, StaffCourts, StaffHome, StaffMembers } from './pages/staff'
 import {
@@ -116,15 +121,21 @@ function AppRoutes() {
         <Route path="/clubs" element={<ClubDirectory />} />
         <Route path="/clubs/:slug" element={<ClubDetailPage />} />
         <Route path="/clubs/:slug/leaderboard" element={<PublicClubLeaderboardPage />} />
-        <Route path="/clubs/:slug/open" element={<PublicClubOpenPlayListPage />} />
-        <Route path="/clubs/:slug/open/:openPlayId" element={<PublicOpenPlayDetailPage />} />
         <Route path="/clubs/:slug/tournaments" element={<PublicClubTournamentsPage />} />
         {/* Coaches from every active club, open to visitors; requesting a time asks them to sign in. */}
         <Route path="/coaches" element={<PublicCoachesPage />} />
+        {/* Open play sessions across all clubs, open to visitors. */}
+        <Route path="/open-play" element={<OpenPlayDirectoryPage />} />
         {/* Tournaments from every club, each naming its club. Open to visitors. */}
         <Route path="/tournaments" element={<PublicTournamentsPage />} />
         <Route path="/clubs/:slug/events/:eventId" element={<PublicTournamentEventDetailPage />} />
         <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        <Route path="/clubs/:slug/open-play/:openPlayId" element={<PublicOpenPlayPage />} />
+        {/* Links shared from the earlier multi-court open play build (#100) keep working. */}
+        <Route path="/clubs/:slug/open/:openPlayId" element={<LegacyOpenPlayShareRedirect />} />
+        <Route path="/clubs/:slug/open" element={<LegacyClubOpenPlayRedirect />} />
+        <Route path="/clubs/:slug/open-play/:openPlayId/watch" element={<RallyWatchPage />} />
+        <Route path="/players/:userId" element={<PlayerProfilePage />} />
         <Route path="/clubs/:slug/book" element={<MemberBook />} />
         {/* Court owners: how listing works, and a request for a call. Open to visitors. */}
         <Route path="/owners" element={<OwnersPage />} />
@@ -140,7 +151,7 @@ function AppRoutes() {
           <Route path="/member" element={<MemberAccount />} />
           <Route path="/member/book" element={<MemberBook />} />
           <Route path="/member/open" element={<MemberOpenPlay />} />
-          <Route path="/member/open/:openPlayId" element={<OpenPlayJoinPage />} />
+          <Route path="/member/open/:openPlayId" element={<LegacyMemberOpenPlayRedirect />} />
           <Route path="/member/leaderboard" element={<MemberLeaderboardPage />} />
           <Route path="/member/tournaments" element={<MemberTournamentsPage />} />
           <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
@@ -160,6 +171,10 @@ function AppRoutes() {
 
         <Route element={<Protected roles={['member', 'staff', 'admin']} />}>
           <Route path="/coach" element={<CoachPortal />} />
+        </Route>
+
+        <Route element={<Protected roles={['member', 'staff', 'admin', 'superadmin']} />}>
+          <Route path="/open-play/:openPlayId/rally" element={<RallyRunnerPage />} />
         </Route>
 
         <Route element={<Protected roles={['staff', 'admin']} />}>

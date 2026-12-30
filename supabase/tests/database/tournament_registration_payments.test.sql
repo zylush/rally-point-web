@@ -174,9 +174,11 @@ select extensions.is(
   'cancelled', '14. withdrawing confirmed registration cancels and frees spot');
 
 select set_config('request.jwt.claim.sub', '6b000000-0000-4000-8000-000000000004', true);
+set local role postgres;
 select extensions.is(
-  public.staff_decide_tournament_registration(current_setting('test.reg_u2_wl')::uuid, 'promote', null) -> 'registration' ->> 'status',
-  'confirmed', '15. staff promotes waitlisted free registration straight to confirmed');
+  (select status from public.club_tournament_registrations where id = current_setting('test.reg_u2_wl')::uuid),
+  'confirmed', '15. a freed place in a free division goes straight to the first player on the waitlist');
+set local role authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 16-24: Paid doubles invite code, GCash payment ref, zero-fee tx & fixed team

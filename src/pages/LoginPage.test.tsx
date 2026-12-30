@@ -524,6 +524,8 @@ describe("LoginPage page state", () => {
     );
     expect(switchToJoin()).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/Court owner\? Use the email you gave bRineLy\./)).toBeInTheDocument();
+    expect(screen.getByText(/flat PHP 15 platform fee per online court booking/i)).toBeInTheDocument();
+    expect(screen.getByText(/paid every Saturday via bRineLy’s payment QR/i)).toBeInTheDocument();
   });
 
   it("shows a court owner why they cannot log in while their club is being set up", async () => {

@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 // Provisional contact pending confirmation of its role by the bRineLy team.
 const brinelyContactEmail = 'admin@brinely.info'
 
-export const TERMS_UPDATED = 'December 7, 2026'
+export const TERMS_UPDATED = 'December 21, 2026'
 
 export type TermsSection = { title: string; content: ReactNode }
 
@@ -146,6 +146,28 @@ export function termsSections(): TermsSection[] {
           <p className="mt-2">
             Club and court photos are supplied by the clubs. Where a club has not added one, the site
             shows a stock photo labelled &quot;Sample photo&quot;, which is not a picture of that club.
+          </p>
+        </>
+      ),
+    },
+    {
+      title: 'Platform fee for clubs',
+      content: (
+        <>
+          <p>
+            bRineLy charges a flat <strong>PHP 15 platform fee</strong> per online court booking
+            made through the portal. Walk-in bookings recorded at the club desk carry no platform
+            fee.
+          </p>
+          <p className="mt-2">
+            Because players pay each club directly, bRineLy does not deduct the fee from player
+            payments. Instead, platform fees are billed weekly for each Monday to Sunday period
+            (Philippine time).
+          </p>
+          <p className="mt-2">
+            Clubs settle each weekly bill <strong>every Saturday</strong> by transferring the weekly
+            total to <strong>bRineLy&apos;s payment QR</strong> (shown in the club&apos;s admin
+            Platform fee page) and submitting the payment reference number for verification.
           </p>
         </>
       ),

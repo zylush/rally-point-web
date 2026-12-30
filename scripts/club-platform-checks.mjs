@@ -206,6 +206,35 @@ export const tournamentEventsChecks = Object.freeze([
   'live_scoring_guards', 'late_confirmations_keep_the_draw', 'roster_and_open_play_columns', 'tournament_counts',
 ])
 
+export const analyticsAddonsEventsChecks = Object.freeze([
+  'ledger_has_analytics_addons_events', 'reservation_writes_still_paused', 'registrations_table_closed',
+  'booking_addons_read_only', 'new_foreign_keys_indexed', 'functions_keep_settings', 'one_version_of_each_function',
+  'outsiders_cannot_decide_payments', 'staff_decide_at_their_location', 'session_times_checked',
+  'open_play_reads_real_columns', 'drafts_hidden_from_visitors', 'waitlist_decisions_work',
+  'old_unpaid_entries_hold_no_place', 'addon_stock_guarded', 'payments_record_the_breakdown', 'existing_rows',
+])
+
+export const platformFeeQrAndProofChecks = Object.freeze([
+  'ledger_has_platform_fee_qr_and_proof', 'picture_tables_closed', 'functions_keep_settings', 'picture_helpers_private',
+  'functions_check_role_and_club', 'one_live_payment_per_reference', 'one_current_qr', 'pictures_cannot_change',
+  'picture_size_and_type_checked', 'picture_foreign_keys_indexed', 'uploaded_qr_replaces_link',
+  'reservation_tables_still_paused', 'picture_counts',
+])
+
+export const openPlayUpgradesChecks = Object.freeze([
+  'ledger_has_open_play_upgrades', 'reservation_writes_still_paused', 'new_tables_closed', 'new_foreign_keys_indexed',
+  'functions_keep_settings', 'one_version_of_each_function', 'session_work_needs_authority',
+  'series_and_managers_admin_only', 'managers_stay_in_their_session', 'chat_for_participants',
+  'receipts_checked_and_kept', 'public_reads_keep_privacy', 'registration_rules', 'existing_rows',
+])
+
+export const openPlayRankingChecks = Object.freeze([
+  'ledger_has_open_play_ranking', 'reservation_writes_still_paused', 'new_columns_and_rules', 'live_scores_closed',
+  'functions_keep_settings', 'one_version_of_each_function', 'live_scoring_needs_authority', 'cancel_and_delete_admin_only',
+  'several_levels_saved_and_shown', 'one_ranking_order', 'public_reads_keep_privacy', 'levels_match_old_column',
+  'existing_rows',
+])
+
 export const isolationCheckCount = 55
 
 const same = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message)
@@ -242,7 +271,9 @@ export function evaluateChecks(rows, kind, { ignore = [] } = {}) {
     bookingFeeBreakdown: bookingFeeBreakdownChecks, deskBillsLogos: deskBillsLogosChecks,
     deskResume: deskResumeChecks, platformFeeWeeklyBills: platformFeeWeeklyBillsChecks,
     clubConfirm72h: clubConfirm72hChecks, clubLogos: clubLogosChecks,
-    lapsedHolds: lapsedHoldsChecks, featuredClubs: featuredClubsChecks, tournamentEvents: tournamentEventsChecks }
+    lapsedHolds: lapsedHoldsChecks, featuredClubs: featuredClubsChecks, tournamentEvents: tournamentEventsChecks,
+    analyticsAddonsEvents: analyticsAddonsEventsChecks, platformFeeQrAndProof: platformFeeQrAndProofChecks,
+    openPlayUpgrades: openPlayUpgradesChecks, openPlayRanking: openPlayRankingChecks }
   const expected = Object.hasOwn(kinds, kind) ? kinds[kind] : null
   assert.ok(expected, 'Unknown check kind')
   assert.ok(ignore.every(name => expected.includes(name)), `${kind}: unknown check in ignore list`)

@@ -1,51 +1,94 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { CheckCircle2, Plus, Share2, Shuffle, Trash2, Trophy, XCircle } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { CheckCircle2, Copy, DoorOpen, Edit3, MessageSquare, Play, Plus, Repeat, ShieldCheck, Shuffle, Trash2, Trophy, XCircle } from 'lucide-react'
+import { OpenPlayChatPanel } from '../components/OpenPlayChatPanel'
+import { OpenPlayDoorModal } from '../components/OpenPlayDoorModal'
+import { OpenPlayManagersModal } from '../components/OpenPlayManagersPanel'
+import { PaymentProofPreview } from '../components/PaymentProofPreview'
+import { ShareLinkButton } from '../components/ShareLinkButton'
 import { AppHeader, AppShell, SignOutButton } from '../components/Shell'
 import { LoadingShapes, SkeletonBlock, SkeletonCard, SkeletonLine } from '../components/Skeleton'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
-import {
-  formatOpenPlayCourts,
-  formatOpenPlayLevels,
-  normalizeOpenPlayLevels,
-  OPEN_PLAY_LEVEL_LABELS,
-  OPEN_PLAY_SPECIFIC_LEVELS,
-  openPlaySharePath,
-} from '../lib/openPlay'
+import { openPlayShareUrl } from '../lib/shareLink'
+import { formatOpenPlayCourts, openPlayCourtIds } from '../lib/openPlay'
+import type { OpenPlayAvailableCourt } from '../types'
 import type {
   Court,
-  Member,
-  OpenPlayAvailableCourt,
+  EventEligibility,
+  OpenPlayRegistration,
   OpenPlaySession,
-  OpenPlaySignup,
-  OpenPlaySkillLevel,
+  OpenPlaySkillLevelOption,
   Role,
   Venue,
 } from '../types'
-import { fmtDateTimeRange, friendlyStatus, hourLabel, localRangeISO, peso, ymdLocal } from '../types'
+import {
+  DEFAULT_WAITLIST_OFFER_MINUTES,
+  OPEN_PLAY_SKILL_OPTIONS,
+  appHour,
+  fmtDateTime,
+  fmtDateTimeRange,
+  formatOpenPlaySkillLevels,
+  friendlyStatus,
+  hourLabel,
+  legacySkillLevelFromSelections,
+  localRangeISO,
+  peso,
+  resolveOpenPlaySkillLevels,
+  timeLeftLabel,
+  ymdLocal,
+} from '../types'
 
-/** Sessions start on the hour, 6:00 AM to 9:00 PM PH time, and run 1 to 6 hours. */
+/** Sessions start on the hour, 6:00 AM to 9:00 PM, and run 1 to 4 hours. */
 const START_HOURS = Array.from({ length: 16 }, (_, i) => i + 6)
-const DURATIONS = [1, 2, 3, 4, 5, 6]
+const DURATIONS = [1, 2, 3, 4]
+const OFFER_OPTIONS = [
+  { minutes: 30, label: '30 minutes' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 120, label: '2 hours' },
+  { minutes: 240, label: '4 hours' },
+  { minutes: 720, label: '12 hours' },
+  { minutes: 1440, label: '24 hours' },
+]
 
-function signupStatusLabel(s: OpenPlaySignup): string {
-  if (s.status === 'waitlist') return 'Waitlist'
-  if (s.payment_status === 'awaiting_payment') return 'Awaiting payment'
-  if (s.payment_status === 'payment_sent') return 'Checking payment'
-  if (s.payment_status === 'confirmed') return 'Confirmed'
-  return s.status === 'joined' ? 'Joined' : friendlyStatus(s.status)
+function isoToManilaInput(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d)
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+  const hh = get('hour') === '24' ? '00' : get('hour')
+  return `${get('year')}-${get('month')}-${get('day')}T${hh}:${get('minute')}`
 }
 
-function signupPillClass(s: OpenPlaySignup): string {
-  if (s.status === 'waitlist' || s.payment_status === 'awaiting_payment' || s.payment_status === 'payment_sent') {
-    return 'pill-warn'
+function manilaInputToIso(val: string): string | null {
+  const trimmed = val.trim()
+  if (!trimmed) return null
+  return `${trimmed}:00+08:00`
+}
+
+function regStatusBadge(status: OpenPlayRegistration['status'], pos?: number | null): { label: string; className: string } {
+  switch (status) {
+    case 'confirmed': return { label: 'Confirmed', className: 'pill-ok' }
+    case 'awaiting_confirmation': return { label: 'Payment sent', className: 'pill-brand' }
+    case 'holding': return { label: 'Held (15 min)', className: 'pill-warn' }
+    case 'offered': return { label: 'Place offered', className: 'pill-brand' }
+    case 'waitlisted': return { label: `Waitlist #${pos ?? 1}`, className: 'pill-warn' }
+    case 'rejected': return { label: 'Declined', className: 'pill-warn' }
+    case 'expired': return { label: 'Expired', className: 'pill-muted' }
+    default: return { label: 'Cancelled', className: 'pill-muted' }
   }
-  return 'pill-ok'
 }
 
-/** Session rows as they will look: name, time, courts and levels, then the fee (and the join button). */
 function OpenPlayLoading({ label, rows, withAction = false }: { label: string; rows: number; withAction?: boolean }) {
   return (
     <LoadingShapes label={label}>
@@ -68,32 +111,39 @@ function OpenPlayLoading({ label, rows, withAction = false }: { label: string; r
   )
 }
 
-/** What a session is: name, date and time, then courts, levels and how many have joined. */
-function SessionDetails({ op }: { op: OpenPlaySession }) {
+function SessionDetails({ op, hideWaitlist = false }: { op: OpenPlaySession; hideWaitlist?: boolean }) {
+  const occupied = op.occupied_seats ?? op.seats_taken ?? 0
+  const spotsLeft = Math.max(op.capacity - occupied, 0)
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 space-y-0.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h2 className="min-w-0 text-title font-semibold text-ink">{op.title}</h2>
-        {op.is_draft ? (
+        {op.is_published === false ? (
           <span className="pill pill-muted">Draft</span>
-        ) : op.status !== 'open' ? (
+        ) : null}
+        {op.status !== 'open' ? (
           <span className={`pill ${op.status === 'cancelled' ? 'pill-warn' : 'pill-muted'}`}>{friendlyStatus(op.status)}</span>
         ) : null}
+        {op.eligibility === 'members_only' ? (
+          <span className="pill bg-slate-100 text-ink">Members only</span>
+        ) : null}
       </div>
-      <p className="text-subtitle text-ink">{fmtDateTimeRange(op.start_at, op.end_at)}</p>
+      <p className="text-subtitle text-ink">{fmtDateTimeRange(op.start_at, op.end_at)} (PH)</p>
       <p className="text-body text-muted">
-        {formatOpenPlayCourts(op)} · {formatOpenPlayLevels(op)} · {op.seats_taken ?? 0} of {op.capacity} joined
+        {formatOpenPlayCourts(op)} · {formatOpenPlaySkillLevels(op)} · {spotsLeft} of {op.capacity} left
+        {!hideWaitlist && (op.waitlist_count ?? 0) > 0 ? ` · ${op.waitlist_count} waiting` : ''}
       </p>
-      {op.notes ? <p className="text-body text-muted mt-1">{op.notes}</p> : null}
+      {op.signup_deadline ? (
+        <p className="text-body text-muted">Sign-up deadline: {fmtDateTime(op.signup_deadline)} (PH)</p>
+      ) : null}
     </div>
   )
 }
 
-/** The choice of venue, above the sessions it changes. */
 function VenuePicker({ id, venues, value, onChange }: { id: string; venues: Venue[]; value: string; onChange: (id: string) => void }) {
   return (
     <div>
-      <label className="label" htmlFor={id}>Location</label>
+      <label className="label" htmlFor={id}>Venue</label>
       <select id={id} className="input sm:max-w-[400px]" value={value} onChange={(event) => onChange(event.target.value)}>
         {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
       </select>
@@ -101,7 +151,6 @@ function VenuePicker({ id, venues, value, onChange }: { id: string; venues: Venu
   )
 }
 
-/** Where else to go from here, kept under the sessions. */
 function RelatedPages({ role }: { role: 'member' | 'staff' | 'admin' }) {
   return (
     <nav aria-label="Related pages" className="action-grid pt-2">
@@ -117,17 +166,20 @@ function RelatedPages({ role }: { role: 'member' | 'staff' | 'admin' }) {
   )
 }
 
+/**
+ * Member open play screen: lists published sessions with counts ONLY (zero other players' names)
+ * and links directly to the shareable page for join, hold, QR payment, and waitlist offers.
+ */
 export function MemberOpenPlay() {
-  const { user } = useAuth()
-  const navigate = useNavigate()
+  const { user, activeClub } = useAuth()
   const userId = user?.id
   const [list, setList] = useState<OpenPlaySession[]>([])
-  const [member, setMember] = useState<Member | null>(null)
+  const [managed, setManaged] = useState<OpenPlaySession[]>([])
+  const [doorSessionId, setDoorSessionId] = useState<string | null>(null)
+  const [chatOpenId, setChatOpenId] = useState<string | null>(null)
   const [venues, setVenues] = useState<Venue[]>([])
   const [venueId, setVenueId] = useState('')
   const [loading, setLoading] = useState(true)
-  const [msg, setMsg] = useState<string | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const latestRequest = useRef(0)
 
@@ -142,13 +194,15 @@ export function MemberOpenPlay() {
       setVenues(accessibleVenues)
       const nextVenueId = venueId && accessibleVenues.some((venue) => venue.id === venueId) ? venueId : accessibleVenues[0]?.id ?? ''
       if (nextVenueId !== venueId) setVenueId(nextVenueId)
-      const [ops, m] = await Promise.all([
-        api.listOpenPlays(false, nextVenueId || undefined),
-        api.memberForUser(userId),
-      ])
+      const ops = typeof api.listMemberOpenPlays === 'function'
+        ? await api.listMemberOpenPlays(nextVenueId || undefined)
+        : await api.listOpenPlays(false, nextVenueId || undefined)
+      const hosting = typeof api.listMyManagedOpenPlays === 'function'
+        ? await api.listMyManagedOpenPlays().catch(() => [])
+        : []
       if (!isLatest()) return
-      setList(ops.filter((op) => !op.is_draft))
-      setMember(m)
+      setList(ops)
+      setManaged(hosting)
       setLoadFailed(false)
     } catch {
       if (isLatest()) setLoadFailed(true)
@@ -161,25 +215,40 @@ export function MemberOpenPlay() {
     void reload()
   }, [reload])
 
-  async function leave(id: string) {
-    if (!member) return
-    setBusyId(id)
-    try {
-      await api.leaveOpenPlay(id, member.id)
-      setMsg('Left session')
-      await reload(true)
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Failed')
-    } finally {
-      setBusyId(null)
-      setTimeout(() => setMsg(null), 2000)
-    }
-  }
+  const activeDoorSession = doorSessionId ? managed.find((item) => item.id === doorSessionId) ?? null : null
 
   return (
     <AppShell role="member">
       <AppHeader title="Open play" subtitle="Join a drop-in game — no private court needed" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-3">
+        {managed.length > 0 ? (
+          <section className="space-y-2" aria-labelledby="hosting-sessions-heading">
+            <h2 id="hosting-sessions-heading" className="text-subtitle font-bold text-ink px-1">
+              Sessions you&apos;re hosting
+            </h2>
+            {managed.map((op) => (
+              <div key={op.id} className="card p-4 space-y-3">
+                <SessionDetails op={op} />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn-secondary min-h-12" onClick={() => setDoorSessionId(op.id)}>
+                    <DoorOpen size={16} aria-hidden /> Door &amp; walk-ins
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary min-h-12"
+                    onClick={() => setChatOpenId((curr) => (curr === op.id ? null : op.id))}
+                  >
+                    <MessageSquare size={16} aria-hidden /> Chat
+                  </button>
+                  <Link to={`/open-play/${op.id}/rally`} className="btn-primary min-h-12">
+                    <Play size={16} aria-hidden /> Run Rally
+                  </Link>
+                </div>
+                {chatOpenId === op.id ? <OpenPlayChatPanel openPlayId={op.id} /> : null}
+              </div>
+            ))}
+          </section>
+        ) : null}
         {venues.length > 1 ? (
           <VenuePicker id="member-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
         ) : null}
@@ -191,44 +260,34 @@ export function MemberOpenPlay() {
           </section>
         ) : (
           list.map((op, index) => {
-            const mine = op.signups?.find((s) => s.member_id === member?.id && s.status !== 'cancelled')
-            const seats = op.seats_taken ?? 0
+            const totalFee = Number(op.total_fee ?? Number(op.fee ?? 0) + Number(op.platform_fee_php ?? 0))
+            const myReg = op.my_registration
+            const clubSlug = op.club_slug ?? activeClub?.slug ?? ''
+            const linkTo = clubSlug ? `/clubs/${clubSlug}/open-play/${op.id}` : ''
+            const occupied = op.occupied_seats ?? op.seats_taken ?? 0
+            const badge = myReg ? regStatusBadge(myReg.status, myReg.waitlist_position) : null
             return (
               <section key={op.id} className="enter-rise card p-4 play-session" style={stagger(index)}>
                 <div className="min-w-0">
                   <SessionDetails op={op} />
+                  {op.notes ? <p className="text-body text-muted mt-1">{op.notes}</p> : null}
                 </div>
                 <div className="play-session-side">
                   <p className="text-subtitle font-semibold text-ink">
-                    {op.fee > 0 ? peso(op.fee) : 'Free'}
+                    {totalFee > 0 ? peso(totalFee) : 'Free'}
                   </p>
-                  {mine ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`pill ${signupPillClass(mine)}`}>{signupStatusLabel(mine)}</span>
-                      <Link to={`/member/open/${op.id}`} className="btn-compact">
-                        {mine.payment_status === 'awaiting_payment' ? 'Pay now' : 'Details'}
-                      </Link>
-                      <button
-                        type="button"
-                        className="btn-compact"
-                        disabled={busyId === op.id}
-                        aria-busy={busyId === op.id}
-                        onClick={() => void leave(op.id)}
-                      >
-                        Leave
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={!member || busyId === op.id || op.status === 'cancelled'}
-                      aria-busy={busyId === op.id}
-                      onClick={() => navigate(`/member/open/${op.id}`)}
-                    >
-                      {seats >= op.capacity ? 'Join waitlist' : 'Join game'}
-                    </button>
-                  )}
+                  {badge ? <span className={`pill ${badge.className}`}>{badge.label}</span> : null}
+                  {linkTo ? (
+                    <Link to={linkTo} className="btn-primary min-h-12">
+                      {myReg && ['holding', 'offered'].includes(myReg.status)
+                        ? 'Open payment / offer'
+                        : myReg
+                          ? 'View status'
+                          : occupied >= op.capacity
+                            ? 'Join waitlist'
+                            : 'Open & join'}
+                    </Link>
+                  ) : null}
                 </div>
               </section>
             )
@@ -236,7 +295,13 @@ export function MemberOpenPlay() {
         )}
         <RelatedPages role="member" />
       </main>
-      {msg ? <div className="toast">{msg}</div> : null}
+      <OpenPlayDoorModal
+        open={activeDoorSession !== null}
+        session={activeDoorSession}
+        clubSlug={activeDoorSession?.club_slug ?? activeClub?.slug}
+        onClose={() => setDoorSessionId(null)}
+        onUpdated={() => reload(true)}
+      />
     </AppShell>
   )
 }
@@ -244,54 +309,62 @@ export function MemberOpenPlay() {
 export function OpenPlayManage({
   role,
   platformClubId,
+  platformClubSlug,
   embedded = false,
 }: {
   role: 'staff' | 'admin'
   platformClubId?: string
+  platformClubSlug?: string
   embedded?: boolean
 }) {
-  const { user } = useAuth()
-  const canManage = role === 'admin' || Boolean(platformClubId)
-
+  const { user, activeClub } = useAuth()
   const [list, setList] = useState<OpenPlaySession[]>([])
   const [courts, setCourts] = useState<Court[]>([])
-  const [availableCourts, setAvailableCourts] = useState<OpenPlayAvailableCourt[]>([])
-  const [loadingCourts, setLoadingCourts] = useState(false)
   const [venues, setVenues] = useState<Venue[]>([])
   const [venueId, setVenueId] = useState('')
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
-
-  // Form fields
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [title, setTitle] = useState('Evening Open Play')
+  /** Multi-court selection (PR #100). Empty means open floor, like the old single-court "Open floor" option. */
+  const [selectedCourtIds, setSelectedCourtIds] = useState<string[]>([])
+  const [availableCourts, setAvailableCourts] = useState<OpenPlayAvailableCourt[] | null>(null)
+  const [loadingCourts, setLoadingCourts] = useState(false)
   const [date, setDate] = useState(ymdLocal(new Date()))
   const [startH, setStartH] = useState(18)
   const [hours, setHours] = useState(2)
-  const [courtCount, setCourtCount] = useState(1)
-  const [selectedCourtIds, setSelectedCourtIds] = useState<string[]>([])
   const [capacity, setCapacity] = useState(8)
   const [fee, setFee] = useState(250)
+  const [platformFee, setPlatformFee] = useState(0)
+  const [skillLevels, setSkillLevels] = useState<OpenPlaySkillLevelOption[]>([])
+  const [skillLevelOther, setSkillLevelOther] = useState('')
+  const [skillError, setSkillError] = useState<string | null>(null)
+  const [eligibility, setEligibility] = useState<EventEligibility>('everyone')
+  const [signupDeadline, setSignupDeadline] = useState('')
+  const [waitlistOfferMinutes, setWaitlistOfferMinutes] = useState(DEFAULT_WAITLIST_OFFER_MINUTES)
   const [notes, setNotes] = useState('')
-  const [allLevels, setAllLevels] = useState(true)
-  const [selectedLevels, setSelectedLevels] = useState<OpenPlaySkillLevel[]>([])
-  const [otherLevelText, setOtherLevelText] = useState('')
-  const [formError, setFormError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-
-  // Action states
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [cancellingId, setCancellingId] = useState<string | null>(null)
-  const [cancelReason, setCancelReason] = useState('')
-  const [rejectingSignupId, setRejectingSignupId] = useState<string | null>(null)
-  const [rejectReason, setRejectReason] = useState('')
+  const [isPublished, setIsPublished] = useState(true)
+  const [repeatWeekly, setRepeatWeekly] = useState(false)
+  const [repeatWeeks, setRepeatWeeks] = useState(4)
+  const [doorSessionId, setDoorSessionId] = useState<string | null>(null)
+  const [managersSessionId, setManagersSessionId] = useState<string | null>(null)
+  const [chatOpenId, setChatOpenId] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [busyRegId, setBusyRegId] = useState<string | null>(null)
+  const [rejectingRegId, setRejectingRegId] = useState<string | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+  const [cancellingSeriesOpId, setCancellingSeriesOpId] = useState<string | null>(null)
+  const [busySeriesId, setBusySeriesId] = useState<string | null>(null)
+  const [cancellingOpId, setCancellingOpId] = useState<string | null>(null)
+  const [deletingOpId, setDeletingOpId] = useState<string | null>(null)
+  const [busyOpId, setBusyOpId] = useState<string | null>(null)
+  const [listTab, setListTab] = useState<'upcoming' | 'past'>('upcoming')
+  const [tabPicked, setTabPicked] = useState(false)
+  const [visibleLimit, setVisibleLimit] = useState(10)
   const latestRequest = useRef(0)
 
-  const showToast = useCallback((text: string) => {
-    setMsg(text)
-    setTimeout(() => setMsg((current) => (current === text ? null : current)), 3500)
-  }, [])
+  const canManageForm = role === 'admin' || Boolean(platformClubId)
 
   const reload = useCallback(async (quiet = false) => {
     const request = ++latestRequest.current
@@ -315,21 +388,18 @@ export function OpenPlayManage({
       } else {
         accessibleVenues = typeof api.listVenues === 'function' ? await api.listVenues(user?.id, role) : []
         if (!isLatest()) return
-        resolvedVenueId = venueId && accessibleVenues.some((venue) => venue.id === venueId)
-          ? venueId
-          : accessibleVenues[0]?.id ?? ''
+        resolvedVenueId = venueId && accessibleVenues.some((venue) => venue.id === venueId) ? venueId : accessibleVenues[0]?.id ?? ''
         if (resolvedVenueId !== venueId) setVenueId(resolvedVenueId)
-        const [loadedOps, loadedCourts] = await Promise.all([
-          api.listOpenPlays(true, resolvedVenueId || undefined),
-          api.listCourts(resolvedVenueId || undefined),
+        ;[ops, c] = await Promise.all([
+          resolvedVenueId ? api.listManageOpenPlays(true, resolvedVenueId) : api.listManageOpenPlays(true),
+          resolvedVenueId ? api.listCourts(resolvedVenueId) : api.listCourts(),
         ])
-        ops = loadedOps
-        c = loadedCourts
       }
       if (!isLatest()) return
       setVenues(accessibleVenues)
       setList(ops)
       setCourts(c)
+      setSelectedCourtIds((current) => (current.length > 0 ? current : c[0]?.id ? [c[0].id] : []))
       setLoadFailed(false)
     } catch {
       if (isLatest()) setLoadFailed(true)
@@ -342,646 +412,946 @@ export function OpenPlayManage({
     void reload()
   }, [reload])
 
-  // Load free courts whenever the form is open and location/date/startH/hours change
+  // Multi-court picker: which courts are free for the chosen location and PH time range.
+  const formVenueId = venueId || venues[0]?.id || courts[0]?.venue_id || ''
   useEffect(() => {
-    if (!showForm || !canManage) return
-    const targetVenue = venueId || venues[0]?.id || ''
+    if (!showForm || !canManageForm || !formVenueId) {
+      setAvailableCourts(null)
+      return
+    }
     const { start_at, end_at } = localRangeISO(date, startH, hours)
     let active = true
     setLoadingCourts(true)
-
-    const fallbackCourts = () =>
-      courts
-        .filter((c) => !targetVenue || !c.venue_id || c.venue_id === targetVenue)
-        .map((c) => ({ ...c, is_available: c.status !== 'maintenance' }))
-
-    const loader = typeof api.openPlayAvailableCourts === 'function' && targetVenue
-      ? api.openPlayAvailableCourts(targetVenue, start_at, end_at, platformClubId).catch(fallbackCourts)
-      : Promise.resolve(fallbackCourts())
-
-    loader.then((rows) => {
-      if (!active) return
-      setAvailableCourts(rows)
-      const freeIds = rows.filter((c) => c.is_available).map((c) => c.id)
-      const nextCount = freeIds.length === 0 ? 0 : Math.min(Math.max(1, courtCount), freeIds.length)
-      setCourtCount(nextCount || 1)
-      setSelectedCourtIds((prev) => {
-        const stillFree = prev.filter((id) => freeIds.includes(id))
-        if (stillFree.length === nextCount) return stillFree
-        if (stillFree.length > nextCount) return stillFree.slice(0, nextCount)
-        const missing = freeIds.filter((id) => !stillFree.includes(id)).slice(0, nextCount - stillFree.length)
-        return [...stillFree, ...missing]
+    Promise.resolve(
+      typeof api.openPlayAvailableCourts === 'function'
+        ? api.openPlayAvailableCourts(formVenueId, start_at, end_at, platformClubId, editingId ?? undefined)
+        : null,
+    )
+      .catch(() => null)
+      .then((rows) => {
+        if (!active) return
+        setAvailableCourts(rows)
+        setLoadingCourts(false)
       })
-      setLoadingCourts(false)
-    })
-
     return () => { active = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showForm, canManage, venueId, venues, date, startH, hours, courts, platformClubId])
+  }, [showForm, canManageForm, formVenueId, date, startH, hours, platformClubId, editingId])
 
-  const freeCourts = availableCourts.filter((c) => c.is_available)
-  const unavailableCount = availableCourts.length - freeCourts.length
+  const courtChoices: OpenPlayAvailableCourt[] = (() => {
+    const base = availableCourts
+      ?? courts
+        .filter((c) => !formVenueId || !c.venue_id || c.venue_id === formVenueId)
+        .map((c) => ({ ...c, is_available: c.status !== 'maintenance' }))
+    // Courts already reserved by the session being edited stay selectable.
+    return base.map((c) => (editingId && selectedCourtIds.includes(c.id) ? { ...c, is_available: true } : c))
+  })()
 
-  function handleCourtCountChange(next: number) {
-    setCourtCount(next)
-    const freeIds = freeCourts.map((c) => c.id)
-    setSelectedCourtIds((prev) => {
-      const valid = prev.filter((id) => freeIds.includes(id))
-      if (valid.length >= next) return valid.slice(0, next)
-      const fill = freeIds.filter((id) => !valid.includes(id)).slice(0, next - valid.length)
-      return [...valid, ...fill]
-    })
+  function toggleSkillLevel(opt: OpenPlaySkillLevelOption) {
+    setSkillError(null)
+    setSkillLevels((current) =>
+      current.includes(opt) ? current.filter((item) => item !== opt) : [...current, opt],
+    )
   }
 
-  function toggleCourt(courtId: string) {
-    setSelectedCourtIds((prev) => {
-      if (prev.includes(courtId)) return prev.filter((id) => id !== courtId)
-      if (prev.length >= courtCount) {
-        return [...prev.slice(1), courtId]
+  function startNew() {
+    setEditingId(null)
+    setTitle('Evening Open Play')
+    setDate(ymdLocal(new Date()))
+    setStartH(18)
+    setHours(2)
+    setCapacity(8)
+    setFee(250)
+    setPlatformFee(0)
+    setSkillLevels([])
+    setSkillLevelOther('')
+    setSkillError(null)
+    setEligibility('everyone')
+    setSignupDeadline('')
+    setWaitlistOfferMinutes(DEFAULT_WAITLIST_OFFER_MINUTES)
+    setNotes('')
+    setIsPublished(true)
+    setRepeatWeekly(false)
+    setRepeatWeeks(4)
+    setShowForm(true)
+  }
+
+  function copyLastSession() {
+    const latest = list
+      .slice()
+      .sort((a, b) => +new Date(b.start_at) - +new Date(a.start_at))[0]
+    if (!latest) {
+      startNew()
+      return
+    }
+    const nextStart = new Date(new Date(latest.start_at).getTime() + 7 * 86400000)
+    const nextEnd = new Date(new Date(latest.end_at).getTime() + 7 * 86400000)
+    setEditingId(null)
+    setTitle(latest.title)
+    setSelectedCourtIds(openPlayCourtIds(latest))
+    setDate(ymdLocal(nextStart))
+    setStartH(appHour(nextStart.toISOString()))
+    setHours(Math.max(1, Math.min(4, Math.round((nextEnd.getTime() - nextStart.getTime()) / 3600000))))
+    setCapacity(latest.capacity)
+    setFee(Number(latest.fee ?? 0))
+    setPlatformFee(Number(latest.platform_fee_php ?? 0))
+    setSkillLevels(resolveOpenPlaySkillLevels(latest))
+    setSkillLevelOther(latest.skill_level_other ?? '')
+    setSkillError(null)
+    setEligibility(latest.eligibility ?? 'everyone')
+    setSignupDeadline('')
+    setWaitlistOfferMinutes(latest.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES)
+    setNotes(latest.notes ?? '')
+    setIsPublished(latest.is_published ?? true)
+    setRepeatWeekly(false)
+    setRepeatWeeks(4)
+    setShowForm(true)
+  }
+
+  function startEdit(op: OpenPlaySession) {
+    setEditingId(op.id)
+    setTitle(op.title)
+    setSelectedCourtIds(openPlayCourtIds(op))
+    const startDate = new Date(op.start_at)
+    const endDate = new Date(op.end_at)
+    setDate(ymdLocal(startDate))
+    setStartH(appHour(op.start_at))
+    const dur = Math.max(1, Math.min(4, Math.round((endDate.getTime() - startDate.getTime()) / 3600000)))
+    setHours(dur)
+    setCapacity(op.capacity)
+    setFee(Number(op.fee ?? 0))
+    setPlatformFee(Number(op.platform_fee_php ?? 0))
+    setSkillLevels(resolveOpenPlaySkillLevels(op))
+    setSkillLevelOther(op.skill_level_other ?? '')
+    setSkillError(null)
+    setEligibility(op.eligibility ?? 'everyone')
+    setSignupDeadline(isoToManilaInput(op.signup_deadline))
+    setWaitlistOfferMinutes(op.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES)
+    setNotes(op.notes ?? '')
+    setIsPublished(op.is_published ?? true)
+    setShowForm(true)
+  }
+
+  async function saveSession(e: FormEvent) {
+    e.preventDefault()
+    const otherTrimmed = skillLevelOther.trim()
+    if (skillLevels.includes('other') && !otherTrimmed) {
+      setSkillError('Please specify the other skill level.')
+      return
+    }
+    setSkillError(null)
+    try {
+      const { start_at, end_at } = localRangeISO(date, startH, hours)
+      const payload = {
+        ...(editingId ? { id: editingId } : {}),
+        ...(platformClubId ? { club_id: platformClubId } : {}),
+        title,
+        court_id: selectedCourtIds[0] ?? null,
+        court_ids: selectedCourtIds,
+        ...(venueId ? { venue_id: venueId } : {}),
+        start_at,
+        end_at,
+        capacity,
+        fee,
+        platform_fee_php: platformFee,
+        skill_level: legacySkillLevelFromSelections(skillLevels),
+        skill_levels: skillLevels,
+        skill_level_other: skillLevels.includes('other') ? otherTrimmed : null,
+        eligibility,
+        signup_deadline: manilaInputToIso(signupDeadline),
+        waitlist_offer_minutes: waitlistOfferMinutes,
+        notes: notes.trim() || null,
+        is_published: isPublished,
+        created_by: user?.id,
       }
-      return [...prev, courtId]
-    })
-  }
-
-  function toggleLevel(level: OpenPlaySkillLevel) {
-    setAllLevels(false)
-    setSelectedLevels((prev) => (prev.includes(level) ? prev.filter((l) => l !== level) : [...prev, level]))
-  }
-
-  async function submitSession(asDraft: boolean, event?: FormEvent) {
-    event?.preventDefault()
-    setFormError(null)
-
-    if (freeCourts.length === 0) {
-      setFormError('No free courts are available for that location and time.')
-      return
-    }
-    if (selectedCourtIds.length !== courtCount) {
-      setFormError(`Select ${courtCount} ${courtCount === 1 ? 'court' : 'courts'} from the free courts list.`)
-      return
-    }
-
-    let levelData
-    try {
-      levelData = normalizeOpenPlayLevels(
-        allLevels ? ['all'] : selectedLevels,
-        otherLevelText,
-        'all',
-      )
-    } catch (e) {
-      setFormError(e instanceof Error ? e.message : 'Check skill levels.')
-      return
-    }
-
-    const { start_at, end_at } = localRangeISO(date, startH, hours)
-    const payload = {
-      title: title.trim() || 'Open Play',
-      court_id: selectedCourtIds[0],
-      court_ids: selectedCourtIds,
-      venue_id: venueId || venues[0]?.id || undefined,
-      start_at,
-      end_at,
-      capacity,
-      fee,
-      skill_level: levelData.skill_level,
-      skill_levels: levelData.skill_levels,
-      skill_level_other: levelData.skill_level_other,
-      notes: notes.trim() || undefined,
-      is_draft: asDraft,
-      created_by: user?.id,
-    }
-
-    setSubmitting(true)
-    try {
-      if (platformClubId) {
+      if (!editingId && repeatWeekly && typeof api.createOpenPlaySeries === 'function') {
+        const res = await api.createOpenPlaySeries(
+          { ...payload, repeat_weeks: repeatWeeks },
+          platformClubSlug ?? activeClub?.slug,
+        )
+        setMsg(`Created ${res.created_count} weekly open play sessions`)
+      } else if (typeof api.saveOpenPlay === 'function') {
+        await api.saveOpenPlay(payload, platformClubSlug ?? activeClub?.slug)
+        setMsg(editingId ? 'Open play updated' : isPublished ? 'Open play published' : 'Draft saved')
+      } else if (platformClubId) {
         await api.platformCreateOpenPlay(platformClubId, payload)
+        setMsg(editingId ? 'Open play updated' : isPublished ? 'Open play published' : 'Draft saved')
       } else {
         await api.createOpenPlay(payload)
+        setMsg(editingId ? 'Open play updated' : isPublished ? 'Open play published' : 'Draft saved')
       }
       setShowForm(false)
-      setNotes('')
-      setFormError(null)
-      showToast(asDraft ? 'Saved as draft' : 'Open play session published')
+      setEditingId(null)
+      setRepeatWeekly(false)
       await reload(true)
-    } catch (e) {
-      setFormError(e instanceof Error ? e.message : 'Failed to save session')
-    } finally {
-      setSubmitting(false)
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Failed')
     }
+    setTimeout(() => setMsg(null), 3000)
   }
 
-  async function handlePublishDraft(op: OpenPlaySession) {
-    setBusyId(op.id)
+  async function markRefunded(registrationId: string) {
+    setBusyRegId(registrationId)
     try {
-      await api.publishOpenPlay(op.id, platformClubId)
-      showToast('Session published and courts reserved')
+      await api.markOpenPlayRefunded(registrationId, platformClubSlug ?? activeClub?.slug)
+      setMsg('Marked as refunded')
       await reload(true)
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Could not publish draft')
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not mark the refund')
     } finally {
-      setBusyId(null)
+      setBusyRegId(null)
     }
+    setTimeout(() => setMsg(null), 3000)
   }
 
-  async function handleDeleteDraft(op: OpenPlaySession) {
-    setBusyId(op.id)
-    try {
-      await api.deleteOpenPlayDraft(op.id, platformClubId)
-      showToast('Draft deleted')
-      await reload(true)
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Could not delete draft')
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function handleCancelSession(op: OpenPlaySession) {
-    setBusyId(op.id)
-    try {
-      await api.cancelOpenPlay(op.id, cancelReason, platformClubId)
-      setCancellingId(null)
-      setCancelReason('')
-      showToast('Session cancelled and courts freed')
-      await reload(true)
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Could not cancel session')
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function handleConfirmPayment(signupId: string) {
-    setBusyId(signupId)
-    try {
-      await api.confirmOpenPlayPayment(signupId, platformClubId)
-      showToast('Payment confirmed')
-      await reload(true)
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Could not confirm payment')
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function handleRejectPayment(signupId: string) {
-    if (!rejectReason.trim()) {
-      showToast('Enter a reason for rejecting this payment')
+  async function decideRegistration(regId: string, decision: 'confirm' | 'reject', reason?: string | null) {
+    if (decision === 'reject' && !reason?.trim()) {
+      setMsg('Enter a short reason before declining.')
+      setTimeout(() => setMsg(null), 3000)
       return
     }
-    setBusyId(signupId)
+    setBusyRegId(regId)
     try {
-      await api.rejectOpenPlayPayment(signupId, rejectReason.trim(), platformClubId)
-      setRejectingSignupId(null)
+      await api.decideOpenPlayRegistration(regId, decision, reason?.trim() || null, platformClubSlug ?? activeClub?.slug)
+      setRejectingRegId(null)
       setRejectReason('')
-      showToast('Payment rejected and spot released')
+      setMsg(decision === 'confirm' ? 'Payment confirmed' : 'Payment declined — next player offered')
       await reload(true)
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Could not reject payment')
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not update registration')
     } finally {
-      setBusyId(null)
+      setBusyRegId(null)
+      setTimeout(() => setMsg(null), 3000)
     }
   }
 
-  async function handleMarkRefunded(signupId: string) {
-    setBusyId(signupId)
+  async function cancelFutureInSeries(op: OpenPlaySession) {
+    if (!op.series_id) return
+    setBusySeriesId(op.series_id)
     try {
-      await api.markOpenPlayRefunded(signupId, platformClubId)
-      showToast('Manual refund marked completed')
+      const res = await api.cancelOpenPlaySeries(op.series_id, op.start_at, platformClubSlug ?? activeClub?.slug)
+      setCancellingSeriesOpId(null)
+      setMsg(`Cancelled ${res.cancelled_count} upcoming ${res.cancelled_count === 1 ? 'session' : 'sessions'} in series`)
       await reload(true)
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Could not mark refund completed')
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not cancel future sessions')
     } finally {
-      setBusyId(null)
+      setBusySeriesId(null)
+      setTimeout(() => setMsg(null), 3000)
     }
   }
 
-  async function copyShareLink(op: OpenPlaySession) {
-    const url = `${window.location.origin}${openPlaySharePath(op)}`
+  async function cancelSession(op: OpenPlaySession) {
+    setBusyOpId(op.id)
     try {
-      await navigator.clipboard.writeText(url)
-      showToast('Share link copied')
-    } catch {
-      showToast(url)
+      await api.cancelOpenPlay(op.id, platformClubSlug ?? activeClub?.slug)
+      setCancellingOpId(null)
+      setMsg('Open play session cancelled')
+      await reload(true)
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not cancel session')
+    } finally {
+      setBusyOpId(null)
+      setTimeout(() => setMsg(null), 3000)
     }
   }
 
-  const toggleButton = canManage ? (
-    <button type="button" className="btn-primary text-sm" onClick={() => setShowForm((s) => !s)}>
-      <Plus size={16} />
-      {showForm ? 'Close' : 'New session'}
+  async function deleteSession(op: OpenPlaySession) {
+    setBusyOpId(op.id)
+    try {
+      await api.deleteOpenPlay(op.id, platformClubSlug ?? activeClub?.slug)
+      setDeletingOpId(null)
+      setMsg('Open play session deleted')
+      await reload(true)
+    } catch (err) {
+      setDeletingOpId(null)
+      setMsg(err instanceof Error ? err.message : 'Could not delete session')
+    } finally {
+      setBusyOpId(null)
+      setTimeout(() => setMsg(null), 4000)
+    }
+  }
+
+  const primaryToggleButton = canManageForm ? (
+    <button
+      type="button"
+      className={showForm ? 'control-feedback play-quiet' : 'btn-primary'}
+      onClick={() => (showForm ? setShowForm(false) : startNew())}
+    >
+      {showForm ? 'Close' : <><Plus size={18} className="shrink-0" aria-hidden /> New session</>}
     </button>
   ) : null
+
+  const copyLastButton = canManageForm && !showForm && list.length > 0 ? (
+    <button type="button" className="btn-secondary min-h-12" onClick={copyLastSession}>
+      <Copy size={16} className="shrink-0" aria-hidden /> Copy last
+    </button>
+  ) : null
+
+  const toggleButton = canManageForm ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {copyLastButton}
+      {primaryToggleButton}
+    </div>
+  ) : null
+
+  const activeDoorSession = doorSessionId ? list.find((item) => item.id === doorSessionId) ?? null : null
+  const activeManagersSession = managersSessionId ? list.find((item) => item.id === managersSessionId) ?? null : null
+
+  const nowMs = Date.now()
+  const upcomingList = list
+    .filter((op) => op.status !== 'cancelled' && new Date(op.end_at).getTime() >= nowMs)
+    .slice()
+    .sort((a, b) => +new Date(a.start_at) - +new Date(b.start_at))
+  const archiveList = list
+    .filter((op) => op.status === 'cancelled' || new Date(op.end_at).getTime() < nowMs)
+    .slice()
+    .sort((a, b) => +new Date(b.start_at) - +new Date(a.start_at))
+  const effectiveTab = !tabPicked && upcomingList.length === 0 && archiveList.length > 0 ? 'past' : listTab
+  const activeList = effectiveTab === 'upcoming' ? upcomingList : archiveList
+  const visibleSessions = activeList.slice(0, visibleLimit)
+  const remainingCount = Math.max(activeList.length - visibleSessions.length, 0)
 
   const body = (
     <>
       {embedded ? (
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          {venues.length > 1 ? (
-            <VenuePicker id="manage-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
-          ) : <div />}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-subtitle font-bold text-ink">Open play sessions</h2>
+            <p className="text-body text-muted">Publish share links, manage limits, and confirm payments</p>
+          </div>
           {toggleButton}
         </div>
-      ) : venues.length > 1 ? (
-        <VenuePicker id="manage-open-play-venue" venues={venues} value={venueId} onChange={setVenueId} />
       ) : null}
-
-      {!canManage ? (
-        <p role="note" className="notice text-body">
-          Only club admins can create, publish, or cancel open play sessions. You can view sessions and confirm player payments below.
-        </p>
+      {venues.length > 1 || (!embedded && copyLastButton) ? (
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          {venues.length > 1 ? (
+            <VenuePicker
+              id="manage-open-play-venue"
+              venues={venues}
+              value={venueId}
+              onChange={(next) => {
+                setVenueId(next)
+                setVisibleLimit(10)
+              }}
+            />
+          ) : <div />}
+          {!embedded ? copyLastButton : null}
+        </div>
       ) : null}
-
-      {canManage && showForm ? (
-        <form onSubmit={(e) => void submitSession(false, e)} className="card p-4 space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="label" htmlFor="op-title">Title</label>
-              <input id="op-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
-            </div>
-            <div>
-              <label className="label" htmlFor="op-date">Date (PH time)</label>
-              <input id="op-date" type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} required />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div>
-              <label className="label" htmlFor="op-start">Start time (PH)</label>
-              <select id="op-start" className="input" value={startH} onChange={(e) => setStartH(Number(e.target.value))}>
-                {START_HOURS.map((h) => (
-                  <option key={h} value={h}>{hourLabel(h)}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label" htmlFor="op-hours">Length</label>
-              <select id="op-hours" className="input" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
-                {DURATIONS.map((h) => (
-                  <option key={h} value={h}>{h} {h === 1 ? 'hour' : 'hours'}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label" htmlFor="op-cap">Player limit</label>
-              <input id="op-cap" type="number" min={2} max={64} className="input" value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} />
-            </div>
-            <div>
-              <label className="label" htmlFor="op-fee">Fee per player (PHP)</label>
-              <input id="op-fee" type="number" min={0} step={50} className="input" value={fee} onChange={(e) => setFee(Number(e.target.value))} />
-            </div>
-          </div>
-
-          {/* Multi-court selection: how many courts, then which free courts */}
-          <fieldset className="space-y-2 rounded-[10px] border border-line p-3">
-            <legend className="px-1 text-subtitle font-semibold text-ink">Courts</legend>
-            {loadingCourts ? (
-              <p className="text-body text-muted">Checking free courts…</p>
-            ) : freeCourts.length === 0 ? (
-              <p className="text-body text-red-700">No free courts available at this time. Pick another time or location.</p>
-            ) : (
-              <>
-                <div className="sm:max-w-xs">
-                  <label className="label" htmlFor="op-court-count">How many courts?</label>
-                  <select
-                    id="op-court-count"
-                    className="input"
-                    value={courtCount}
-                    onChange={(e) => handleCourtCountChange(Number(e.target.value))}
-                  >
-                    {Array.from({ length: freeCourts.length }, (_, i) => i + 1).map((n) => (
-                      <option key={n} value={n}>{n} {n === 1 ? 'court' : 'courts'}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <p className="label">Choose {courtCount} free {courtCount === 1 ? 'court' : 'courts'}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {freeCourts.map((court) => {
-                      const checked = selectedCourtIds.includes(court.id)
-                      return (
-                        <label
-                          key={court.id}
-                          className={`inline-flex cursor-pointer items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${checked ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleCourt(court.id)}
-                          />
-                          <span>{court.name}</span>
-                        </label>
-                      )
-                    })}
-                  </div>
-                  {unavailableCount > 0 ? (
-                    <p className="text-caption text-muted mt-1">
-                      {unavailableCount} other {unavailableCount === 1 ? 'court is' : 'courts are'} already booked or out of service at this time and hidden.
-                    </p>
-                  ) : null}
-                </div>
-              </>
-            )}
-          </fieldset>
-
-          {/* Skill levels (descriptive only) */}
-          <fieldset className="space-y-2 rounded-[10px] border border-line p-3">
-            <legend className="px-1 text-subtitle font-semibold text-ink">Skill levels</legend>
-            <p className="text-caption text-muted">Levels describe the game only — any player can join.</p>
-            <div className="flex flex-wrap gap-2">
-              <label className={`inline-flex cursor-pointer items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${allLevels ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'}`}>
-                <input
-                  type="checkbox"
-                  checked={allLevels}
-                  onChange={(e) => {
-                    setAllLevels(e.target.checked)
-                    if (e.target.checked) setSelectedLevels([])
-                  }}
-                />
-                <span>All levels</span>
-              </label>
-              {OPEN_PLAY_SPECIFIC_LEVELS.map((lvl) => {
-                const checked = !allLevels && selectedLevels.includes(lvl)
-                return (
-                  <label
-                    key={lvl}
-                    className={`inline-flex cursor-pointer items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${checked ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleLevel(lvl)}
-                    />
-                    <span>{OPEN_PLAY_LEVEL_LABELS[lvl]}</span>
-                  </label>
-                )
-              })}
-            </div>
-            {!allLevels && selectedLevels.includes('other') ? (
-              <div>
-                <label className="label" htmlFor="op-level-other">Describe &ldquo;Other&rdquo; level</label>
-                <input
-                  id="op-level-other"
-                  className="input"
-                  value={otherLevelText}
-                  onChange={(e) => setOtherLevelText(e.target.value)}
-                  placeholder="e.g. 3.5+ DUPR, Seniors 50+"
-                  required
-                />
-              </div>
-            ) : null}
-          </fieldset>
-
+      {showForm && canManageForm ? (
+        <form className="form-panel card p-4 space-y-3" aria-labelledby="new-open-play-heading" onSubmit={saveSession}>
+          <h2 id="new-open-play-heading" className="text-title font-semibold text-ink">
+            {editingId ? 'Edit open play session' : 'New open play session'}
+          </h2>
           <div>
-            <label className="label" htmlFor="op-notes">Notes (optional)</label>
+            <label className="label" htmlFor="open-play-title">Title</label>
+            <input id="open-play-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
+          </div>
+          <div className="play-fields">
+            <div className="play-field-date">
+              <label className="label" htmlFor="open-play-date">Date (PH)</label>
+              <input id="open-play-date" className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+            </div>
+            <div>
+              <label className="label" htmlFor="open-play-start">Start time (PH)</label>
+              <select id="open-play-start" className="input" value={startH} onChange={(e) => setStartH(Number(e.target.value))}>
+                {START_HOURS.map((hour) => <option key={hour} value={hour}>{hourLabel(hour)}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="open-play-duration">Duration</label>
+              <select id="open-play-duration" className="input" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+                {DURATIONS.map((count) => <option key={count} value={count}>{count === 1 ? '1 hour' : `${count} hours`}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="open-play-limit">Player limit</label>
+              <input
+                id="open-play-limit"
+                className="input"
+                type="number"
+                min={2}
+                max={64}
+                value={capacity}
+                onChange={(e) => setCapacity(Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="open-play-fee">Fee per player (PHP)</label>
+              <input
+                id="open-play-fee"
+                className="input"
+                type="number"
+                min={0}
+                value={fee}
+                onChange={(e) => setFee(Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="open-play-platform-fee">Platform fee (PHP)</label>
+              <input
+                id="open-play-platform-fee"
+                className="input"
+                type="number"
+                min={0}
+                max={10000}
+                value={platformFee}
+                onChange={(e) => setPlatformFee(Number(e.target.value))}
+              />
+            </div>
+          </div>
+          <div className="form-grid">
+            <div>
+              <fieldset className="space-y-2 sm:col-span-2">
+                <legend className="label">Courts</legend>
+                {loadingCourts ? (
+                  <p className="text-body text-muted">Checking free courts…</p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      <label className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${selectedCourtIds.length === 0 ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'}`}>
+                        <input
+                          type="checkbox"
+                          checked={selectedCourtIds.length === 0}
+                          onChange={() => setSelectedCourtIds([])}
+                        />
+                        <span>Open floor (no specific court)</span>
+                      </label>
+                      {courtChoices.map((court) => {
+                        const checked = selectedCourtIds.includes(court.id)
+                        const unavailable = !court.is_available && !checked
+                        return (
+                          <label
+                            key={court.id}
+                            className={`inline-flex min-h-12 items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${checked ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'} ${unavailable ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={unavailable}
+                              onChange={() =>
+                                setSelectedCourtIds((current) =>
+                                  current.includes(court.id)
+                                    ? current.filter((id) => id !== court.id)
+                                    : [...current, court.id],
+                                )
+                              }
+                            />
+                            <span>{court.name}{unavailable ? ' · booked' : ''}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                    <p className="text-caption text-muted">
+                      {selectedCourtIds.length === 0
+                        ? 'No court is reserved for this session.'
+                        : `${selectedCourtIds.length} ${selectedCourtIds.length === 1 ? 'court' : 'courts'} will be reserved together. If any one is taken, nothing is saved.`}
+                    </p>
+                  </>
+                )}
+              </fieldset>
+            </div>
+            <fieldset className="sm:col-span-2 space-y-2">
+              <legend className="label">Level (select one or more)</legend>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  aria-pressed={skillLevels.length === 0}
+                  onClick={() => {
+                    setSkillLevels([])
+                    setSkillError(null)
+                  }}
+                  className={`min-h-12 rounded-lg border px-4 text-body font-medium transition-colors ${
+                    skillLevels.length === 0
+                      ? 'border-brand-700 bg-brand-700 text-white'
+                      : 'border-line bg-white text-ink hover:bg-slate-50'
+                  }`}
+                >
+                  All levels
+                </button>
+                {OPEN_PLAY_SKILL_OPTIONS.map((opt) => {
+                  const selected = skillLevels.includes(opt.value)
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleSkillLevel(opt.value)}
+                      className={`min-h-12 rounded-lg border px-4 text-body font-medium transition-colors ${
+                        selected
+                          ? 'border-brand-700 bg-brand-700 text-white'
+                          : 'border-line bg-white text-ink hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+              {skillLevels.includes('other') ? (
+                <div className="pt-1">
+                  <label className="label" htmlFor="open-play-level-other">Specify other level</label>
+                  <input
+                    id="open-play-level-other"
+                    className="input"
+                    maxLength={60}
+                    placeholder="e.g. DUPR 3.25+, Ladies only"
+                    value={skillLevelOther}
+                    onChange={(e) => {
+                      setSkillLevelOther(e.target.value)
+                      if (skillError) setSkillError(null)
+                    }}
+                    required
+                  />
+                </div>
+              ) : null}
+              {skillError ? (
+                <p className="text-body font-medium text-red-700" role="alert">{skillError}</p>
+              ) : null}
+            </fieldset>
+            <div>
+              <label className="label" htmlFor="open-play-eligibility">Who may join</label>
+              <select
+                id="open-play-eligibility"
+                className="input"
+                value={eligibility}
+                onChange={(e) => setEligibility(e.target.value as EventEligibility)}
+              >
+                <option value="everyone">Anyone (non-members welcome)</option>
+                <option value="members_only">Club members only</option>
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="open-play-offer-mins">Waitlist offer time</label>
+              <select
+                id="open-play-offer-mins"
+                className="input"
+                value={waitlistOfferMinutes}
+                onChange={(e) => setWaitlistOfferMinutes(Number(e.target.value))}
+              >
+                {OFFER_OPTIONS.map((opt) => (
+                  <option key={opt.minutes} value={opt.minutes}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="open-play-deadline">Sign-up deadline (PH, optional)</label>
+              <input
+                id="open-play-deadline"
+                type="datetime-local"
+                className="input"
+                value={signupDeadline}
+                onChange={(e) => setSignupDeadline(e.target.value)}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="open-play-notes">Notes (optional)</label>
             <textarea
-              id="op-notes"
-              className="input min-h-[72px]"
+              id="open-play-notes"
+              className="input"
+              rows={2}
+              maxLength={300}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Bring your own paddle, balls provided…"
-              maxLength={300}
             />
           </div>
-
-          {formError ? <p role="alert" className="text-body text-red-700">{formError}</p> : null}
-
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className="btn-primary" disabled={submitting || freeCourts.length === 0}>
-              {submitting ? 'Saving…' : 'Publish session'}
-            </button>
-            <button
-              type="button"
-              className="btn-compact"
-              disabled={submitting || freeCourts.length === 0}
-              onClick={() => void submitSession(true)}
-            >
-              Save as draft
-            </button>
-          </div>
+          <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isPublished}
+              onChange={(e) => setIsPublished(e.target.checked)}
+              className="h-5 w-5 rounded border-field accent-brand-700"
+            />
+            <span className="text-body font-medium text-ink">Publish shareable link</span>
+          </label>
+          {!editingId ? (
+            <div className="rounded-xl border border-line bg-slate-50/70 p-3 space-y-2">
+              <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={repeatWeekly}
+                  onChange={(e) => setRepeatWeekly(e.target.checked)}
+                  className="h-5 w-5 rounded border-field accent-brand-700"
+                />
+                <span className="flex items-center gap-1.5 text-body font-medium text-ink">
+                  <Repeat size={16} aria-hidden /> Repeat weekly
+                </span>
+              </label>
+              {repeatWeekly ? (
+                <div className="max-w-48">
+                  <label className="label" htmlFor="open-play-repeat-weeks">Number of weeks (2–26)</label>
+                  <input
+                    id="open-play-repeat-weeks"
+                    type="number"
+                    min={2}
+                    max={26}
+                    className="input"
+                    value={repeatWeeks}
+                    onChange={(e) => setRepeatWeeks(Number(e.target.value))}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <button className="btn-primary max-sm:w-full min-h-13" type="submit">
+            {editingId ? 'Save changes' : repeatWeekly ? `Publish ${repeatWeeks} weekly sessions` : isPublished ? 'Publish session' : 'Save draft'}
+          </button>
         </form>
       ) : null}
 
       {loading ? (
-        <OpenPlayLoading label="Loading open play sessions…" rows={2} />
+        <OpenPlayLoading label="Loading open play sessions…" rows={3} />
       ) : list.length === 0 ? (
         <section className="enter-rise card p-4 text-body text-muted">
           {loadFailed ? "Couldn't load open play sessions. Please try again later." : 'No open play sessions yet.'}
         </section>
       ) : (
-        list.map((op, index) => {
-          const activeSignups = (op.signups ?? []).filter((s) => s.status !== 'cancelled')
-          const pendingPayments = activeSignups.filter((s) => s.status === 'joined' && s.payment_status === 'payment_sent')
-          const flaggedRefunds = (op.signups ?? []).filter((s) => s.refund_status === 'manual_refund_required')
-          const hasPaidEntries = (op.signups ?? []).some(
-            (s) => s.status !== 'cancelled' && (s.payment_status === 'payment_sent' || s.payment_status === 'confirmed'),
-          )
-
+        <>
+          <div className="segmented" role="tablist" aria-label="Filter open play sessions">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === 'upcoming'}
+              onClick={() => {
+                setTabPicked(true)
+                setListTab('upcoming')
+                setVisibleLimit(10)
+              }}
+            >
+              Upcoming ({upcomingList.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === 'past'}
+              onClick={() => {
+                setTabPicked(true)
+                setListTab('past')
+                setVisibleLimit(10)
+              }}
+            >
+              Past &amp; cancelled ({archiveList.length})
+            </button>
+          </div>
+          {activeList.length === 0 ? (
+            <section className="enter-rise card p-4 text-body text-muted">
+              {effectiveTab === 'upcoming'
+                ? 'No upcoming open play sessions right now.'
+                : 'No past or cancelled sessions yet.'}
+            </section>
+          ) : null}
+          {visibleSessions.map((op, index) => {
+          const regs = op.registrations ?? []
+          const signups = (op.signups ?? []).filter((s) => s.status !== 'cancelled')
+          const canDeleteThis = canManageForm && regs.length === 0 && (op.signups ?? []).length === 0
+          const totalFee = Number(op.fee ?? 0) + Number(op.platform_fee_php ?? 0)
+          const slug = op.club_slug ?? platformClubSlug ?? activeClub?.slug ?? ''
+          const shareUrl = slug && (op.is_published ?? true) ? openPlayShareUrl(slug, op.id) : null
           return (
             <section key={op.id} className="enter-rise card p-4 space-y-3" style={stagger(index)}>
               <div className="play-session">
                 <SessionDetails op={op} />
                 <div className="play-session-side">
                   <p className="text-subtitle font-semibold text-ink">
-                    {op.fee > 0 ? peso(op.fee) : 'Free'}
+                    {totalFee > 0 ? peso(totalFee) : 'Free'}
+                    {(op.platform_fee_php ?? 0) > 0 ? (
+                      <span className="block text-body font-normal text-muted">incl. {peso(op.platform_fee_php!)} platform fee</span>
+                    ) : null}
                   </p>
-                  <div className="flex flex-wrap justify-end gap-2">
-                    {!op.is_draft && op.status !== 'cancelled' ? (
-                      <button
-                        type="button"
-                        className="btn-compact inline-flex items-center gap-1"
-                        onClick={() => void copyShareLink(op)}
-                      >
-                        <Share2 size={15} aria-hidden />
-                        Copy share link
-                      </button>
-                    ) : null}
-                    {canManage && op.is_draft ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn-primary text-sm"
-                          disabled={busyId === op.id}
-                          onClick={() => void handlePublishDraft(op)}
-                        >
-                          Publish
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-compact inline-flex items-center gap-1"
-                          disabled={busyId === op.id}
-                          onClick={() => void handleDeleteDraft(op)}
-                        >
-                          <Trash2 size={15} aria-hidden />
-                          Delete draft
-                        </button>
-                      </>
-                    ) : null}
-                    {canManage && !op.is_draft && (op.status === 'open' || op.status === 'full') ? (
-                      <button
-                        type="button"
-                        className="btn-compact text-red-700"
-                        disabled={busyId === op.id}
-                        onClick={() => {
-                          setCancellingId(cancellingId === op.id ? null : op.id)
-                          setCancelReason('')
-                        }}
-                      >
-                        Cancel session
-                      </button>
-                    ) : null}
-                  </div>
+                  {canManageForm ? (
+                    <button type="button" className="btn-compact gap-1.5 min-h-12" onClick={() => startEdit(op)}>
+                      <Edit3 size={15} aria-hidden /> Edit
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
-              {canManage && cancellingId === op.id ? (
-                <div className="rounded-[10px] border border-red-200 bg-red-50/50 p-3 space-y-2">
-                  <p className="text-body font-semibold text-ink">
-                    Cancel &ldquo;{op.title}&rdquo;?
-                  </p>
-                  <p className="text-body text-muted">
-                    This frees all reserved courts and notifies players.
-                    {hasPaidEntries ? ' Sent or confirmed payments will be flagged for manual refund.' : ''}
-                  </p>
-                  <div>
-                    <label className="label" htmlFor={`cancel-reason-${op.id}`}>Reason (optional)</label>
-                    <input
-                      id={`cancel-reason-${op.id}`}
-                      className="input"
-                      value={cancelReason}
-                      onChange={(e) => setCancelReason(e.target.value)}
-                      placeholder="e.g. Heavy rain, court maintenance"
-                      maxLength={300}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="btn-primary bg-red-700!"
-                      disabled={busyId === op.id}
-                      onClick={() => void handleCancelSession(op)}
-                    >
-                      Confirm cancellation
-                    </button>
-                    <button type="button" className="btn-compact" onClick={() => setCancellingId(null)}>
-                      Keep session
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Pending payments to confirm (staff, admin, superadmin) */}
-              {pendingPayments.length > 0 ? (
-                <div className="rounded-[10px] border border-amber-200 bg-amber-50/60 p-3 space-y-2">
-                  <p className="text-subtitle font-semibold text-ink">
-                    Payments to confirm ({pendingPayments.length})
-                  </p>
-                  <ul className="space-y-2">
-                    {pendingPayments.map((s) => (
-                      <li key={s.id} className="rounded-[8px] border border-line bg-white p-2.5 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-body">
-                            <span className="font-semibold text-ink">{s.member?.full_name ?? s.member_id}</span>
-                            <span className="text-muted"> · {peso(s.fee_amount ?? op.fee)} · Ref </span>
-                            <span className="font-mono font-medium text-ink">{s.payment_reference ?? '—'}</span>
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              className="btn-primary text-sm inline-flex items-center gap-1"
-                              disabled={busyId === s.id}
-                              onClick={() => void handleConfirmPayment(s.id)}
-                            >
-                              <CheckCircle2 size={15} aria-hidden />
-                              Payment received
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-compact text-sm inline-flex items-center gap-1"
-                              disabled={busyId === s.id}
-                              onClick={() => {
-                                setRejectingSignupId(rejectingSignupId === s.id ? null : s.id)
-                                setRejectReason('')
-                              }}
-                            >
-                              <XCircle size={15} aria-hidden />
-                              Not received
-                            </button>
-                          </div>
-                        </div>
-                        {rejectingSignupId === s.id ? (
-                          <div className="flex flex-wrap items-end gap-2 pt-1">
-                            <div className="flex-1 min-w-[200px]">
-                              <label className="label" htmlFor={`reject-reason-${s.id}`}>Reason sent to player</label>
-                              <input
-                                id={`reject-reason-${s.id}`}
-                                className="input"
-                                value={rejectReason}
-                                onChange={(e) => setRejectReason(e.target.value)}
-                                placeholder="e.g. No payment with this reference"
-                                maxLength={200}
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              className="btn-compact text-red-700"
-                              disabled={busyId === s.id}
-                              onClick={() => void handleRejectPayment(s.id)}
-                            >
-                              Send rejection
-                            </button>
-                          </div>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-
-              {/* Flagged manual refunds (cancelled or left paid entries) */}
-              {flaggedRefunds.length > 0 ? (
-                <div className="rounded-[10px] border border-red-200 bg-red-50/50 p-3 space-y-2">
-                  <p className="text-subtitle font-semibold text-red-800">
-                    Manual refund required ({flaggedRefunds.length})
-                  </p>
-                  <ul className="space-y-1.5">
-                    {flaggedRefunds.map((s) => (
-                      <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 text-body">
-                        <span>
-                          <strong>{s.member?.full_name ?? s.member_id}</strong> · {peso(s.fee_amount ?? op.fee)}
-                          {s.payment_reference ? ` · Ref ${s.payment_reference}` : ''}
-                        </span>
-                        {canManage ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {shareUrl ? (
+                  <ShareLinkButton compact url={shareUrl} title={op.title} text={`Join ${op.title}`} />
+                ) : null}
+                {op.series_id ? (
+                  <>
+                    <span className="pill bg-slate-100 text-ink">Weekly series</span>
+                    {canManageForm && op.status !== 'cancelled' ? (
+                      cancellingSeriesOpId === op.id ? (
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            className="btn-compact text-sm"
-                            disabled={busyId === s.id}
-                            onClick={() => void handleMarkRefunded(s.id)}
+                            disabled={busySeriesId === op.series_id}
+                            className="btn-compact btn-compact-danger min-h-12"
+                            onClick={() => void cancelFutureInSeries(op)}
                           >
-                            Mark refunded
+                            Confirm cancel future
                           </button>
-                        ) : null}
-                      </li>
-                    ))}
+                          <button
+                            type="button"
+                            disabled={busySeriesId === op.series_id}
+                            className="btn-compact min-h-12"
+                            onClick={() => setCancellingSeriesOpId(null)}
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-compact btn-compact-danger min-h-12"
+                          onClick={() => setCancellingSeriesOpId(op.id)}
+                        >
+                          Cancel future in series
+                        </button>
+                      )
+                    ) : null}
+                  </>
+                ) : null}
+                <button type="button" className="btn-compact min-h-12 gap-1.5" onClick={() => setDoorSessionId(op.id)}>
+                  <DoorOpen size={15} aria-hidden /> Door &amp; walk-ins
+                </button>
+                {canManageForm ? (
+                  <button type="button" className="btn-compact min-h-12 gap-1.5" onClick={() => setManagersSessionId(op.id)}>
+                    <ShieldCheck size={15} aria-hidden /> Managers
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn-compact min-h-12 gap-1.5"
+                  onClick={() => setChatOpenId((curr) => (curr === op.id ? null : op.id))}
+                >
+                  <MessageSquare size={15} aria-hidden /> Chat
+                </button>
+                <Link to={`/open-play/${op.id}/rally`} className="btn-primary min-h-12 gap-1.5">
+                  <Play size={15} aria-hidden /> Run Rally
+                </Link>
+                {canManageForm && (op.status === 'open' || op.status === 'full') && new Date(op.end_at).getTime() > nowMs ? (
+                  cancellingOpId === op.id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact btn-compact-danger min-h-12"
+                        onClick={() => void cancelSession(op)}
+                      >
+                        Confirm cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact min-h-12"
+                        onClick={() => setCancellingOpId(null)}
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-compact btn-compact-danger min-h-12"
+                      onClick={() => {
+                        setDeletingOpId(null)
+                        setCancellingOpId(op.id)
+                      }}
+                    >
+                      Cancel session
+                    </button>
+                  )
+                ) : null}
+                {canDeleteThis ? (
+                  deletingOpId === op.id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact btn-compact-danger min-h-12"
+                        onClick={() => void deleteSession(op)}
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyOpId === op.id}
+                        className="btn-compact min-h-12"
+                        onClick={() => setDeletingOpId(null)}
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-compact btn-compact-danger min-h-12 gap-1.5"
+                      onClick={() => {
+                        setCancellingOpId(null)
+                        setDeletingOpId(op.id)
+                      }}
+                    >
+                      <Trash2 size={15} aria-hidden /> Delete
+                    </button>
+                  )
+                ) : null}
+              </div>
+              {chatOpenId === op.id ? <OpenPlayChatPanel openPlayId={op.id} /> : null}
+
+              {regs.length > 0 ? (
+                <div className="border-t border-line pt-2 space-y-2">
+                  <p className="text-body font-semibold text-ink">
+                    Registrations ({regs.filter((r) => !['cancelled', 'expired', 'rejected'].includes(r.status)).length})
+                    {(op.pending_payment_count ?? 0) > 0 ? (
+                      <span className="ml-2 pill pill-brand">{op.pending_payment_count} to confirm</span>
+                    ) : null}
+                    {(op.manual_refund_count ?? 0) > 0 ? (
+                      <span className="ml-2 pill pill-warn">{op.manual_refund_count} manual {op.manual_refund_count === 1 ? 'refund' : 'refunds'} due</span>
+                    ) : null}
+                  </p>
+                  <ul className="divide-y divide-line rounded-xl border border-line">
+                    {regs.map((r) => {
+                      const badge = regStatusBadge(r.status, r.waitlist_position)
+                      const canDecide = r.status === 'awaiting_confirmation' || r.status === 'holding'
+                      const isRejecting = rejectingRegId === r.id
+                      return (
+                        <li key={r.id} className="p-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-body font-semibold text-ink">
+                                {r.member_name ?? 'Player'}
+                                {r.member_code ? <span className="font-normal text-muted"> ({r.member_code})</span> : null}
+                              </p>
+                              {r.payment_reference ? (
+                                <p className="text-body text-muted">
+                                  Ref: <strong className="text-ink tabular-nums">{r.payment_reference}</strong> · {peso(r.fee_amount)}
+                                </p>
+                              ) : null}
+                              {r.payment_proof_path ? (
+                                <div className="pt-1">
+                                  <PaymentProofPreview
+                                    path={r.payment_proof_path}
+                                    label={`Receipt from ${r.member_name ?? 'Player'}`}
+                                  />
+                                </div>
+                              ) : null}
+                              {r.status === 'offered' && r.offer_expires_at ? (
+                                <p className="text-body text-muted">
+                                  Offer ends in {timeLeftLabel(Math.max(0, new Date(r.offer_expires_at).getTime() - Date.now()))}
+                                </p>
+                              ) : null}
+                              {r.decision_reason && r.status === 'rejected' ? (
+                                <p className="text-body text-muted">Reason: {r.decision_reason}</p>
+                              ) : null}
+                              {r.refund_status === 'manual_refund_required' ? (
+                                <p className="text-body font-semibold text-amber-800">Manual refund required</p>
+                              ) : r.refund_status === 'refunded' ? (
+                                <p className="text-body text-muted">Refunded manually</p>
+                              ) : null}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className={`pill ${badge.className}`}>{badge.label}</span>
+                              {canManageForm && r.refund_status === 'manual_refund_required' ? (
+                                <button
+                                  type="button"
+                                  className="btn-compact min-h-12"
+                                  disabled={busyRegId === r.id}
+                                  onClick={() => void markRefunded(r.id)}
+                                >
+                                  Mark refunded
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                          {canDecide ? (
+                            isRejecting ? (
+                              <div className="space-y-2">
+                                <label className="label" htmlFor={`op-reject-reason-${r.id}`}>
+                                  Reason player will see (required)
+                                </label>
+                                <input
+                                  id={`op-reject-reason-${r.id}`}
+                                  type="text"
+                                  className="input"
+                                  placeholder="e.g. Reference number not found"
+                                  maxLength={200}
+                                  value={rejectReason}
+                                  onChange={(e) => setRejectReason(e.target.value)}
+                                />
+                                <div className="action-row">
+                                  <button
+                                    type="button"
+                                    disabled={busyRegId === r.id}
+                                    className="btn-primary btn-primary-danger"
+                                    onClick={() => void decideRegistration(r.id, 'reject', rejectReason)}
+                                  >
+                                    Decline &amp; free place
+                                  </button>
+                                  <button type="button" className="btn-secondary" onClick={() => setRejectingRegId(null)}>
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="action-row">
+                                <button
+                                  type="button"
+                                  disabled={busyRegId === r.id}
+                                  className="btn-primary min-h-12"
+                                  onClick={() => void decideRegistration(r.id, 'confirm')}
+                                >
+                                  <CheckCircle2 size={16} aria-hidden /> Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyRegId === r.id}
+                                  className="btn-secondary min-h-12"
+                                  onClick={() => {
+                                    setRejectingRegId(r.id)
+                                    setRejectReason('')
+                                  }}
+                                >
+                                  <XCircle size={16} aria-hidden /> Reject
+                                </button>
+                              </div>
+                            )
+                          ) : null}
+                        </li>
+                      )
+                    })}
                   </ul>
                 </div>
-              ) : null}
-
-              {activeSignups.length > 0 ? (
+              ) : signups.length > 0 ? (
                 <ul className="mt-2 grid gap-x-4 gap-y-1 border-t border-line pt-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {activeSignups.map((s) => (
+                  {signups.map((s) => (
                     <li key={s.id} className="text-body text-ink">
                       {s.member?.full_name ?? s.member_id}{' '}
-                      <span className="text-muted">· {signupStatusLabel(s)}</span>
+                      <span className="text-muted">· {s.status === 'joined' ? 'Joined' : friendlyStatus(s.status)}</span>
                     </li>
                   ))}
                 </ul>
               ) : null}
             </section>
           )
-        })
+        })}
+          {remainingCount > 0 ? (
+            <button
+              type="button"
+              className="btn-secondary min-h-12 w-full"
+              onClick={() => setVisibleLimit((prev) => prev + 10)}
+            >
+              Show more sessions ({remainingCount} remaining)
+            </button>
+          ) : null}
+        </>
       )}
       {!embedded ? <RelatedPages role={role} /> : null}
+      <OpenPlayDoorModal
+        open={activeDoorSession !== null}
+        session={activeDoorSession}
+        clubSlug={platformClubSlug ?? activeClub?.slug}
+        onClose={() => setDoorSessionId(null)}
+        onUpdated={() => reload(true)}
+      />
+      <OpenPlayManagersModal
+        open={activeManagersSession !== null}
+        session={activeManagersSession}
+        onClose={() => setManagersSessionId(null)}
+      />
       {msg ? <div className="toast">{msg}</div> : null}
     </>
   )
@@ -994,8 +1364,8 @@ export function OpenPlayManage({
     <AppShell role={role as Role}>
       <AppHeader
         title="Open play"
-        subtitle={canManage ? 'Create & manage drop-ins' : 'View drop-ins & confirm payments'}
-        right={toggleButton}
+        subtitle="Publish share links & confirm payments"
+        right={primaryToggleButton}
       />
       <main className="safe-bottom px-4 pt-4 space-y-3">
         {body}

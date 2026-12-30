@@ -98,7 +98,7 @@ describe('club analytics (live)', () => {
   it('uses the server summary for the active club and turns numerics into numbers', async () => {
     live.rpcs.set('admin_club_analytics', { data: serverClub, error: null })
     const analytics = await api.clubAnalytics(30)
-    expect(live.rpc).toHaveBeenCalledWith('admin_club_analytics', { p_club_id: live.clubId, p_days: 30 })
+    expect(live.rpc).toHaveBeenCalledWith('admin_club_analytics', { p_club_id: live.clubId, p_period: '30d' })
     expect(live.from).not.toHaveBeenCalled()
     expect(analytics.source).toBe('server')
     expect(analytics.period.days).toBe(30)
@@ -249,7 +249,7 @@ describe('platform analytics (live)', () => {
       error: null,
     })
     const analytics = await api.platformAnalytics(30)
-    expect(live.rpc).toHaveBeenCalledWith('platform_analytics', { p_days: 30 })
+    expect(live.rpc).toHaveBeenCalledWith('platform_analytics', { p_period: '30d' })
     expect(analytics).toMatchObject({
       source: 'server',
       current: { gross: 1000, commission: 50, lines: 2, new_clubs: 1, requests: 3 },
@@ -291,5 +291,60 @@ describe('platform analytics (live)', () => {
     live.rpcs.set('platform_analytics', { data: null, error: { code: 'P0001', message: 'Platform access required' } })
     await expect(api.platformAnalytics(30)).rejects.toMatchObject({ message: 'Platform access required' })
     expect(live.rpc).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('analytics periods and custom date range (live)', () => {
+  it('passes p_period and custom p_from/p_to to admin_club_analytics and platform_analytics', async () => {
+    live.rpcs.set('admin_club_analytics', {
+      data: {
+        ...serverClub,
+        period: { from: '2026-11-01', to: '2026-11-10', days: 10, kind: 'custom' },
+      },
+      error: null,
+    })
+    const clubCustom = await api.clubAnalytics({ kind: 'custom', from: '2026-11-01', to: '2026-11-10' })
+    expect(live.rpc).toHaveBeenCalledWith('admin_club_analytics', {
+      p_club_id: live.clubId,
+      p_period: 'custom',
+      p_from: '2026-11-01',
+      p_to: '2026-11-10',
+    })
+    expect(clubCustom.period.kind).toBe('custom')
+
+    live.rpcs.set('platform_analytics', {
+      data: {
+        period: { from: '2026-12-15', to: '2026-12-16', days: 1, start_at: '2026-12-15T02:30:00.000Z', end_at: '2026-12-16T02:30:00.000Z', kind: '24h' },
+        previous_period: { from: '2026-12-14', to: '2026-12-15', days: 1, kind: '24h' },
+        current: { gross: '500', commission: '15', lines: '1', new_clubs: '0', requests: '0' },
+        previous: { gross: '0', commission: '0', lines: '0', new_clubs: '0', requests: '0' },
+        by_day: [],
+        by_hour: [{ hour_start: '2026-12-15T02:30:00.000Z', hour_end: '2026-12-15T03:30:00.000Z', gross: '500', commission: '15', lines: '1', new_clubs: '0', requests: '0' }],
+        top_clubs: [],
+        clubs_by_status: [],
+        requests_by_status: [],
+        requests_by_city: [],
+        ledger_capped: false,
+      },
+      error: null,
+    })
+    const platform24h = await api.platformAnalytics({ kind: '24h' })
+    expect(live.rpc).toHaveBeenCalledWith('platform_analytics', { p_period: '24h' })
+    expect(platform24h.by_hour).toHaveLength(1)
+    expect(platform24h.by_hour?.[0].gross).toBe(500)
+  })
+
+  it('rejects bad custom ranges before calling the database', async () => {
+    await expect(api.clubAnalytics({ kind: 'custom', from: '2026-11-10', to: '2026-11-01' })).rejects.toThrow(/on or before/)
+    await expect(api.platformAnalytics({ kind: 'custom', from: '2025-01-01', to: '2026-01-02' })).rejects.toThrow(/366 days/)
+    expect(live.rpc).not.toHaveBeenCalled()
+  })
+
+  it('flags incomplete_notes when club commission fallback read fails', async () => {
+    live.rpcs.set('admin_club_analytics', { data: null, error: { code: 'PGRST202', message: 'missing' } })
+    seedTables()
+    live.tables.set('platform_commissions', new Error('permission denied'))
+    const analytics = await api.clubAnalytics({ kind: 'mtd' })
+    expect(analytics.incomplete_notes?.length).toBeGreaterThan(0)
   })
 })

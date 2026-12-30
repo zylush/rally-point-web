@@ -132,12 +132,12 @@ insert into public.owner_call_requests (full_name, club_name, city, court_count,
 -- ---------------------------------------------------------------------------
 select extensions.ok(
   (select count(*) = 2 and bool_and(p.prorettype = 'jsonb'::regtype)
-   from unnest(array['public.admin_club_analytics(uuid, integer)', 'public.platform_analytics(integer)']) f
+   from unnest(array['public.admin_club_analytics(uuid, integer, text, date, date)', 'public.platform_analytics(integer, text, date, date)']) f
    join pg_proc p on p.oid = to_regprocedure(f)::oid),
-  'admin_club_analytics(uuid, integer) and platform_analytics(integer) exist and return jsonb');
+  'admin_club_analytics(uuid, integer, text, date, date) and platform_analytics(integer, text, date, date) exist and return jsonb');
 select extensions.ok(
   (select count(*) = 2 and bool_and(p.prosecdef and p.provolatile = 's' and 'search_path=""' = any(p.proconfig))
-   from unnest(array['public.admin_club_analytics(uuid, integer)', 'public.platform_analytics(integer)']) f
+   from unnest(array['public.admin_club_analytics(uuid, integer, text, date, date)', 'public.platform_analytics(integer, text, date, date)']) f
    join pg_proc p on p.oid = to_regprocedure(f)::oid),
   'both run with definer rights, read only (stable) and with an empty search path');
 select extensions.ok(
@@ -145,7 +145,7 @@ select extensions.ok(
                    and not has_function_privilege('public', f, 'EXECUTE')
                    and not has_function_privilege('service_role', f, 'EXECUTE')
                    and has_function_privilege('authenticated', f, 'EXECUTE'))
-   from unnest(array['public.admin_club_analytics(uuid, integer)', 'public.platform_analytics(integer)']) f),
+   from unnest(array['public.admin_club_analytics(uuid, integer, text, date, date)', 'public.platform_analytics(integer, text, date, date)']) f),
   'only signed-in callers reach the summaries, which check the caller inside');
 
 set local role anon;
@@ -224,7 +224,8 @@ select extensions.is(
         'courts', 'current', 'members', 'payment_split', 'period', 'previous', 'previous_period', 'source'],
   'the club summary has the ClubAnalytics keys');
 select extensions.is(
-  jsonb_build_array(current_setting('test.club7')::jsonb -> 'period', current_setting('test.club7')::jsonb -> 'previous_period'),
+  jsonb_build_array((current_setting('test.club7')::jsonb -> 'period') - array['kind', 'start_at', 'end_at', 'end_exclusive'],
+                    (current_setting('test.club7')::jsonb -> 'previous_period') - array['kind', 'start_at', 'end_at', 'end_exclusive']),
   jsonb_build_array(
     jsonb_build_object('from', to_char(pg_temp.ph_day(6), 'YYYY-MM-DD'), 'to', to_char(pg_temp.ph_day(0), 'YYYY-MM-DD'), 'days', 7),
     jsonb_build_object('from', to_char(pg_temp.ph_day(13), 'YYYY-MM-DD'), 'to', to_char(pg_temp.ph_day(7), 'YYYY-MM-DD'), 'days', 7)),
@@ -314,7 +315,7 @@ select extensions.ok(
 -- ---------------------------------------------------------------------------
 select extensions.ok(
   jsonb_array_length(current_setting('test.club30')::jsonb -> 'by_day') = 30
-  and current_setting('test.club30')::jsonb -> 'previous_period' = jsonb_build_object(
+  and (current_setting('test.club30')::jsonb -> 'previous_period') - array['kind', 'start_at', 'end_at', 'end_exclusive'] = jsonb_build_object(
         'from', to_char(pg_temp.ph_day(59), 'YYYY-MM-DD'), 'to', to_char(pg_temp.ph_day(30), 'YYYY-MM-DD'), 'days', 30)
   and (current_setting('test.club30')::jsonb -> 'current' ->> 'charges')::numeric = 1200
   and (current_setting('test.club30')::jsonb -> 'previous' ->> 'charges')::numeric = 999
@@ -332,7 +333,7 @@ select extensions.is(
 select extensions.ok(
   jsonb_array_length(current_setting('test.platform7')::jsonb -> 'by_day') = 7
   and current_setting('test.platform7')::jsonb -> 'by_day' -> 6 ->> 'day' = to_char(pg_temp.ph_day(0), 'YYYY-MM-DD')
-  and current_setting('test.platform7')::jsonb -> 'period' = jsonb_build_object(
+  and (current_setting('test.platform7')::jsonb -> 'period') - array['kind', 'start_at', 'end_at', 'end_exclusive'] = jsonb_build_object(
         'from', to_char(pg_temp.ph_day(6), 'YYYY-MM-DD'), 'to', to_char(pg_temp.ph_day(0), 'YYYY-MM-DD'), 'days', 7)
   and (current_setting('test.platform7')::jsonb -> 'current' ->> 'new_clubs')::int >= 2
   and (current_setting('test.platform7')::jsonb -> 'current' ->> 'gross')::numeric >= 1277,

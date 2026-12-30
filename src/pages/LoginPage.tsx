@@ -607,9 +607,14 @@ export default function LoginPage({
             <p className={`${dialog ? '' : 'mt-1.5 '}text-subtitle text-muted`}>{formDescription}</p>
           ) : null}
           {ownerNote ? (
-            <p className="notice mt-3 text-subtitle">
-              Court owner? Use the email you gave bRineLy. Your account becomes your club’s admin, not a player membership.
-            </p>
+            <div className="notice mt-3 space-y-1.5 text-subtitle">
+              <p>
+                Court owner? Use the email you gave bRineLy. Your account becomes your club’s admin, not a player membership.
+              </p>
+              <p className="text-body text-muted">
+                bRineLy charges a flat PHP 15 platform fee per online court booking, billed weekly (Monday to Sunday) and paid every Saturday via bRineLy’s payment QR on your admin Platform fee page.
+              </p>
+            </div>
           ) : null}
         </div>
       ) : null}

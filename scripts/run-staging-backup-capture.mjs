@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { evaluateChecks } from './club-platform-checks.mjs'
-import { activitySql, childEnv, dockerExe, downloadStoredFile, fingerprintMarker, identitySql, knownBucketsOnly,
+import { activitySql, childEnv, dockerExe, downloadStoredFile, fingerprintMarker, identitySql, integrityCheckFile, knownBucketsOnly,
   parseJsonOutput, parseReleaseArgs, project, readOnlyJson, readPassword, root, runChild, sequenceSql, sha,
   snapshotNames, stagingPsql, stagingTarget, storageBucketsSql, storageObjectFile, storageObjectsSql,
   supabaseCli } from './club-platform-staging.mjs'
@@ -17,7 +17,7 @@ import { activitySql, childEnv, dockerExe, downloadStoredFile, fingerprintMarker
 let release = null
 let directory = null
 const verificationFiles = () => ['schema_fingerprint.sql', 'tenant_grant_snapshot.sql', 'backup_content_inventory.sql',
-  'restore_catalog_snapshot.sql', release.stateCheck.file, 'staging_privacy_readonly_preflight.sql',
+  'restore_catalog_snapshot.sql', release.stateCheck.file, integrityCheckFile(release),
   'backup_application_acls.sql']
 const verification = name => readFileSync(join(root, 'supabase/verification', name), 'utf8').replace(/^﻿/, '')
 const snapshotSql = () => ({
@@ -28,7 +28,7 @@ const snapshotSql = () => ({
   sequences: sequenceSql,
   // The release's state check: what staging must look like before the release.
   preflight: verification(release.stateCheck.file),
-  privacy: verification('staging_privacy_readonly_preflight.sql'),
+  privacy: verification(integrityCheckFile(release)),
 })
 const dumpJobs = [['roles.sql', ['--role-only']], ['schema.sql', []], ['data.sql', ['--data-only', '--use-copy']],
   ['managed_schema.sql', ['--schema', 'auth,storage']], ['managed_data.sql', ['--schema', 'auth,storage', '--data-only', '--use-copy']],

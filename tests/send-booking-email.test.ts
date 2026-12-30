@@ -131,7 +131,7 @@ describe('booking confirmation email', () => {
     for (const source of [handler, index]) expect(source).not.toContain('resend.dev')
   })
 
-  it('shows itemized Court booking fee and Service fee rows when a service fee is present', () => {
+  it('shows itemized Court booking fee and Platform fee rows when a service fee is present', () => {
     const withFee: BookingEmailPayload = {
       ...payload,
       amount: 915,
@@ -140,23 +140,49 @@ describe('booking confirmation email', () => {
     const confirmed = buildBookingEmail(withFee)
     expect(confirmed.html).toContain('>Court booking fee</td>')
     expect(confirmed.html).toContain('Php 900.00')
-    expect(confirmed.html).toContain('>Service fee</td>')
+    expect(confirmed.html).toContain('>Platform fee</td>')
     expect(confirmed.html).toContain('Php 15.00')
     expect(confirmed.html).toContain('>Total paid</td>')
     expect(confirmed.html).toContain('Php 915.00')
     expect(confirmed.text).toContain('Court booking fee: Php 900.00')
-    expect(confirmed.text).toContain('Service fee: Php 15.00')
+    expect(confirmed.text).toContain('Platform fee: Php 15.00')
     expect(confirmed.text).toContain('Total paid: Php 915.00')
 
     const submitted = buildBookingSubmittedEmail(withFee)
     expect(submitted.html).toContain('>Court booking fee</td>')
     expect(submitted.html).toContain('Php 900.00')
-    expect(submitted.html).toContain('>Service fee</td>')
+    expect(submitted.html).toContain('>Platform fee</td>')
     expect(submitted.html).toContain('Php 15.00')
     expect(submitted.html).toContain('>Amount sent</td>')
     expect(submitted.html).toContain('Php 915.00')
     expect(submitted.text).toContain('Court booking fee: Php 900.00')
-    expect(submitted.text).toContain('Service fee: Php 15.00')
+    expect(submitted.text).toContain('Platform fee: Php 15.00')
     expect(submitted.text).toContain('Amount sent: Php 915.00')
+  })
+})
+
+describe('booking email with add-ons breakdown', () => {
+  it('shows separate court amount, each add-on, Platform fee, and total (500 + 150 + 15 = 665)', () => {
+    const withAddons: BookingEmailPayload = {
+      ...payload,
+      amount: 665,
+      courtAmount: 500,
+      addonsAmount: 150,
+      serviceFee: 15,
+      addons: [{ name: 'Paddle rental', unit: 'per_item', quantity: 1, hours: 1, lineTotal: 150 }],
+    }
+    const confirmed = buildBookingEmail(withAddons)
+    expect(confirmed.html).toContain('>Court booking fee</td>')
+    expect(confirmed.html).toContain('Php 500.00')
+    expect(confirmed.html).not.toContain('Php 650.00')
+    expect(confirmed.html).toContain('>Paddle rental × 1</td>')
+    expect(confirmed.html).toContain('Php 150.00')
+    expect(confirmed.html).toContain('>Platform fee</td>')
+    expect(confirmed.html).toContain('Php 15.00')
+    expect(confirmed.html).toContain('Php 665.00')
+    expect(confirmed.text).toContain('Court booking fee: Php 500.00')
+    expect(confirmed.text).toContain('Paddle rental × 1: Php 150.00')
+    expect(confirmed.text).toContain('Platform fee: Php 15.00')
+    expect(confirmed.text).toContain('Total paid: Php 665.00')
   })
 })

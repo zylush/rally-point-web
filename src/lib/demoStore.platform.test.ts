@@ -383,7 +383,7 @@ describe('demo cross-club isolation', () => {
     expect(demoStore.allVenues().map((row) => row.id)).toEqual([DEMO_DAVAO_VENUE_ID])
     expect(demoStore.stats().members).toBe(3)
     expect(demoStore.transactions(undefined, 'admin').every((row) => row.club_id === DEMO_DAVAO_CLUB_ID)).toBe(true)
-    expect(demoStore.listOpenPlays()).toEqual([])
+    expect(demoStore.listOpenPlays().map((row) => row.id)).toEqual(['op_davao_1'])
     expect(demoStore.member('mem_001')).toBeNull()
     expect(demoStore.staffAccounts().map((row) => row.id)).toEqual(['user_davao_admin'])
     expect(() => demoStore.checkInByQr('RP-1001', 'user_staff')).toThrow('QR not recognized')
@@ -408,7 +408,7 @@ describe('demo cross-club isolation', () => {
   })
 
   it('lets a public board read a named club without changing the active club', () => {
-    const { date, ymd } = futureYmd()
+    const { date, ymd } = futureYmd(5)
     updateDb((db) => {
       db.openPlays.push({
         id: 'davao-board-play',

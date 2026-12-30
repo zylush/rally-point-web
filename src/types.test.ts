@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addonLineTotal,
   bookingFeeBreakdown,
+  formatBookingAddonLabel,
   CLUB_CLOSE_HOUR,
   CLUB_OPEN_HOUR,
   DEFAULT_BOOKING_FEE,
@@ -58,15 +60,46 @@ describe('shared formatting and QR helpers', () => {
 
   it('quotes and extracts booking fee breakdowns cleanly', () => {
     expect(DEFAULT_BOOKING_FEE).toBe(15)
-    expect(quoteBookingFees(500)).toEqual({ courtFee: 500, serviceFee: 15, total: 515 })
-    expect(quoteBookingFees(1000)).toEqual({ courtFee: 1000, serviceFee: 15, total: 1015 })
-    expect(quoteBookingFees(400, 25)).toEqual({ courtFee: 400, serviceFee: 25, total: 425 })
-    expect(quoteBookingFees(500, 0)).toEqual({ courtFee: 500, serviceFee: 0, total: 500 })
+    expect(quoteBookingFees(500)).toEqual({ courtFee: 500, addonsTotal: 0, addons: [], serviceFee: 15, total: 515 })
+    expect(quoteBookingFees(1000)).toEqual({ courtFee: 1000, addonsTotal: 0, addons: [], serviceFee: 15, total: 1015 })
+    expect(quoteBookingFees(400, 25)).toEqual({ courtFee: 400, addonsTotal: 0, addons: [], serviceFee: 25, total: 425 })
+    expect(quoteBookingFees(500, 0)).toEqual({ courtFee: 500, addonsTotal: 0, addons: [], serviceFee: 0, total: 500 })
 
-    expect(bookingFeeBreakdown({ amount: 515, service_fee: 15 })).toEqual({ courtFee: 500, serviceFee: 15, total: 515 })
-    expect(bookingFeeBreakdown({ amount: 825, service_fee: 25 })).toEqual({ courtFee: 800, serviceFee: 25, total: 825 })
-    expect(bookingFeeBreakdown({ amount: 500 })).toEqual({ courtFee: 500, serviceFee: 0, total: 500 })
-    expect(bookingFeeBreakdown({ amount: 500, service_fee: 0 })).toEqual({ courtFee: 500, serviceFee: 0, total: 500 })
-    expect(bookingFeeBreakdown({ amount: 10, service_fee: 25 })).toEqual({ courtFee: 0, serviceFee: 10, total: 10 })
+    expect(bookingFeeBreakdown({ amount: 515, service_fee: 15 })).toEqual({ courtFee: 500, addonsTotal: 0, addons: [], serviceFee: 15, total: 515 })
+    expect(bookingFeeBreakdown({ amount: 825, service_fee: 25 })).toEqual({ courtFee: 800, addonsTotal: 0, addons: [], serviceFee: 25, total: 825 })
+    expect(bookingFeeBreakdown({ amount: 500 })).toEqual({ courtFee: 500, addonsTotal: 0, addons: [], serviceFee: 0, total: 500 })
+    expect(bookingFeeBreakdown({ amount: 500, service_fee: 0 })).toEqual({ courtFee: 500, addonsTotal: 0, addons: [], serviceFee: 0, total: 500 })
+    expect(bookingFeeBreakdown({ amount: 10, service_fee: 25 })).toEqual({ courtFee: 0, addonsTotal: 0, addons: [], serviceFee: 10, total: 10 })
+  })
+
+  it('computes add-on line totals, per-hour multipliers, and keeps court_amount separate from add-ons', () => {
+    expect(addonLineTotal({ price: 150, unit: 'per_item' }, 1, 2)).toBe(150)
+    expect(addonLineTotal({ price: 150, unit: 'per_booking' }, 1, 3)).toBe(150)
+    expect(addonLineTotal({ price: 50, unit: 'per_person' }, 4, 2)).toBe(200)
+    expect(addonLineTotal({ price: 150, unit: 'per_hour' }, 2, 3)).toBe(900)
+
+    const paddle = { addon_id: 'a-1', name: 'Paddle rental', unit: 'per_item' as const, unit_price: 150, quantity: 1, hours: 1, line_total: 150 }
+    expect(quoteBookingFees(500, 15, [paddle])).toEqual({
+      courtFee: 500,
+      addonsTotal: 150,
+      addons: [paddle],
+      serviceFee: 15,
+      total: 665,
+    })
+    expect(bookingFeeBreakdown({
+      amount: 665,
+      court_amount: 500,
+      addons_amount: 150,
+      service_fee: 15,
+      addons: [paddle],
+    })).toEqual({
+      courtFee: 500,
+      addonsTotal: 150,
+      addons: [paddle],
+      serviceFee: 15,
+      total: 665,
+    })
+    expect(formatBookingAddonLabel(paddle)).toBe('Paddle rental × 1')
+    expect(formatBookingAddonLabel({ name: 'Paddle rental', unit: 'per_hour', quantity: 2, hours: 3 })).toBe('Paddle rental × 2 (3 hrs)')
   })
 })

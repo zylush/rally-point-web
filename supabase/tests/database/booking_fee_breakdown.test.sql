@@ -84,7 +84,7 @@ select extensions.ok(
   (
     select bool_and(p.prosecdef and 'search_path=""' = any(coalesce(p.proconfig, '{}')) and pg_get_userbyid(p.proowner) = 'postgres')
     from unnest(array[
-      'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer)',
+      'public.hold_court_booking(uuid, uuid, uuid, date, integer, integer, jsonb)',
       'public.staff_confirm_booking_payment(uuid)',
       'private.record_platform_commission()'
     ]) f

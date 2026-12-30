@@ -10,6 +10,14 @@ export const DEFAULT_FROM_EMAIL = 'bRineLy <no-reply@brinely.info>'
 
 export type BookingEmailKind = 'booking_submitted' | 'booking_confirmed'
 
+export interface BookingEmailAddon {
+  name: string
+  unit?: string
+  quantity: number
+  hours?: number
+  lineTotal: number
+}
+
 export interface BookingEmailPayload {
   bookingId: string
   clubName: string
@@ -19,6 +27,9 @@ export interface BookingEmailPayload {
   endAt: string
   hours: number
   amount: number
+  courtAmount?: number | null
+  addonsAmount?: number | null
+  addons?: BookingEmailAddon[]
   serviceFee?: number | null
   paymentRef?: string | null
   recipientEmail: string
@@ -172,10 +183,24 @@ export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEm
   const totalAmount = Math.max(0, Number(body.amount ?? 0))
   const rawServiceFee = Number(body.serviceFee ?? 0)
   const serviceFee = Number.isFinite(rawServiceFee) && rawServiceFee > 0 ? Math.min(totalAmount, rawServiceFee) : 0
-  const courtFee = Math.max(0, Math.round((totalAmount - serviceFee) * 100) / 100)
+  const addons = (body.addons ?? []).filter((a) => a && Number(a.quantity) > 0)
+  const rawAddonsAmount = body.addonsAmount != null && Number.isFinite(Number(body.addonsAmount))
+    ? Math.max(0, Number(body.addonsAmount))
+    : addons.reduce((sum, a) => sum + Math.max(0, Number(a.lineTotal ?? 0)), 0)
+  const addonsTotal = Math.round(rawAddonsAmount * 100) / 100
+  const courtFee = body.courtAmount != null && Number.isFinite(Number(body.courtAmount)) && Number(body.courtAmount) >= 0
+    ? Math.round(Number(body.courtAmount) * 100) / 100
+    : Math.max(0, Math.round((totalAmount - serviceFee - addonsTotal) * 100) / 100)
+  const showBreakdown = serviceFee > 0 || addons.length > 0
   const formattedCourtFee = formatPhp(courtFee)
   const formattedServiceFee = formatPhp(serviceFee)
   const formattedAmount = formatPhp(totalAmount)
+  const addonLabel = (a: BookingEmailAddon) => {
+    const qty = Math.max(1, Math.floor(Number(a.quantity)))
+    const hrs = Number(a.hours ?? 1)
+    const hoursNote = a.unit === 'per_hour' && hrs > 1 ? ` (${hrs} hrs)` : ''
+    return `${a.name} × ${qty}${hoursNote}`
+  }
   const dateLabel = formatManilaDate(body.startAt ?? '')
   const timeRange = `${formatManilaTime(body.startAt ?? '')} – ${formatManilaTime(body.endAt ?? '')}`
   const timeLabel = `${timeRange} (PH time)`
@@ -203,8 +228,9 @@ export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEm
     body.paymentRef
       ? row('Payment reference', escapeHtml(body.paymentRef), `font-family:${mono};font-weight:500;`)
       : '',
-    serviceFee > 0 ? row('Court booking fee', escapeHtml(formattedCourtFee)) : '',
-    serviceFee > 0 ? row('Service fee', escapeHtml(formattedServiceFee)) : '',
+    showBreakdown ? row('Court booking fee', escapeHtml(formattedCourtFee)) : '',
+    ...addons.map((a) => row(escapeHtml(addonLabel(a)), escapeHtml(formatPhp(Math.max(0, Number(a.lineTotal ?? 0)))))),
+    serviceFee > 0 ? row('Platform fee', escapeHtml(formattedServiceFee)) : '',
     row(amountLabel, escapeHtml(formattedAmount), `font-size:18px;line-height:24px;font-weight:700;color:${navy};`),
   ]
     .filter(Boolean)
@@ -268,8 +294,9 @@ export function buildBookingEmail(body: Partial<BookingEmailPayload>): BookingEm
     `Time: ${timeLabel} · ${hoursLabel}`,
     isSubmitted ? 'Status: Waiting for the club to confirm' : null,
     body.paymentRef ? `Payment reference: ${body.paymentRef}` : null,
-    serviceFee > 0 ? `Court booking fee: ${formattedCourtFee}` : null,
-    serviceFee > 0 ? `Service fee: ${formattedServiceFee}` : null,
+    showBreakdown ? `Court booking fee: ${formattedCourtFee}` : null,
+    ...addons.map((a) => `${addonLabel(a)}: ${formatPhp(Math.max(0, Number(a.lineTotal ?? 0)))}`),
+    serviceFee > 0 ? `Platform fee: ${formattedServiceFee}` : null,
     `${amountLabel}: ${formattedAmount}`,
     '',
     callout,

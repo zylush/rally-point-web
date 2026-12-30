@@ -10,12 +10,15 @@ export function PickPhotos({
   label,
   multiple,
   disabled,
+  busy = false,
   asLink = false,
   onPick,
 }: {
   label: string
   multiple?: boolean
   disabled?: boolean
+  /** Looks disabled and ignores clicks, but keeps keyboard focus. */
+  busy?: boolean
   /** A plain text action, for a row that has other text actions. */
   asLink?: boolean
   onPick: (files: File[]) => void
@@ -28,10 +31,11 @@ export function PickPhotos({
   }
   return (
     <span className="block">
-      <input id={id} type="file" accept={PHOTO_ACCEPT} multiple={multiple} disabled={disabled} className="sr-only peer" onChange={change} />
+      <input id={id} type="file" accept={PHOTO_ACCEPT} multiple={multiple} disabled={disabled} aria-disabled={busy || undefined} className="sr-only peer" onClick={(event) => { if (busy) event.preventDefault() }} onChange={change} />
       <label
         htmlFor={id}
-        className={`${asLink ? linkStyle : 'btn-secondary'} peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-brand-600 ${disabled ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}
+        aria-disabled={busy || undefined}
+        className={`${asLink ? linkStyle : 'btn-secondary'} peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-brand-600 ${disabled ? 'opacity-60 pointer-events-none' : busy ? 'opacity-60' : 'cursor-pointer'}`}
       >
         {asLink ? null : <ImagePlus size={18} aria-hidden />} {label}
       </label>

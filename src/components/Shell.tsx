@@ -39,13 +39,15 @@ const staffTabs: NavTab[] = [
   { to: '/staff/checkin', label: 'Check in', icon: QrCode },
   { to: '/staff/board', label: 'Schedule', icon: Tv },
   { to: '/staff/open', label: 'Open play', icon: Users },
+  { to: '/staff/tournaments', label: 'Tournaments', icon: Trophy, sideOnly: true },
+  { to: '/staff/leaderboard', label: 'Leaderboard', icon: Award, sideOnly: true },
   { to: '/staff/courts', label: 'Courts', icon: Home },
   { to: '/staff/help', label: 'Help', icon: HelpCircle },
 ]
 
 type NavTab = { to: string; end?: boolean; label: string; icon: typeof Home; sideOnly?: boolean }
 
-// Phones keep six tabs; Analytics, Platform fee, and Tournaments are in the desktop menu and open from Home on a phone.
+// Phones keep six tabs; Analytics, Platform fee, Tournaments, and Leaderboard are in the desktop menu and open from Home on a phone.
 const adminTabs: NavTab[] = [
   { to: '/admin', end: true, label: 'Home', icon: LayoutDashboard },
   { to: '/admin/analytics', label: 'Analytics', icon: BarChart3, sideOnly: true },
@@ -54,6 +56,7 @@ const adminTabs: NavTab[] = [
   { to: '/admin/board', label: 'Schedule', icon: Tv },
   { to: '/admin/open', label: 'Open play', icon: Users },
   { to: '/admin/tournaments', label: 'Tournaments', icon: Trophy, sideOnly: true },
+  { to: '/admin/leaderboard', label: 'Leaderboard', icon: Award, sideOnly: true },
   { to: '/admin/bookings', label: 'Bookings', icon: CalendarDays },
   { to: '/admin/help', label: 'Help', icon: HelpCircle },
 ]

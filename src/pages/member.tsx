@@ -14,7 +14,7 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { isDemoMode } from '../lib/supabase'
 import type { Notification } from '../types'
-import { fmtDate, peso } from '../types'
+import { bookingFeeBreakdown, fmtDate, formatBookingAddonLabel, peso } from '../types'
 
 // The member's own page (profile, clubs, memberships) is MemberAccount; these are its sub-pages.
 
@@ -85,7 +85,18 @@ export function MemberTransactions() {
         <MemberList key={user?.id} name="transactions" load={load}>
           {(rows) => (
             <section className="enter-rise card max-w-[760px] px-4">
-              {rows.map((t) => (
+              {rows.map((t) => {
+                const fees = t.type === 'booking'
+                  ? bookingFeeBreakdown({
+                    amount: t.amount,
+                    court_amount: t.court_amount,
+                    addons_amount: t.addons_amount,
+                    service_fee: t.service_fee,
+                    addons: t.addon_items,
+                  })
+                  : null
+                const showBreakdown = fees != null && (fees.addons.length > 0 || fees.serviceFee > 0)
+                return (
                 <div key={t.id} className="list-row">
                   <div className="flex-1 min-w-0">
                     <p className="text-subtitle font-semibold wrap-anywhere">{t.description}</p>
@@ -93,10 +104,31 @@ export function MemberTransactions() {
                       <span className="first-letter:uppercase">{t.type.replace('_', ' ')}</span>
                       <span>{!isDemoMode || t.verification_status === 'unverified' ? 'Recorded ' : ''}{fmtDate(t.created_at)}</span>
                     </p>
+                    {showBreakdown ? (
+                      <dl className="mt-1.5 max-w-[340px] space-y-0.5 text-caption text-muted">
+                        <div className="flex justify-between gap-3">
+                          <dt>Court booking fee</dt>
+                          <dd className="tabular-nums text-ink">{peso(fees.courtFee)}</dd>
+                        </div>
+                        {fees.addons.map((item, idx) => (
+                          <div key={item.id ?? `${item.addon_id ?? item.name}-${idx}`} className="flex justify-between gap-3">
+                            <dt>{formatBookingAddonLabel(item)}</dt>
+                            <dd className="tabular-nums text-ink">{peso(item.line_total)}</dd>
+                          </div>
+                        ))}
+                        {fees.serviceFee > 0 ? (
+                          <div className="flex justify-between gap-3">
+                            <dt>Platform fee</dt>
+                            <dd className="tabular-nums text-ink">{peso(fees.serviceFee)}</dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    ) : null}
                   </div>
                   <p className="shrink-0 text-subtitle font-semibold tabular-nums">{peso(t.amount)}</p>
                 </div>
-              ))}
+                )
+              })}
             </section>
           )}
         </MemberList>

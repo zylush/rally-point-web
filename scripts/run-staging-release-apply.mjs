@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { evaluateChecks, parseTapOutput } from './club-platform-checks.mjs'
-import { fingerprintMarker, identitySql, keyedDifferences, loadCapture, localPsql, migrationTransactionSql,
+import { fingerprintMarker, identitySql, integrityCheckFile, keyedDifferences, loadCapture, localPsql, migrationTransactionSql,
   parseJsonOutput, parseReleaseArgs, project, readOnlyJson, readPassword, releaseManifest, restoreCaptureInto, root,
   sha, snapshotKeys, stagingPsql, stagingTarget, verifyApplyGate } from './club-platform-staging.mjs'
 import { releaseApprovals } from './staging-release-approvals.mjs'
@@ -69,7 +69,7 @@ function applyFlow(transport, release, text) {
   const state = rows(transport, 'state-check', check(release.stateCheck.file))
   save('state-check.json', state)
   const stateResult = evaluateChecks(state, release.stateCheck.kind)
-  const integrity = rows(transport, 'integrity', check('staging_privacy_readonly_preflight.sql'))
+  const integrity = rows(transport, 'integrity', check(integrityCheckFile(release)))
   assert.ok(integrity.length === 16 && integrity.every(row => Number(row.issue_count) === 0), 'Data integrity preflight failed: STOP')
   pauseAudit('before')
   const before = rows(transport, 'before-fingerprint', check('schema_fingerprint.sql'))

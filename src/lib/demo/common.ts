@@ -63,7 +63,7 @@ export function isSlotFree(db: DemoDB, slot: CourtSlot) {
     if (overlaps(slot.start_at, slot.end_at, booking.start_at, booking.end_at)) return false
   }
   for (const op of db.openPlays) {
-    if (op.is_draft) continue
+    if (op.status === 'cancelled') continue
     if (op.status !== 'open' && op.status !== 'full') continue
     if (slot.ignoreOpenPlayId && op.id === slot.ignoreOpenPlayId) continue
     const courts = op.court_ids && op.court_ids.length > 0 ? op.court_ids : (op.court_id ? [op.court_id] : [])

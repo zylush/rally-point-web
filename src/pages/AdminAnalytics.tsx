@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   BarChart3,
@@ -37,9 +37,12 @@ import { api } from '../lib/api'
 import {
   WEEKDAY_SHORT,
   bookingStatusLabel,
+  formatPhShortTime,
   occupancyPct,
-  parsePeriod,
+  parseAnalyticsSelection,
+  periodDescription,
   rangeLabel,
+  selectionToSearchParams,
   txTypeLabel,
   type ClubAnalytics,
 } from '../lib/analytics'
@@ -92,9 +95,19 @@ export function AdminAnalytics() {
   const { activeClub } = useAuth()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const period = parsePeriod(params.get('period'))
-  // Each period is its own read, so a late answer or the old period's figures never show under a new one.
-  const read = useCallback(() => api.clubAnalytics(period), [period])
+  const rawPeriod = params.get('period')
+  const rawFrom = params.get('from')
+  const rawTo = params.get('to')
+  const selection = useMemo(() => {
+    const query = new URLSearchParams()
+    if (rawPeriod) query.set('period', rawPeriod)
+    if (rawFrom) query.set('from', rawFrom)
+    if (rawTo) query.set('to', rawTo)
+    return parseAnalyticsSelection(query)
+  }, [rawPeriod, rawFrom, rawTo])
+
+  // Each selection is its own read, so a late answer or the old period's figures never show under a new one.
+  const read = useCallback(() => api.clubAnalytics(selection), [selection])
   const load = useFeeLoad(read)
   const { data, loading } = load
 
@@ -114,15 +127,12 @@ export function AdminAnalytics() {
         right={<SignOutButton />}
       />
       <main className="safe-bottom space-y-5 px-4 pt-4">
-        <div className="enter-rise flex flex-wrap items-center justify-between gap-3">
+        <div className="enter-rise flex flex-wrap items-start justify-between gap-3">
           <PeriodSwitch
-            value={period}
-            onChange={(next) => setParams((current) => {
-              const copy = new URLSearchParams(current)
-              copy.set('period', String(next))
-              return copy
-            }, { replace: true })}
+            value={selection}
+            onChange={(next) => setParams((current) => selectionToSearchParams(next, current), { replace: true })}
             rangeText={data ? rangeLabel(data.period) : undefined}
+            comparisonText={data ? `Compared with ${rangeLabel(data.previous_period)}` : undefined}
           />
           <DownloadCsvButton
             disabled={!data || loading}
@@ -132,7 +142,7 @@ export function AdminAnalytics() {
           />
         </div>
 
-        <PeriodNotice load={load} days={period} />
+        <PeriodNotice load={load} periodLabel={periodDescription(selection)} />
 
         {!data ? (
           loading ? <AnalyticsLoading /> : null
@@ -148,11 +158,16 @@ export function AdminAnalytics() {
 
 function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: string }) {
   const { current: cur, previous: prev, by_day: days } = data
+  const isHourly = data.period.kind === '24h' && Array.isArray(data.by_hour) && data.by_hour.length > 0
   const occupancy = occupancyPct(cur.hours, cur.open_hours)
   const previousOccupancy = occupancyPct(prev.hours, prev.open_hours)
-  const dayPoints = (pick: (day: ClubAnalytics['by_day'][number]) => number) =>
-    days.map((day) => ({ key: day.day, label: shortDay(day.day), value: pick(day) }))
+  const series = <K extends 'charges' | 'hours' | 'bookings' | 'new_members' | 'cancellations'>(key: K) =>
+    isHourly ? data.by_hour!.map((hour) => hour[key]) : days.map((day) => day[key])
+  const chartPoints = isHourly
+    ? data.by_hour!.map((hour) => ({ key: hour.hour_start, label: formatPhShortTime(hour.hour_start), value: hour.charges }))
+    : days.map((day) => ({ key: day.day, label: shortDay(day.day), value: day.charges }))
   const totalSplit = data.payment_split.online + data.payment_split.desk
+  const incompleteNotes = data.incomplete_notes ?? []
 
   return (
     <>
@@ -164,6 +179,17 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
         </p>
       ) : null}
 
+      {incompleteNotes.length > 0 ? (
+        <div role="status" className="rounded-2xl bg-amber-50 p-4 text-body font-semibold text-amber-900">
+          <p>This report is built on incomplete data:</p>
+          <ul className="mt-1 list-disc pl-5 font-normal">
+            {incompleteNotes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <FigureGrid label="Period figures">
         <StatCard
           label={chargesWord}
@@ -173,7 +199,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
           tone="ok"
           current={cur.charges}
           previous={prev.charges}
-          series={days.map((day) => day.charges)}
+          series={series('charges')}
         />
         <StatCard
           label="Court hours booked"
@@ -181,7 +207,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
           icon={CalendarDays}
           current={cur.hours}
           previous={prev.hours}
-          series={days.map((day) => day.hours)}
+          series={series('hours')}
           sub={cur.open_hours > 0 ? `${occupancy}% of open court hours (was ${previousOccupancy}%)` : undefined}
         />
         <StatCard
@@ -190,7 +216,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
           icon={BarChart3}
           current={cur.bookings}
           previous={prev.bookings}
-          series={days.map((day) => day.bookings)}
+          series={series('bookings')}
         />
         <StatCard
           label="Average booking"
@@ -208,7 +234,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
           tone="ok"
           current={cur.new_members}
           previous={prev.new_members}
-          series={days.map((day) => day.new_members)}
+          series={series('new_members')}
           sub={`${cur.new_players.toLocaleString('en-PH')} new players without a membership`}
         />
         <StatCard
@@ -219,7 +245,7 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
           current={cur.cancellations}
           previous={prev.cancellations}
           goodWhen="down"
-          series={days.map((day) => day.cancellations)}
+          series={series('cancellations')}
         />
         <StatCard
           label="Platform fees recorded"
@@ -245,8 +271,13 @@ function ClubFigures({ data, chargesWord }: { data: ClubAnalytics; chargesWord: 
         ) : null}
       </FigureGrid>
 
-      <Section title={`${chargesWord} per day`} icon={Coins} id="charges-per-day">
-        <BarChart label={`${chargesWord} per day`} points={dayPoints((day) => day.charges)} format={peso} tone="ok" />
+      <Section title={isHourly ? `${chargesWord} per hour` : `${chargesWord} per day`} icon={Coins} id="charges-per-day">
+        <BarChart
+          label={isHourly ? `${chargesWord} per hour` : `${chargesWord} per day`}
+          points={chartPoints}
+          format={peso}
+          tone="ok"
+        />
       </Section>
 
       <div className="grid gap-5 lg:grid-cols-2">

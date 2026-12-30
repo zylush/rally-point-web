@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Calendar, Check, ChevronRight, Crown, RotateCcw, Shuffle, Trophy, Users, X } from 'lucide-react'
+import { Calendar, Check, ChevronRight, Crown, FileText, RotateCcw, Shuffle, Trophy, Users, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { MatchTeamRow, StandingDetails } from './LeaderboardView'
+import { MatchTeamRow } from './LeaderboardView'
+import { MatchScorecardModal } from './MatchScorecardModal'
 import { MemberAvatar } from './MemberIdentity'
 import { LoadingShapes, SkeletonCard, SkeletonLine, SkeletonRows } from './Skeleton'
+import { StandingsTable } from './StandingsTable'
 import { formatTournamentType, isQueueLikeFormat, isStructuredTeamFormat } from '../lib/tournamentFormats'
 import { stagger } from '../lib/motion'
 import { useModalDialog } from '../lib/useModalDialog'
@@ -41,17 +43,6 @@ function playerCount(count: number) {
   return `${count} ${count === 1 ? 'player' : 'players'}`
 }
 
-function signed(value: number) {
-  return value > 0 ? `+${value}` : String(value)
-}
-
-function rankBadgeClass(rank: number, dark: boolean) {
-  if (rank === 1) return dark ? 'bg-amber-400 text-amber-950' : 'bg-amber-100 text-amber-900'
-  if (rank === 2) return dark ? 'bg-slate-200 text-slate-900' : 'bg-slate-200 text-slate-800'
-  if (rank === 3) return dark ? 'bg-orange-300 text-orange-950' : 'bg-orange-100 text-orange-900'
-  return dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
-}
-
 function tournamentStatusBadge(status: TournamentStatus, dark = false): { label: string; className: string } {
   if (status === 'live') {
     return { label: 'Live', className: dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok' }
@@ -67,7 +58,7 @@ function tournamentStatusBadge(status: TournamentStatus, dark = false): { label:
 
 function TournamentLoading({ dark }: { dark: boolean }) {
   if (dark) {
-    return (
+  return (
       <LoadingShapes label="Loading tournament…" tone="dark">
         <div className="space-y-3" aria-hidden>
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2">
@@ -245,7 +236,7 @@ export function ClubTournamentsPreviewCard({
 }) {
   const shown = tournaments?.slice(0, 3) ?? []
   if (shown.length === 0) {
-    return (
+  return (
       <section
         className="enter-rise card play-empty"
         style={stagger(index)}
@@ -316,6 +307,7 @@ function TournamentMatchCard({
   canScore,
   courts,
   matchFormat,
+  teamSize,
   showRound,
   showCancel,
   onScore,
@@ -330,6 +322,7 @@ function TournamentMatchCard({
   canScore: boolean
   courts: Court[]
   matchFormat?: TournamentMatchFormat
+  teamSize?: 1 | 2
   /** Off in a bracket, where the round is the heading above. */
   showRound: boolean
   showCancel: boolean
@@ -343,6 +336,7 @@ function TournamentMatchCard({
   const [busyAction, setBusyAction] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmUndo, setConfirmUndo] = useState(false)
+  const [scorecardOpen, setScorecardOpen] = useState(false)
   const isCompleted = match.status === 'completed'
   const isBye = match.status === 'bye'
   const isPlaying = match.status === 'playing'
@@ -413,6 +407,30 @@ function TournamentMatchCard({
     match.completed_at ? fmtDateTime(match.completed_at) : null,
   ].filter(Boolean).join(' · ')
 
+  const renderServerBadge = (side: 'a' | 'b') => {
+    if (!isPlaying || match.live_serving_side !== side) return null
+    const liveMode = match.live_scoring_mode ?? 'side_out'
+    const showServerNum = liveMode === 'side_out' && (teamSize ?? 2) === 2
+    const serverNum = match.live_server_number === 2 ? 2 : 1
+    if (showServerNum) {
+      return (
+        <span
+          className={`inline-flex min-h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-caption font-extrabold tabular-nums ${
+            dark ? 'bg-emerald-400 text-emerald-950' : 'bg-emerald-600 text-white'
+          }`}
+          aria-label={`Serving · ${serverNum === 2 ? '2nd server' : '1st server'}`}
+        >
+          {serverNum}
+        </span>
+      )
+    }
+    return (
+      <span className={`pill px-1.5 py-0 text-caption font-bold ${dark ? 'bg-emerald-400 text-emerald-950' : 'pill-ok'}`}>
+        Serving
+      </span>
+    )
+  }
+
   return (
     <article
       className={`rounded-2xl border p-3.5 space-y-1.5 ${
@@ -455,6 +473,7 @@ function TournamentMatchCard({
           name={teamALabel}
           seed={match.team_a_seed}
           score={displayScoreA}
+          serverBadge={renderServerBadge('a')}
           won={isCompleted && match.winner_side === 'a'}
           waiting={match.team_a_players.length === 0 && !match.team_a_id}
           dark={dark}
@@ -463,6 +482,7 @@ function TournamentMatchCard({
           name={teamBLabel}
           seed={match.team_b_seed}
           score={displayScoreB}
+          serverBadge={renderServerBadge('b')}
           won={isCompleted && match.winner_side === 'b'}
           waiting={match.team_b_players.length === 0 && !match.team_b_id}
           dark={dark}
@@ -585,9 +605,28 @@ function TournamentMatchCard({
         )
       ) : null}
 
+      {(isCompleted || isPlaying) && !isBye ? (
+        <div className="pt-1 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-compact min-h-12"
+            onClick={() => setScorecardOpen(true)}
+          >
+            <FileText size={16} className="shrink-0" aria-hidden />
+            Scorecard
+          </button>
+        </div>
+      ) : null}
+
       {actionError ? (
         <p role="alert" className="notice notice-error text-body">{actionError}</p>
       ) : null}
+
+      <MatchScorecardModal
+        open={scorecardOpen}
+        match={match}
+        onClose={() => setScorecardOpen(false)}
+      />
     </article>
   )
 }
@@ -631,7 +670,7 @@ export function TournamentLiveView({
 
   const myActiveMatch = useMemo(() => {
     if (!detail?.my_member_id || !detail.matches) return null
-    return (
+  return (
       detail.matches.find(
         (m) =>
           (m.status === 'ready' || m.status === 'playing')
@@ -759,7 +798,7 @@ export function TournamentLiveView({
 
   if (loading && !detail) return <TournamentLoading dark={dark} />
   if (error && !detail) {
-    return (
+  return (
       <section role="alert" className={dark ? 'rounded-2xl border border-red-800 bg-slate-900 p-4 text-red-200 space-y-3' : 'notice notice-error space-y-3'}>
         <p className="text-subtitle font-semibold">{error}</p>
         {onRetry ? (
@@ -771,7 +810,7 @@ export function TournamentLiveView({
     )
   }
   if (!detail || !tournament) {
-    return (
+  return (
       <section className={dark ? 'rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center text-slate-300' : 'card p-6 text-center text-slate-600'}>
         <p className="text-subtitle font-semibold">Tournament not found.</p>
       </section>
@@ -796,7 +835,7 @@ export function TournamentLiveView({
   )
 
   function renderMatchCard(m: TournamentMatch, showRound: boolean, showCancel = false) {
-    return (
+  return (
       <TournamentMatchCard
         key={m.id}
         match={m}
@@ -805,6 +844,7 @@ export function TournamentLiveView({
         canScore={canScore}
         courts={courts}
         matchFormat={tournament?.match_format}
+        teamSize={tournament?.team_size}
         showRound={showRound}
         showCancel={showCancel}
         onScore={onScoreMatch}
@@ -1026,32 +1066,35 @@ export function TournamentLiveView({
                           {pool.poolLabel.startsWith('Pool ') ? pool.poolLabel : `Pool ${pool.poolLabel}`}
                         </h3>
                         {pool.standings.length > 0 ? (
-                          <ol className={`divide-y rounded-xl border ${dark ? 'divide-slate-800 border-slate-800' : 'divide-line border-line'}`}>
-                            {pool.standings.map((row) => {
-                              const qualifies = row.rank <= (tournament.qualifiers_per_pool ?? 2) && !row.is_withdrawn
-                              return (
-                                <li
-                                  key={row.team_id}
-                                  className={`flex items-center gap-2.5 px-3 py-2 ${
-                                    qualifies ? (dark ? 'bg-emerald-950/30' : 'bg-emerald-50/70') : ''
-                                  }`}
-                                >
-                                  <span className={`play-rank ${rankBadgeClass(row.rank, dark)}`}>#{row.rank}</span>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex flex-wrap items-center gap-x-2">
-                                      <span className="text-subtitle font-semibold truncate">{row.name}</span>
+                          <div className={`overflow-hidden rounded-xl border ${dark ? 'border-slate-800' : 'border-line'}`}>
+                            <StandingsTable
+                              tone={dark ? 'dark' : 'light'}
+                              entityHeader="Team"
+                              caption={`Pool ${pool.poolLabel} standings`}
+                              rows={pool.standings.map((row) => {
+                                const qualifies = row.rank <= (tournament.qualifiers_per_pool ?? 2) && !row.is_withdrawn
+                                return {
+                                  key: row.team_id,
+                                  rank: row.rank,
+                                  wins: row.wins,
+                                  losses: row.losses,
+                                  pointsFor: row.points_for,
+                                  pointsAgainst: row.points_against,
+                                  scoreDiff: row.score_diff,
+                                  pointRatio: row.point_ratio,
+                                  highlighted: qualifies,
+                                  label: (
+                                    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                                      <span className="text-subtitle font-semibold">{row.name}</span>
                                       {qualifies ? (
                                         <span className={`pill ${dark ? 'bg-emerald-500 text-emerald-950' : 'pill-ok'}`}>Qualifies</span>
                                       ) : null}
-                                    </div>
-                                    <p className={`text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
-                                      {row.wins}W–{row.losses}L · Diff {signed(row.score_diff)} · PF {row.points_for}
-                                    </p>
-                                  </div>
-                                </li>
-                              )
-                            })}
-                          </ol>
+                                    </span>
+                                  ),
+                                }
+                              })}
+                            />
+                          </div>
                         ) : null}
                         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                           {pool.matches.map((m) => renderMatchCard(m, true))}
@@ -1209,6 +1252,7 @@ export function TournamentLiveView({
                       canScore={canScore}
                       courts={courts}
                       matchFormat={tournament.match_format}
+                      teamSize={tournament.team_size}
                       showRound
                       showCancel={false}
                       onUndoResult={onUndoResult}
@@ -1224,59 +1268,90 @@ export function TournamentLiveView({
       {tab === 'standings' ? (
         <section className={`rounded-2xl border overflow-hidden ${dark ? 'border-slate-800 bg-slate-900 text-white' : 'border-line bg-white text-ink'}`}>
           {showTeamStandings ? (
-            <ol className={`divide-y ${dark ? 'divide-slate-800' : 'divide-line'}`}>
-              {detail.team_standings!.map((row) => (
-                <li key={row.team_id} className="play-standing">
-                  <span className={`play-rank ${rankBadgeClass(row.rank, dark)}`}>#{row.rank}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className={`min-w-0 text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>
-                        {row.name}
-                      </span>
-                      <span className={`text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
-                        Seed #{row.seed}
-                      </span>
-                      {row.pool_label ? (
-                        <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
-                          {row.pool_label.startsWith('Pool ') ? row.pool_label : `Pool ${row.pool_label}`}
-                        </span>
-                      ) : null}
-                      {row.is_withdrawn ? (
-                        <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Withdrawn</span>
-                      ) : null}
+            <StandingsTable
+              tone={dark ? 'dark' : 'light'}
+              entityHeader="Team"
+              caption="Tournament team standings"
+              rows={detail.team_standings!.map((row) => ({
+                key: row.team_id,
+                rank: row.rank,
+                wins: row.wins,
+                losses: row.losses,
+                pointsFor: row.points_for,
+                pointsAgainst: row.points_against,
+                scoreDiff: row.score_diff,
+                pointRatio: row.point_ratio,
+                label: (
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                    <span className={`text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>
+                      {row.name}
                     </span>
-                    <span className={`flex flex-wrap gap-x-2 text-body tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
-                      <span>
-                        {row.wins}W–{row.losses}L
-                        {row.byes > 0 ? ` · ${row.byes} BYE` : ''}
-                        {` · Diff ${signed(row.score_diff)} · PF ${row.points_for}`}
-                      </span>
+                    <span className={`text-caption tabular-nums ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                      Seed #{row.seed}
                     </span>
+                    {row.pool_label ? (
+                      <span className={`pill ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
+                        {row.pool_label.startsWith('Pool ') ? row.pool_label : `Pool ${row.pool_label}`}
+                      </span>
+                    ) : null}
+                    {row.byes > 0 ? (
+                      <span className={`text-caption ${dark ? 'text-slate-300' : 'text-muted'}`}>
+                        {row.byes} BYE
+                      </span>
+                    ) : null}
+                    {row.is_withdrawn ? (
+                      <span className={`pill ${dark ? 'bg-amber-400 text-amber-950' : 'pill-warn'}`}>Withdrawn</span>
+                    ) : null}
                   </span>
-                  <span className={`shrink-0 text-right text-subtitle font-bold tabular-nums ${dark ? 'text-brand-200' : 'text-brand-800'}`}>
-                    {row.points} pts
-                  </span>
-                </li>
-              ))}
-            </ol>
-          ) : detail.standings.length === 0 ? (
-            <p className={`p-4 text-body ${dark ? 'text-slate-400' : 'text-slate-600'}`}>
-              No players in this tournament yet.
-            </p>
+                ),
+              }))}
+            />
           ) : (
-            <ol className={`divide-y ${dark ? 'divide-slate-800' : 'divide-line'}`}>
-              {detail.standings.map((entry: LeaderboardEntry) => {
+            <StandingsTable
+              tone={dark ? 'dark' : 'light'}
+              entityHeader="Player"
+              caption="Tournament player standings"
+              emptyMessage="No players in this tournament yet."
+              rows={detail.standings.map((entry: LeaderboardEntry) => {
                 const isMe = detail.my_member_id === entry.member_id && !entry.is_guest
-                return (
-                  <li
-                    key={entry.entry_id ?? entry.member_id}
-                    className={`play-standing ${isMe ? (dark ? 'bg-brand-950/40' : 'bg-brand-50') : ''}`}
-                  >
-                    <StandingDetails entry={entry} isMe={isMe} dark={dark} />
-                  </li>
-                )
+                const streak = entry.streak >= 2
+                  ? `${entry.streak} wins in a row`
+                  : entry.streak <= -2
+                    ? `${Math.abs(entry.streak)} losses in a row`
+                    : null
+                return {
+                  key: entry.entry_id ?? entry.member_id,
+                  rank: entry.rank,
+                  wins: entry.wins,
+                  losses: entry.losses,
+                  pointsFor: entry.points_for ?? 0,
+                  pointsAgainst: entry.points_against ?? 0,
+                  scoreDiff: entry.score_diff,
+                  pointRatio: entry.point_ratio,
+                  highlighted: isMe,
+                  label: (
+                    <>
+                      <span className="play-avatar shrink-0">
+                        <MemberAvatar name={entry.full_name} photoUrl={entry.photo_url} size="sm" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-x-1.5">
+                          <span className={`text-subtitle font-semibold ${dark ? 'text-white' : 'text-ink'}`}>
+                            {playerLabel(entry)}
+                          </span>
+                          {isMe ? <span className={`pill ${dark ? 'bg-brand-500 text-white' : 'pill-brand'}`}>You</span> : null}
+                        </span>
+                        {streak ? (
+                          <span className={`block text-caption tabular-nums ${entry.streak > 0 ? (dark ? 'text-emerald-300' : 'text-ok') : (dark ? 'text-slate-300' : 'text-muted')}`}>
+                            {streak}
+                          </span>
+                        ) : null}
+                      </span>
+                    </>
+                  ),
+                }
               })}
-            </ol>
+            />
           )}
         </section>
       ) : null}

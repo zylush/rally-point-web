@@ -10,11 +10,16 @@ export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'cancelled'
 export type BookingStatus = 'pending_payment' | 'confirmed' | 'cancelled' | 'completed' | 'no_show'
 export type OpenPlayStatus = 'open' | 'full' | 'cancelled' | 'completed'
 export type OpenPlaySignupStatus = 'joined' | 'waitlist' | 'cancelled'
-export type OpenPlayPaymentStatus = 'free' | 'awaiting_payment' | 'payment_sent' | 'confirmed' | 'rejected'
-export type OpenPlayRefundStatus = 'none' | 'manual_refund_required' | 'refunded'
 export type ReminderKind = 'booking_confirm' | 'booking_reminder' | 'open_play_reminder'
 export type SkillLevel = 'all' | 'beginner' | 'intermediate' | 'advanced'
-export type OpenPlaySkillLevel = 'all' | 'beginner' | 'novice' | 'intermediate' | 'advanced' | 'other'
+export type OpenPlaySkillLevelOption = 'beginner' | 'novice' | 'intermediate' | 'advanced' | 'other'
+export const OPEN_PLAY_SKILL_OPTIONS: ReadonlyArray<{ value: OpenPlaySkillLevelOption; label: string }> = [
+  { value: 'beginner', label: 'Beginners' },
+  { value: 'novice', label: 'Novice' },
+  { value: 'intermediate', label: 'Intermediate' },
+  { value: 'advanced', label: 'Advanced' },
+  { value: 'other', label: 'Others' },
+]
 export type InquiryCategory = 'booking' | 'membership' | 'payment' | 'technical' | 'other'
 export type InquiryStatus = 'open' | 'in_progress' | 'resolved'
 
@@ -65,6 +70,10 @@ export interface TenantContext {
   role?: Role | null
 }
 
+export type OpenPlayRosterVisibility = 'display_name' | 'hidden'
+export type DoorPaymentMethod = 'cash' | 'gcash' | 'maya' | 'comped'
+export type SelfSkillLevel = 'beginner' | 'novice' | 'intermediate' | 'advanced'
+
 export interface Profile {
   id: string
   email: string
@@ -76,6 +85,13 @@ export interface Profile {
   nickname?: string | null
   /** Their profile photo in the public member-photos bucket: `<user id>/<uuid>.<ext>`. */
   photo_path?: string | null
+  /** Controls whether the player appears on public Open Play "Who's in" rosters. */
+  open_play_roster_visibility?: OpenPlayRosterVisibility
+  self_skill_level?: SelfSkillLevel | null
+  skill_rating_label?: string | null
+  bio?: string | null
+  show_rating_publicly?: boolean
+  show_match_history_publicly?: boolean
   created_at: string
   venue_ids?: string[]
 }
@@ -497,7 +513,7 @@ export interface ClubProfileFields {
   terms: string | null
 }
 
-/** An extra the club offers, such as paddle rental. Shown on the club page; nothing charges for it yet. */
+/** An extra the club offers, such as paddle rental. Can be marked online-bookable with an optional rental stock limit. */
 export interface ClubAddon {
   id: string
   club_id: string
@@ -506,6 +522,8 @@ export interface ClubAddon {
   price: number
   unit: AddonUnit
   is_active: boolean
+  online_bookable?: boolean
+  stock_limit?: number | null
   position: number
   created_at: string
 }
@@ -517,6 +535,38 @@ export interface ClubAddonInput {
   price: number
   unit: AddonUnit
   is_active: boolean
+  online_bookable?: boolean
+  stock_limit?: number | null
+}
+
+/** Live online-bookable add-on with current price and rental stock remaining for a booking window. */
+export interface ClubAddonAvailability {
+  addon_id: string
+  name: string
+  description: string | null
+  price: number
+  unit: AddonUnit
+  stock_limit: number | null
+  reserved_quantity: number
+  available_stock: number | null
+}
+
+/** Add-on quantity sent when creating an online booking hold. */
+export interface BookingAddonSelection {
+  addon_id: string
+  quantity: number
+}
+
+/** Price-snapshotted add-on line item stored on a booking and its recorded transaction. */
+export interface BookingAddonItem {
+  id?: string
+  addon_id: string | null
+  name: string
+  unit: AddonUnit
+  unit_price: number
+  quantity: number
+  hours: number
+  line_total: number
 }
 
 /** A coach the club lists. Not linked to a member record. */
@@ -712,7 +762,7 @@ export interface AdminClubProfile {
 /** The public part of a club's profile, for its club page: active items only, links ready to show. */
 export interface PublicClubProfile extends ClubProfileFields {
   payment_methods: Pick<ClubPaymentMethod, 'id' | 'label' | 'account_name' | 'account_number' | 'qr_url'>[]
-  addons: Pick<ClubAddon, 'id' | 'name' | 'description' | 'price' | 'unit'>[]
+  addons: Pick<ClubAddon, 'id' | 'name' | 'description' | 'price' | 'unit' | 'online_bookable' | 'stock_limit'>[]
   coaches: Pick<ClubCoach, 'id' | 'full_name' | 'headline' | 'bio' | 'hourly_rate' | 'contact_phone' | 'contact_url' | 'photo_url'>[]
   gallery: Pick<ClubGalleryPhoto, 'id' | 'url' | 'caption'>[]
 }
@@ -765,8 +815,14 @@ export interface Booking {
   end_at: string
   hours: number
   amount: number
-  /** Flat platform service fee in pesos added to the court price at checkout (0 or omitted on desk and earlier bookings). */
+  /** Court rental amount in pesos stored separately from add-ons and platform fee. */
+  court_amount?: number | null
+  /** Sum of snapshotted add-on line totals in pesos. */
+  addons_amount?: number | null
+  /** Flat platform fee in pesos added to the court price at checkout (0 or omitted on desk and earlier bookings). */
   service_fee?: number | null
+  /** Snapshotted add-ons chosen on this booking. */
+  addons?: BookingAddonItem[]
   status: BookingStatus
   payment_method?: PaymentMethod | null
   payment_ref?: string | null
@@ -787,9 +843,11 @@ export interface Booking {
 /** Default flat platform service fee in pesos per online court booking (overrideable per club by the superadmin). */
 export const DEFAULT_BOOKING_FEE = 15
 
-/** Itemized court charge and platform service fee shown at checkout and on booking records. */
+/** Itemized court charge, add-ons, and flat platform fee shown at checkout, emails, and recorded charges. */
 export interface BookingFeeBreakdown {
   courtFee: number
+  addonsTotal: number
+  addons: BookingAddonItem[]
   serviceFee: number
   total: number
 }
@@ -798,24 +856,64 @@ function roundCents(value: number) {
   return Math.round((value + Number.EPSILON * Math.sign(value)) * 100) / 100
 }
 
-/** Computes an itemized booking total with the club's flat service fee added on top of the court price. */
-export function quoteBookingFees(courtFee: number, serviceFee = DEFAULT_BOOKING_FEE): BookingFeeBreakdown {
+/** Computes the line total for one add-on selection. Per-hour add-ons are charged for the whole booking duration. */
+export function addonLineTotal(addon: Pick<ClubAddon, 'price' | 'unit'>, quantity: number, hours: number): number {
+  const safeQty = Number.isFinite(quantity) && quantity > 0 ? Math.floor(quantity) : 0
+  const safePrice = Number.isFinite(addon.price) && addon.price > 0 ? addon.price : 0
+  if (safeQty <= 0 || safePrice <= 0) return 0
+  const multiplier = addon.unit === 'per_hour' ? Math.max(1, Math.floor(hours)) : 1
+  return roundCents(safePrice * safeQty * multiplier)
+}
+
+/** Human-readable line label for a booking add-on (e.g. "Paddle rental × 2" or "Paddle rental × 2 (2 hrs)"). */
+export function formatBookingAddonLabel(item: Pick<BookingAddonItem, 'name' | 'unit' | 'quantity' | 'hours'>): string {
+  const qty = Math.max(1, Math.floor(item.quantity))
+  const hoursNote = item.unit === 'per_hour' && item.hours > 1 ? ` (${item.hours} hrs)` : ''
+  return `${item.name} × ${qty}${hoursNote}`
+}
+
+/** Computes an itemized booking total with add-ons and the club's flat Platform fee added once per booking. */
+export function quoteBookingFees(
+  courtFee: number,
+  serviceFee = DEFAULT_BOOKING_FEE,
+  addons: BookingAddonItem[] = [],
+): BookingFeeBreakdown {
   const safeCourt = Number.isFinite(courtFee) && courtFee > 0 ? roundCents(courtFee) : 0
   const safeService = Number.isFinite(serviceFee) && serviceFee > 0 ? roundCents(serviceFee) : 0
+  const safeAddons = addons.filter((item) => item.quantity > 0)
+  const addonsTotal = roundCents(safeAddons.reduce((sum, item) => sum + (Number.isFinite(item.line_total) && item.line_total > 0 ? item.line_total : 0), 0))
   return {
     courtFee: safeCourt,
+    addonsTotal,
+    addons: safeAddons,
     serviceFee: safeService,
-    total: roundCents(safeCourt + safeService),
+    total: roundCents(safeCourt + addonsTotal + safeService),
   }
 }
 
-/** Extracts the club share and platform service fee from a held, pending, or confirmed booking. */
-export function bookingFeeBreakdown(booking: Pick<Booking, 'amount' | 'service_fee'>): BookingFeeBreakdown {
+/**
+ * Extracts the court fee, add-ons, and flat Platform fee from a held, pending, or confirmed booking
+ * (or recorded booking transaction). Uses the stored court_amount when present so add-ons are never
+ * folded into the court fee, while keeping bookings without add-ons backwards compatible.
+ */
+export function bookingFeeBreakdown(
+  booking: Pick<Booking, 'amount' | 'service_fee' | 'court_amount' | 'addons_amount' | 'addons'>,
+): BookingFeeBreakdown {
   const total = Number.isFinite(booking.amount) && booking.amount > 0 ? roundCents(booking.amount) : 0
   const rawFee = booking.service_fee ?? 0
   const serviceFee = Number.isFinite(rawFee) && rawFee > 0 ? Math.min(total, roundCents(rawFee)) : 0
+  const addons = Array.isArray(booking.addons) ? booking.addons.filter((item) => item.quantity > 0) : []
+  const rawAddonsTotal = booking.addons_amount != null && Number.isFinite(booking.addons_amount)
+    ? roundCents(Math.max(0, booking.addons_amount))
+    : roundCents(addons.reduce((sum, item) => sum + (Number.isFinite(item.line_total) && item.line_total > 0 ? item.line_total : 0), 0))
+  const addonsTotal = Math.min(roundCents(Math.max(0, total - serviceFee)), rawAddonsTotal)
+  const courtFee = booking.court_amount != null && Number.isFinite(booking.court_amount) && booking.court_amount >= 0
+    ? roundCents(booking.court_amount)
+    : roundCents(Math.max(0, total - serviceFee - addonsTotal))
   return {
-    courtFee: roundCents(total - serviceFee),
+    courtFee,
+    addonsTotal,
+    addons,
     serviceFee,
     total,
   }
@@ -939,11 +1037,18 @@ export interface Transaction {
   id: string
   club_id?: string
   venue_id?: string | null
+  booking_id?: string | null
   verification_status?: 'unverified' | 'verified'
   member_id?: string | null
   amount: number
-  /** Snapshotted flat service fee included in `amount` when recorded from an online booking hold. */
+  /** Stored court rental amount in pesos for booking charges. */
+  court_amount?: number | null
+  /** Sum of snapshotted add-on line totals in pesos for booking charges. */
+  addons_amount?: number | null
+  /** Snapshotted flat Platform fee included in `amount` when recorded from an online booking hold. */
   service_fee?: number | null
+  /** Snapshotted add-on breakdown lines for booking charges. */
+  addon_items?: BookingAddonItem[]
   type: TxType
   description: string
   created_at: string
@@ -997,59 +1102,497 @@ export interface DashboardStats {
 }
 
 
-export interface OpenPlayCreateInput {
-  title: string
-  court_id?: string
-  court_ids?: string[]
-  venue_id?: string
-  start_at: string
-  end_at: string
-  capacity: number
-  fee: number
-  skill_level: SkillLevel
-  skill_levels?: OpenPlaySkillLevel[]
-  skill_level_other?: string | null
-  notes?: string
-  is_draft?: boolean
-  created_by?: string
+export type EventEligibility = 'everyone' | 'members_only'
+export type OpenPlayRefundStatus = 'none' | 'manual_refund_required' | 'refunded'
+
+export type OpenPlayRegistrationStatus =
+  | 'holding'
+  | 'awaiting_confirmation'
+  | 'confirmed'
+  | 'waitlisted'
+  | 'offered'
+  | 'rejected'
+  | 'expired'
+  | 'cancelled'
+
+/** Minutes a player has to pay for an event spot before it is released. */
+export const EVENT_HOLD_MINUTES = 15
+
+/** Default minutes a waitlisted player has to claim an offered spot (2 hours). */
+export const DEFAULT_WAITLIST_OFFER_MINUTES = 120
+
+/** Itemized event fee breakdown shown before joining and during payment. */
+export interface EventFeeBreakdown {
+  eventFee: number
+  platformFee: number
+  total: number
 }
 
-export interface OpenPlayAvailableCourt extends Court {
-  is_available: boolean
+export function quoteEventFees(eventFee: number, platformFee = 0): EventFeeBreakdown {
+  const safeEvent = Number.isFinite(eventFee) && eventFee > 0 ? Math.round((eventFee + Number.EPSILON) * 100) / 100 : 0
+  const safePlatform = Number.isFinite(platformFee) && platformFee > 0 ? Math.round((platformFee + Number.EPSILON) * 100) / 100 : 0
+  return {
+    eventFee: safeEvent,
+    platformFee: safePlatform,
+    total: Math.round((safeEvent + safePlatform + Number.EPSILON) * 100) / 100,
+  }
+}
+
+export interface OpenPlayRegistration {
+  id: string
+  club_id: string
+  venue_id?: string | null
+  open_play_id: string
+  member_id: string | null
+  guest_name?: string | null
+  is_walk_in?: boolean
+  is_over_capacity?: boolean
+  door_payment_method?: DoorPaymentMethod | null
+  checked_in_at?: string | null
+  /** Populated only on staff/admin/superadmin management views. Never returned publicly. */
+  member_name?: string
+  member_code?: string
+  status: OpenPlayRegistrationStatus
+  fee_amount: number
+  platform_fee_php: number
+  hold_expires_at?: string | null
+  offer_expires_at?: string | null
+  payment_method_id?: string | null
+  payment_reference?: string | null
+  payment_proof_path?: string | null
+  payment_proof_url?: string | null
+  payment_submitted_at?: string | null
+  confirm_by?: string | null
+  confirmed_at?: string | null
+  decision_reason?: string | null
+  transaction_id?: string | null
+  waitlist_position?: number | null
+  refund_status?: OpenPlayRefundStatus
+  refund_flagged_at?: string | null
+  refunded_at?: string | null
+  created_at: string
+  updated_at?: string
 }
 
 export interface OpenPlaySession {
   id: string
   club_id?: string
   club_slug?: string
-  club_name?: string
   venue_id?: string
-  venue_name?: string
   title: string
   court_id?: string | null
+  /** Every court reserved for this session (multi-court open play). court_id is the first one. */
   court_ids?: string[]
   courts?: Court[]
   start_at: string
   end_at: string
   capacity: number
   fee: number
+  platform_fee_php?: number
+  total_fee?: number
   skill_level: SkillLevel
-  skill_levels?: OpenPlaySkillLevel[]
+  skill_levels?: OpenPlaySkillLevelOption[]
   skill_level_other?: string | null
-  is_draft?: boolean
   status: OpenPlayStatus
   notes?: string | null
-  cancelled_at?: string | null
-  cancel_reason?: string | null
+  is_published?: boolean
+  signup_deadline?: string | null
+  eligibility?: EventEligibility
+  waitlist_offer_minutes?: number
+  signup_open?: boolean
   created_by?: string | null
   created_at: string
   court?: Court
   signups?: OpenPlaySignup[]
+  registrations?: OpenPlayRegistration[]
+  my_registration?: OpenPlayRegistration | null
   seats_taken?: number
+  confirmed_seats?: number
+  occupied_seats?: number
+  spots_left?: number
   waitlist_count?: number
   pending_payment_count?: number
+  series_id?: string | null
+  checked_in_count?: number
+  walk_in_count?: number
+  can_confirm_payments?: boolean
+  /** Paid registrations flagged for a manual refund after the session was cancelled. */
   manual_refund_count?: number
-  payment_methods?: CheckoutPaymentMethod[]
+  cancelled_at?: string | null
+  cancel_reason?: string | null
+}
+
+/** A venue court with whether it is free for a proposed open play time range. */
+export interface OpenPlayAvailableCourt extends Court {
+  is_available: boolean
+}
+
+export interface AddOpenPlayWalkInInput {
+  open_play_id: string
+  member_id?: string | null
+  guest_name?: string | null
+  payment_method: DoorPaymentMethod
+  amount?: number | null
+  allow_over_capacity?: boolean
+}
+
+export interface CreateOpenPlaySeriesInput extends SaveOpenPlayInput {
+  repeat_weeks: number
+}
+
+export interface CreateOpenPlaySeriesResult {
+  series_id: string
+  created_count: number
+  session_ids: string[]
+}
+
+export interface OpenPlayManager {
+  club_id: string
+  open_play_id: string
+  user_id: string
+  full_name: string
+  nickname?: string | null
+  photo_path?: string | null
+  photo_url?: string | null
+  can_confirm_payments: boolean
+  created_at: string
+}
+
+export interface OpenPlayMessage {
+  id: string
+  open_play_id: string
+  sender_user_id: string | null
+  is_mine?: boolean
+  sender_name: string
+  sender_photo_path?: string | null
+  sender_photo_url?: string | null
+  is_host: boolean
+  body: string
+  is_announcement: boolean
+  is_pinned: boolean
+  is_deleted: boolean
+  created_at: string
+}
+
+export interface OpenPlayChatSnapshot {
+  can_moderate: boolean
+  messages: OpenPlayMessage[]
+}
+
+export type RallyMode = 'fair_rotation' | 'king_of_the_court'
+export type RallyScoringTarget = 11 | 15 | 21
+
+export interface RallySession {
+  id: string
+  club_id: string
+  open_play_id: string
+  mode: RallyMode
+  team_size: 1 | 2
+  scoring_target: RallyScoringTarget
+  kotc_streak_cap: number
+  skill_balanced: boolean
+  court_ids: string[]
+  status: 'setup' | 'live' | 'completed'
+  counts_for_rating: boolean
+  started_at: string
+  ended_at?: string | null
+}
+
+export interface RallyPlayer {
+  id: string
+  rally_session_id: string
+  registration_id?: string | null
+  member_id?: string | null
+  user_id?: string | null
+  display_name: string
+  public_display_name: string
+  photo_path?: string | null
+  photo_url?: string | null
+  /** Null on the public board. */
+  skill_rating: number | null
+  is_active: boolean
+  games_played: number
+  wins: number
+  losses: number
+  points_for: number
+  points_against: number
+  score_diff: number
+  point_ratio?: number | null
+  win_streak: number
+  last_played_round: number
+}
+
+export type RallyLivePointAction = 'rally_a' | 'rally_b' | 'point_a' | 'point_b' | 'switch_serve'
+
+export interface StartRallyLiveInput {
+  scoring_mode?: LiveScoringMode
+  win_by_two?: boolean
+  serving_side?: MatchSide
+}
+
+export interface RallyMatch {
+  id: string
+  rally_session_id: string
+  round_number: number
+  court_id?: string | null
+  court_name: string
+  status: 'playing' | 'completed' | 'voided'
+  team_a_player_ids: string[]
+  team_b_player_ids: string[]
+  score_a?: number | null
+  score_b?: number | null
+  winner_side?: 'a' | 'b' | null
+  started_at: string
+  completed_at?: string | null
+  live_scoring_mode?: LiveScoringMode
+  live_win_by_two?: boolean
+  live_score_a?: number
+  live_score_b?: number
+  live_serving_side?: MatchSide
+  live_server_number?: 1 | 2
+  live_history_count?: number
+  live_started_at?: string | null
+  live_updated_at?: string | null
+}
+
+export interface RallyCourtOption {
+  id: string
+  name: string
+  status: string
+}
+
+export interface RallySnapshot {
+  club: PublicClub
+  open_play_id: string
+  open_play_title: string
+  start_at: string
+  end_at: string
+  session: RallySession | null
+  available_courts: RallyCourtOption[]
+  players: RallyPlayer[]
+  matches: RallyMatch[]
+}
+
+export interface RallyConfigInput {
+  mode: RallyMode
+  team_size: 1 | 2
+  scoring_target: RallyScoringTarget
+  kotc_streak_cap: number
+  skill_balanced: boolean
+  counts_for_rating: boolean
+  court_ids: string[]
+}
+
+export interface CreateRallyMatchDraft {
+  round_number?: number
+  court_id?: string | null
+  court_name: string
+  team_a_player_ids: string[]
+  team_b_player_ids: string[]
+}
+
+export interface PlayerSeasonRating {
+  user_id: string
+  season_key: string
+  rating: number
+  games_played: number
+  wins: number
+  losses: number
+  is_rated: boolean
+  current_win_streak: number
+  best_win_streak: number
+  weekly_play_streak: number
+  best_weekly_streak: number
+  last_played_week?: string | null
+  updated_at: string
+}
+
+export interface PlayerBadge {
+  badge_code: string
+  label: string
+  description: string
+  earned_at: string
+}
+
+export interface PlayerRecentMatch {
+  match_id: string
+  club_name: string
+  event_title: string
+  score_a: number | null
+  score_b: number | null
+  won: boolean
+  played_at: string
+}
+
+export interface PlayerStatsSnapshot {
+  current_season: PlayerSeasonRating | null
+  past_seasons: PlayerSeasonRating[]
+  badges: PlayerBadge[]
+  recent_matches: PlayerRecentMatch[]
+}
+
+export interface PublicPlayerProfile {
+  user_id: string
+  display_name: string
+  photo_path?: string | null
+  photo_url?: string | null
+  is_anonymous: boolean
+  self_skill_level?: SelfSkillLevel | null
+  skill_rating_label?: string | null
+  bio?: string | null
+  show_rating_publicly: boolean
+  show_match_history_publicly: boolean
+  stats: PlayerStatsSnapshot
+}
+
+export interface UpdatePlayerProfileInput {
+  self_skill_level?: SelfSkillLevel | null
+  skill_rating_label?: string | null
+  bio?: string | null
+  show_rating_publicly: boolean
+  show_match_history_publicly: boolean
+}
+
+export interface PublicOpenPlayVenue {
+  id: string
+  name: string
+  address?: string | null
+  city?: string | null
+  latitude?: number | null
+  longitude?: number | null
+}
+
+export interface PublicOpenPlayRosterPlayer {
+  id: string
+  display_name: string
+  photo_path?: string | null
+  photo_url?: string | null
+  is_anonymous: boolean
+  joined_at: string
+}
+
+export interface PublicOpenPlayListing {
+  club: PublicClub & { logo_path?: string | null }
+  venue: PublicOpenPlayVenue | null
+  session: OpenPlaySession
+  roster_preview: PublicOpenPlayRosterPlayer[]
+}
+
+export interface PublicOpenPlayFilter {
+  city?: string | null
+  skill_level?: string | null
+  skill_levels?: OpenPlaySkillLevelOption[]
+  date_from?: string | null
+  date_to?: string | null
+  max_fee?: number | null
+  open_only?: boolean
+  club_slug?: string | null
+  limit?: number
+}
+
+export interface PublicOpenPlayDetail {
+  club: PublicClub
+  venue: PublicOpenPlayVenue | null
+  session: OpenPlaySession
+  my_registration: OpenPlayRegistration | null
+  payment_methods: CheckoutPaymentMethod[]
+  roster?: PublicOpenPlayRosterPlayer[]
+}
+
+export interface SaveOpenPlayInput {
+  id?: string | null
+  club_id?: string
+  venue_id?: string | null
+  court_id?: string | null
+  /** Multi-court selection. When present it wins over court_id; an empty array means open floor. */
+  court_ids?: string[] | null
+  title: string
+  start_at: string
+  end_at: string
+  capacity: number
+  fee: number
+  skill_level: SkillLevel
+  skill_levels?: OpenPlaySkillLevelOption[]
+  skill_level_other?: string | null
+  notes?: string | null
+  is_published?: boolean
+  signup_deadline?: string | null
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
+  created_by?: string
+}
+
+const SKILL_OPTION_ORDER: OpenPlaySkillLevelOption[] = ['beginner', 'novice', 'intermediate', 'advanced', 'other']
+const SKILL_OPTION_LABELS: Record<OpenPlaySkillLevelOption, string> = {
+  beginner: 'Beginners',
+  novice: 'Novice',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
+  other: 'Others',
+}
+
+/** Resolves an Open Play session's multi-select skill levels, falling back to legacy skill_level. */
+export function resolveOpenPlaySkillLevels(
+  session: Pick<OpenPlaySession, 'skill_level' | 'skill_levels'>,
+): OpenPlaySkillLevelOption[] {
+  if (Array.isArray(session.skill_levels)) {
+    const valid = new Set(session.skill_levels.filter((x): x is OpenPlaySkillLevelOption => SKILL_OPTION_ORDER.includes(x)))
+    return SKILL_OPTION_ORDER.filter((opt) => valid.has(opt))
+  }
+  if (session.skill_level === 'beginner' || session.skill_level === 'intermediate' || session.skill_level === 'advanced') {
+    return [session.skill_level]
+  }
+  return []
+}
+
+/** Maps multi-select levels back to the legacy Postgres enum column. */
+export function legacySkillLevelFromSelections(levels: readonly OpenPlaySkillLevelOption[]): SkillLevel {
+  if (levels.length === 1 && (levels[0] === 'beginner' || levels[0] === 'intermediate' || levels[0] === 'advanced')) {
+    return levels[0]
+  }
+  return 'all'
+}
+
+/** Formats an Open Play session's skill levels cleanly (e.g. "Beginners · Novice · DUPR 3.0+"). */
+export function formatOpenPlaySkillLevels(
+  session: Pick<OpenPlaySession, 'skill_level' | 'skill_levels' | 'skill_level_other'>,
+): string {
+  const resolved = resolveOpenPlaySkillLevels(session)
+  if (resolved.length === 0) return 'All levels'
+  const otherText = (session.skill_level_other ?? '').trim()
+  return resolved
+    .map((lvl) => (lvl === 'other' && otherText ? otherText : SKILL_OPTION_LABELS[lvl]))
+    .join(' · ')
+}
+
+/** Checks whether an Open Play session matches the selected directory filter. */
+export function openPlayMatchesSkillFilter(
+  session: Pick<OpenPlaySession, 'skill_level' | 'skill_levels'>,
+  filter: string,
+): boolean {
+  if (!filter) return true
+  const resolved = resolveOpenPlaySkillLevels(session)
+  if (filter === 'all') return resolved.length === 0
+  return resolved.includes(filter as OpenPlaySkillLevelOption)
+}
+
+export interface PendingEventPayment {
+  kind: 'open_play' | 'tournament'
+  registration_id: string
+  event_id: string
+  event_title: string
+  venue_id?: string | null
+  starts_at?: string | null
+  member_name: string
+  member_code: string
+  fee_amount: number
+  platform_fee_php: number
+  payment_reference: string | null
+  payment_proof_path?: string | null
+  payment_proof_url?: string | null
+  payment_submitted_at: string | null
+  confirm_by: string | null
 }
 
 export interface OpenPlaySignup {
@@ -1059,18 +1602,6 @@ export interface OpenPlaySignup {
   open_play_id: string
   member_id: string
   status: OpenPlaySignupStatus
-  payment_status?: OpenPlayPaymentStatus
-  fee_amount?: number
-  payment_method_id?: string | null
-  payment_reference?: string | null
-  payment_submitted_at?: string | null
-  payment_confirmed_at?: string | null
-  payment_rejected_reason?: string | null
-  hold_expires_at?: string | null
-  confirm_by?: string | null
-  refund_status?: OpenPlayRefundStatus
-  refund_flagged_at?: string | null
-  refunded_at?: string | null
   created_at: string
   member?: Member
 }
@@ -1130,8 +1661,48 @@ export interface LeaderboardEntry extends LeaderboardPlayerSummary {
   losses: number
   games_played: number
   win_pct: number
+  points_for?: number
+  points_against?: number
   score_diff: number
+  point_ratio?: number | null
   streak: number
+}
+
+/**
+ * Computes points ratio = points_for / points_against, rounded to 2 decimal places.
+ * Returns null when no points have been allowed yet (0/0 unplayed or shutout).
+ */
+export function computePointRatio(pointsFor: number, pointsAgainst: number): number | null {
+  const pf = Number.isFinite(pointsFor) ? pointsFor : 0
+  const pa = Number.isFinite(pointsAgainst) ? pointsAgainst : 0
+  if (pa <= 0) return null
+  return Math.round((pf / pa) * 100) / 100
+}
+
+/**
+ * Numeric tie-break key for sorting by points ratio DESC:
+ * shutout (points_for > 0, points_against = 0) ranks above finite ratios; 0/0 ranks last.
+ */
+export function pointRatioSortKey(pointsFor: number, pointsAgainst: number): number {
+  const pf = Number.isFinite(pointsFor) ? pointsFor : 0
+  const pa = Number.isFinite(pointsAgainst) ? pointsAgainst : 0
+  if (pa > 0) return pf / pa
+  return pf > 0 ? Number.POSITIVE_INFINITY : -1
+}
+
+/**
+ * Plain-English display of points ratio: 2 decimals (e.g. "7.33"),
+ * "Perfect" for a shutout (points scored with 0 allowed), or "—" for 0–0.
+ */
+export function formatPointRatio(pointsFor: number, pointsAgainst: number, precomputed?: number | null): string {
+  const pf = Number.isFinite(pointsFor) ? pointsFor : 0
+  const pa = Number.isFinite(pointsAgainst) ? pointsAgainst : 0
+  if (pa > 0) {
+    const value = typeof precomputed === 'number' && Number.isFinite(precomputed) ? precomputed : pf / pa
+    return value.toFixed(2)
+  }
+  if (pf > 0) return 'Perfect'
+  return '—'
 }
 
 /** One recorded club match (completed or voided). */
@@ -1224,13 +1795,30 @@ export type TournamentRegistrationStatus =
   | 'awaiting_confirmation'
   | 'confirmed'
   | 'waitlisted'
+  | 'offered'
   | 'rejected'
+  | 'expired'
   | 'cancelled'
 export type TournamentRegistrationMode = 'solo' | 'create_invite' | 'partner_code' | 'free_agent'
 export type TournamentRegistrationDecision = 'confirm' | 'promote' | 'reject'
 export type LiveScoringMode = 'rally' | 'side_out'
 export type LiveTargetPoints = 11 | 15 | 21
 export type LivePointAction = 'rally_a' | 'rally_b' | 'point_a' | 'point_b' | 'switch_serve' | 'end_set'
+
+/** Official pickleball score announcement with serving team's score first (e.g. "1–0–2"). */
+export function formatPickleballScoreCall(
+  scoreA: number,
+  scoreB: number,
+  servingSide: MatchSide,
+  serverNumber: 1 | 2,
+  includeServerNumber: boolean,
+): string {
+  const servingScore = servingSide === 'b' ? scoreB : scoreA
+  const receivingScore = servingSide === 'b' ? scoreA : scoreB
+  return includeServerNumber
+    ? `${servingScore}–${receivingScore}–${serverNumber}`
+    : `${servingScore}–${receivingScore}`
+}
 
 export interface TournamentRegistration {
   id: string
@@ -1247,8 +1835,14 @@ export interface TournamentRegistration {
   invite_code?: string | null
   status: TournamentRegistrationStatus
   fee_amount: number
+  platform_fee_php?: number
+  hold_expires_at?: string | null
+  offer_expires_at?: string | null
+  confirm_by?: string | null
   payment_method_id?: string | null
   payment_reference?: string | null
+  payment_proof_path?: string | null
+  payment_proof_url?: string | null
   payment_submitted_at?: string | null
   confirmed_at?: string | null
   decision_reason?: string | null
@@ -1370,6 +1964,7 @@ export interface TournamentTeamStanding {
   points_for: number
   points_against: number
   score_diff: number
+  point_ratio?: number | null
   points: number
   players: TournamentEntry[]
 }
@@ -1397,6 +1992,10 @@ export interface TournamentSummary {
   has_third_place?: boolean
   swiss_rounds?: number | null
   kotc_win_streak_cap?: number | null
+  is_published?: boolean
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
   registration_open?: boolean
   registration_opens_at?: string | null
   registration_closes_at?: string | null
@@ -1406,6 +2005,8 @@ export interface TournamentSummary {
   waitlist_enabled?: boolean
   allow_free_agents?: boolean
   confirmed_slots?: number
+  occupied_slots?: number
+  spots_left?: number | null
   waitlist_count?: number
   pending_payment_count?: number
   free_agent_count?: number
@@ -1525,6 +2126,18 @@ export interface CreateTournamentEventDivisionInput {
   fee_mode?: TournamentFeeMode
   waitlist_enabled?: boolean
   allow_free_agents?: boolean
+  is_published?: boolean
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
+}
+
+export interface UpdateTournamentShareSettingsInput {
+  tournament_id: string
+  is_published: boolean
+  eligibility: EventEligibility
+  platform_fee_php: number
+  waitlist_offer_minutes: number
 }
 
 export interface UpdateTournamentRegistrationSettingsInput {
@@ -1537,6 +2150,10 @@ export interface UpdateTournamentRegistrationSettingsInput {
   fee_mode?: TournamentFeeMode
   waitlist_enabled?: boolean
   allow_free_agents?: boolean
+  is_published?: boolean
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
 }
 
 export interface RegisterForTournamentInput {
@@ -1629,6 +2246,7 @@ export interface PublicLiveScoreboardMatch {
   court_id?: string | null
   court_name?: string | null
   venue_id?: string | null
+  venue_name?: string | null
   team_a_name?: string | null
   team_b_name?: string | null
   team_a_seed?: number | null
@@ -1859,6 +2477,20 @@ export interface PlatformFeePayTo {
 }
 
 export type PlatformFeePayToInput = Omit<PlatformFeePayTo, 'updated_at'>
+
+export type FeePictureType = 'image/png' | 'image/jpeg' | 'image/webp'
+
+/** A platform fee QR or payment screenshot: plain base64 text, without a data: prefix. */
+export interface FeePicture {
+  mime_type: FeePictureType
+  image_base64: string
+}
+
+/** Brinely's uploaded payment QR. */
+export interface PlatformFeeQr extends FeePicture {
+  id: string
+  updated_at: string
+}
 
 /** The club admins' own reminder: Monday (1) to Saturday (6), an hour in Philippine time, and a note. */
 export interface PlatformFeeReminder {

@@ -97,4 +97,18 @@ export const releaseApprovals = Object.freeze({
   // local build matches 66ac107a5cd65ee51f4058d8d1cb6f35) and this manifest was shown, keeping the
   // superadmin tournament reads and the open-play writer: "yes".
   'tournament-events-20261218': '4405e268be39ccb65e7906cc48601b769b51de228b4177985ac555cbb6d61fb9',
+  // PRs #99, #101, #105 and #108. Owner, 2026-12-24 PH: "yes", to applying this release and this exact manifest to
+  // staging, after the capture, restore check and dry run passed. An earlier approved attempt (7d195a43...7702) stopped
+  // on a DNS failure before reaching staging.
+  'analytics-addons-events-20261223': 'cfc9d8bb9ef3e5badc15913e7f3e723f0a60e999cd45449e3e38b39f029f4bb9',
+  // PR #106 (open play upgrades) with the review fixes. Owner, 2026-12-26, after the capture
+  // (staging-backup-20261226-open-play-r1), the restore check and the dry run on a restored copy of staging passed
+  // (all checks, isolation 55/55, local build matches d40ce1a631ece592c7d6a519cc35a77e) and this manifest was
+  // shown: "approve".
+  'open-play-upgrades-20261226': 'e14a4f047952a40c417890670daad2aedebee5c51f38b339e9d8ff608fd260dc',
+  // PR #113 (ranking summary, live Rally scoring, cancel and delete, skill levels) with the review fixes. Owner,
+  // 2026-12-27, after the capture (staging-backup-20261227-open-play-ranking-r1), the restore check and the dry run on
+  // a restored copy of staging passed (all checks, isolation 55/55, local build matches
+  // 493f139e37051a9fce618a2942c7b95c) and this manifest was shown: "approve, apply it to staging".
+  'open-play-ranking-20261227': '3e1322e88b34ab062fcf3e814286b5365c61dddc32673a6011eb31242231b502',
 })

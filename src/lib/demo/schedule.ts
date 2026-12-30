@@ -59,7 +59,7 @@ export const scheduleOperations = {
       })
     }
     for (const op of db.openPlays) {
-      if (op.club_id !== club || op.is_draft || op.status === 'cancelled' || (venueId && op.venue_id !== venueId)) continue
+      if (op.club_id !== club || op.status === 'cancelled' || (venueId && op.venue_id !== venueId)) continue
       if (!(new Date(op.start_at) < new Date(dayEnd) && new Date(op.end_at) > new Date(dayStart))) continue
       const venue = db.venues.find((candidate) => candidate.id === op.venue_id)
       const seats = db.openPlaySignups.filter((s) => s.open_play_id === op.id && s.status === 'joined').length

@@ -35,7 +35,7 @@ export function checkPhotoFile(file: File) {
   if (file.size > MAX_INPUT_BYTES) throw new Error('This photo is too large. Choose one under 20 MB.')
 }
 
-async function decode(file: File): Promise<CanvasImageSource & { width: number; height: number }> {
+export async function decodePhoto(file: File): Promise<CanvasImageSource & { width: number; height: number }> {
   if (typeof createImageBitmap === 'function') {
     try {
       return await createImageBitmap(file, { imageOrientation: 'from-image' })
@@ -56,7 +56,7 @@ async function decode(file: File): Promise<CanvasImageSource & { width: number; 
   }
 }
 
-function toBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
+export function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
   return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality))
 }
 
@@ -67,7 +67,7 @@ function toBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
  */
 export async function shrinkPhoto(file: File, maxSide = 1600, quality = 0.82): Promise<PreparedPhoto> {
   checkPhotoFile(file)
-  const image = await decode(file)
+  const image = await decodePhoto(file)
   const scale = Math.min(1, maxSide / Math.max(image.width, image.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(image.width * scale))
@@ -77,10 +77,10 @@ export async function shrinkPhoto(file: File, maxSide = 1600, quality = 0.82): P
   context.drawImage(image, 0, 0, canvas.width, canvas.height)
   if ('close' in image && typeof image.close === 'function') image.close()
 
-  const webp = await toBlob(canvas, 'image/webp', quality)
+  const webp = await canvasToBlob(canvas, 'image/webp', quality)
   const prepared: PreparedPhoto | null = webp?.type === 'image/webp'
     ? { blob: webp, type: 'image/webp', ext: 'webp' }
-    : await toBlob(canvas, 'image/jpeg', quality).then((jpeg) => (jpeg ? { blob: jpeg, type: 'image/jpeg' as const, ext: 'jpg' as const } : null))
+    : await canvasToBlob(canvas, 'image/jpeg', quality).then((jpeg) => (jpeg ? { blob: jpeg, type: 'image/jpeg' as const, ext: 'jpg' as const } : null))
   if (!prepared) throw new Error('This photo could not be prepared. Try another one.')
   if (prepared.blob.size > MAX_UPLOAD_BYTES) throw new Error('This photo is still too large after shrinking. Try another one.')
   return prepared
@@ -101,4 +101,19 @@ export async function shrinkPhotoToDataUrl(file: File): Promise<string> {
 export function photoUrl(path: string): string {
   if (!supabase || path.startsWith('data:')) return path
   return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl
+}
+
+/**
+ * Resolves a viewable URL for a stored payment receipt screenshot.
+ * Demo proofs are already data links; live proofs are fetched as bytea through
+ * `get_event_payment_proof` (matching PR #108's closed-table pattern).
+ */
+export async function resolvePaymentProofUrl(path: string | null | undefined): Promise<string | null> {
+  if (!path) return null
+  if (!supabase || path.startsWith('data:')) return path
+  const { data, error } = await supabase.rpc('get_event_payment_proof', { p_proof_id: path })
+  if (error) return null
+  const row = Array.isArray(data) ? data[0] : data
+  if (!row || typeof row.mime_type !== 'string' || typeof row.image_base64 !== 'string') return null
+  return `data:${row.mime_type};base64,${row.image_base64}`
 }

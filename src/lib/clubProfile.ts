@@ -151,6 +151,9 @@ export function addonProblem(input: ClubAddonInput): string | null {
   const name = input.name.trim()
   if (name.length < 1 || name.length > 60) return 'Add-on name must be 1 to 60 characters'
   if (tooLong(cleanText(input.description), 200)) return 'Add-on description is limited to 200 characters'
+  if (input.stock_limit != null && (!Number.isInteger(input.stock_limit) || input.stock_limit < 1 || input.stock_limit > 999)) {
+    return 'Stock limit must be a whole number between 1 and 999 (or blank for unlimited)'
+  }
   return null
 }
 

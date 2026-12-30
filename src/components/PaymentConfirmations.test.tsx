@@ -288,7 +288,7 @@ describe('PaymentConfirmations', () => {
     expect(card.getByText('Amount to match').nextElementSibling).toHaveTextContent('Php 1,015.00')
     expect(card.getByText('Reference number').nextElementSibling).toHaveTextContent('1234567890123')
     expect(card.getByText('Court fee').nextElementSibling).toHaveTextContent('Php 1,000.00')
-    expect(card.getByText('Service fee').nextElementSibling).toHaveTextContent('Php 15.00')
+    expect(card.getByText('Platform fee').nextElementSibling).toHaveTextContent('Php 15.00')
     // One total only, and no second figure that could be matched by mistake.
     expect(card.getAllByText('Php 1,015.00')).toHaveLength(1)
     expect(card.queryByText('Club receives')).not.toBeInTheDocument()
@@ -299,6 +299,6 @@ describe('PaymentConfirmations', () => {
     const card = within((await screen.findByRole('heading', { name: 'Mia Member' })).closest('li')!)
     expect(card.getByText('Amount to match').nextElementSibling).toHaveTextContent('Php 1,000.00')
     expect(card.queryByText('Court fee')).not.toBeInTheDocument()
-    expect(card.queryByText('Service fee')).not.toBeInTheDocument()
+    expect(card.queryByText('Platform fee')).not.toBeInTheDocument()
   })
 })

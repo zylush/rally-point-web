@@ -1,6 +1,6 @@
-import type { DemoFeeBill, DemoFeePayment, DemoFeeReminder } from './platformFees'
-import type { PlatformFeePayTo } from '../../types'
-import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, Profile, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
+import type { DemoFeeBill, DemoFeePayment, DemoFeeProof, DemoFeeReminder } from './platformFees'
+import type { PlatformFeePayTo, PlatformFeeQr } from '../../types'
+import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, EventEligibility, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlayManager, OpenPlayMessage, OpenPlayRegistration, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, PlayerBadge, PlayerSeasonRating, Profile, RallyMatch, RallyPlayer, RallySession, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
 
 /** Platform role, granted by trusted provisioning only. */
 export interface DemoPlatformRole {
@@ -79,6 +79,16 @@ export interface DemoDB {
   bookings: Booking[]
   openPlays: OpenPlaySession[]
   openPlaySignups: OpenPlaySignup[]
+  /** Optional so browser data saved before open play share links existed still loads. */
+  openPlayRegistrations?: OpenPlayRegistration[]
+  openPlaySeries?: Array<{ id: string; club_id: string; title: string; session_count: number; created_at: string }>
+  openPlayManagers?: OpenPlayManager[]
+  openPlayMessages?: Array<OpenPlayMessage & { club_id: string; deleted_at?: string | null }>
+  rallySessions?: RallySession[]
+  rallyPlayers?: RallyPlayer[]
+  rallyMatches?: DemoRallyMatch[]
+  playerSeasonRatings?: PlayerSeasonRating[]
+  playerBadges?: Array<PlayerBadge & { user_id: string }>
   reminders: Reminder[]
   checkins: CheckIn[]
   transactions: Transaction[]
@@ -130,7 +140,23 @@ export interface DemoDB {
   feePayments?: DemoFeePayment[]
   feeReminders?: DemoFeeReminder[]
   feePayTo?: PlatformFeePayTo
+  /** Missing shows the sample QR; null means the superadmin removed it. */
+  feeQr?: PlatformFeeQr | null
+  feeProofs?: DemoFeeProof[]
   sessionUserId: string | null
+}
+
+/** Internal undo snapshot for Open Play Rally live scoring. */
+export interface DemoRallyLiveSnapshot {
+  a: number
+  b: number
+  serving_side: MatchSide
+  server_number: 1 | 2
+}
+
+/** A Rally match as stored in the demo store (strips live_history before returning to callers). */
+export interface DemoRallyMatch extends RallyMatch {
+  live_history?: DemoRallyLiveSnapshot[]
 }
 
 /** A recorded club match as stored in the demo store. */
@@ -196,6 +222,10 @@ export interface DemoTournament {
   has_third_place?: boolean
   swiss_rounds?: number | null
   kotc_win_streak_cap?: number | null
+  is_published?: boolean
+  eligibility?: EventEligibility
+  platform_fee_php?: number
+  waitlist_offer_minutes?: number
   registration_open?: boolean
   registration_opens_at?: string | null
   registration_closes_at?: string | null
@@ -327,8 +357,13 @@ export interface DemoTournamentRegistration {
   invite_code: string | null
   status: TournamentRegistrationStatus
   fee_amount: number
+  platform_fee_php?: number
+  hold_expires_at?: string | null
+  offer_expires_at?: string | null
+  confirm_by?: string | null
   payment_method_id: string | null
   payment_reference: string | null
+  payment_proof_path?: string | null
   payment_submitted_at: string | null
   confirmed_at: string | null
   confirmed_by: string | null

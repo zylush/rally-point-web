@@ -15,7 +15,7 @@ import type {
   Transaction,
   Venue,
 } from '../types'
-import { fmtDate, peso } from '../types'
+import { bookingFeeBreakdown, fmtDate, formatBookingAddonLabel, peso } from '../types'
 import { CourtDesk, MemberRowCells, WalkInForm, type DeskTabProps } from './staff'
 
 /*
@@ -400,7 +400,18 @@ export function AdminTransactions() {
           <AdminListLoading label="Loading transactions…" count={6} />
         ) : (
           <section className="enter-rise card max-w-[860px] px-4 py-1">
-            {rows.map((t) => (
+            {rows.map((t) => {
+              const fees = t.type === 'booking'
+                ? bookingFeeBreakdown({
+                  amount: t.amount,
+                  court_amount: t.court_amount,
+                  addons_amount: t.addons_amount,
+                  service_fee: t.service_fee,
+                  addons: t.addon_items,
+                })
+                : null
+              const showBreakdown = fees != null && (fees.addons.length > 0 || fees.serviceFee > 0)
+              return (
               // The detail line runs under the amount, so a phone row stays two lines.
               <div key={t.id} className="list-row min-h-16 flex-wrap content-center items-baseline! gap-y-0!">
                 <p className="min-w-0 flex-1 text-subtitle font-semibold text-ink wrap-anywhere">{t.description}</p>
@@ -409,8 +420,29 @@ export function AdminTransactions() {
                   {t.member?.full_name ?? 'Walk-in / club'} · {fmtDate(t.created_at)}
                   {t.verification_status === 'verified' ? ' · Verified' : !isDemoMode || t.verification_status === 'unverified' ? ' · Recorded' : ''}
                 </p>
+                {showBreakdown ? (
+                  <dl className="mt-1.5 basis-full max-w-[360px] space-y-0.5 text-caption text-muted">
+                    <div className="flex justify-between gap-3">
+                      <dt>Court booking fee</dt>
+                      <dd className="tabular-nums text-ink">{peso(fees.courtFee)}</dd>
+                    </div>
+                    {fees.addons.map((item, idx) => (
+                      <div key={item.id ?? `${item.addon_id ?? item.name}-${idx}`} className="flex justify-between gap-3">
+                        <dt>{formatBookingAddonLabel(item)}</dt>
+                        <dd className="tabular-nums text-ink">{peso(item.line_total)}</dd>
+                      </div>
+                    ))}
+                    {fees.serviceFee > 0 ? (
+                      <div className="flex justify-between gap-3">
+                        <dt>Platform fee</dt>
+                        <dd className="tabular-nums text-ink">{peso(fees.serviceFee)}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                ) : null}
               </div>
-            ))}
+              )
+            })}
           </section>
         )}
       </main>

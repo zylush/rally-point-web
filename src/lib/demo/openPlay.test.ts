@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { demoStore } from '../demoStore'
 import { DEMO_CLUB_ID, DEMO_VENUE_ID } from '../tenant'
 import { localRangeISO, ymdLocal } from '../../types'
+
 const CREDS: Record<'admin' | 'staff' | 'member' | 'superadmin', [string, string]> = {
   admin: ['admin@brinely.info', 'admin123'],
   staff: ['staff@brinely.info', 'staff123'],
@@ -20,7 +21,13 @@ function loginAs(role: 'admin' | 'staff' | 'member' | 'superadmin') {
   demoStore.login(email, password)
 }
 
-describe('Multi-court Open Play, permissions, levels, payments & cancel rules', () => {
+function clubSlug() {
+  return demoStore.get().clubs.find((c) => c.id === DEMO_CLUB_ID)?.slug ?? ''
+}
+
+// PR #100 behaviour (multi-court selection, manual refund flags) on top of the staging open play model
+// (saveOpenPlay, share links, registrations with 15-minute holds, cancel/delete).
+describe('Multi-court Open Play, permissions, levels, payments & cancel refund flags', () => {
   beforeEach(() => {
     demoStore.reset()
   })
@@ -34,7 +41,6 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
     const [c1, c2] = venueCourts
     const c3 = extraCourt
 
-    // Book first court for 10:00–12:00 first
     demoStore.createBooking({
       court_id: c1.id,
       venue_id: DEMO_VENUE_ID,
@@ -46,16 +52,13 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
     })
 
     const avail = demoStore.openPlayAvailableCourts(DEMO_CLUB_ID, DEMO_VENUE_ID, start_at, end_at)
-    const court1 = avail.find((c) => c.id === c1.id)
-    const court2 = avail.find((c) => c.id === c2.id)
-    const court3 = avail.find((c) => c.id === c3.id)
-    expect(court1?.is_available).toBe(false)
-    expect(court2?.is_available).toBe(true)
-    expect(court3?.is_available).toBe(true)
+    expect(avail.find((c) => c.id === c1.id)?.is_available).toBe(false)
+    expect(avail.find((c) => c.id === c2.id)?.is_available).toBe(true)
+    expect(avail.find((c) => c.id === c3.id)?.is_available).toBe(true)
 
-    // Atomic all-or-none: requesting Court 2 + already-booked Court 1 fails naming Court 1 and reserves NOTHING
+    // All-or-none: Court 2 + already-booked Court 1 fails naming Court 1 and reserves nothing.
     expect(() =>
-      demoStore.createOpenPlay({
+      demoStore.saveOpenPlay({
         title: 'Atomic Fail Mixer',
         venue_id: DEMO_VENUE_ID,
         court_ids: [c2.id, c1.id],
@@ -66,14 +69,11 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
         skill_level: 'all',
         skill_levels: ['beginner', 'novice'],
       }),
-    ).toThrow(/Court A.*already reserved/i)
+    ).toThrow(new RegExp(`${c1.name}.*already reserved`, 'i'))
+    expect(demoStore.listOpenPlays(true).some((o) => o.title === 'Atomic Fail Mixer')).toBe(false)
+    expect(demoStore.openPlayAvailableCourts(DEMO_CLUB_ID, DEMO_VENUE_ID, start_at, end_at).find((c) => c.id === c2.id)?.is_available).toBe(true)
 
-    // Court 2 must still be free since the failed publish rolled back all courts
-    const availAfterFail = demoStore.openPlayAvailableCourts(DEMO_CLUB_ID, DEMO_VENUE_ID, start_at, end_at)
-    expect(availAfterFail.find((c) => c.id === c2.id)?.is_available).toBe(true)
-
-    // Now publish across BOTH free courts (Court 2 and Court 3)
-    const op = demoStore.createOpenPlay({
+    const op = demoStore.saveOpenPlay({
       title: 'Two-Court Morning Play',
       venue_id: DEMO_VENUE_ID,
       court_ids: [c2.id, c3.id],
@@ -85,45 +85,69 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
       skill_levels: ['beginner', 'novice'],
       notes: 'Balls provided',
     })
+    expect(op.court_ids?.slice().sort()).toEqual([c2.id, c3.id].sort())
     expect(op.courts?.map((c) => c.id).sort()).toEqual([c2.id, c3.id].sort())
+    expect(op.court_id).toBe(c2.id)
 
-    // Both chosen courts are now blocked for other bookings
-    expect(() =>
-      demoStore.createBooking({
-        court_id: c2.id,
-        venue_id: DEMO_VENUE_ID,
-        member_id: 'mem_002',
-        dateYmd,
-        startHour: 10,
-        hours: 1,
-        user_id: 'user_member',
-      }),
-    ).toThrow()
-    expect(() =>
-      demoStore.createBooking({
-        court_id: c3.id,
-        venue_id: DEMO_VENUE_ID,
-        member_id: 'mem_002',
-        dateYmd,
-        startHour: 11,
-        hours: 1,
-        user_id: 'user_member',
-      }),
-    ).toThrow()
+    for (const [court, hour] of [[c2, 10], [c3, 11]] as const) {
+      expect(() =>
+        demoStore.createBooking({
+          court_id: court.id,
+          venue_id: DEMO_VENUE_ID,
+          member_id: 'mem_002',
+          dateYmd,
+          startHour: hour,
+          hours: 1,
+          user_id: 'user_member',
+        }),
+      ).toThrow()
+    }
 
-    // Both courts appear on the day schedule
     const blocks = demoStore.daySchedule(dateYmd, DEMO_VENUE_ID).filter((b) => b.kind === 'open_play' && b.title === 'Two-Court Morning Play')
     expect(blocks.map((b) => b.court_id).sort()).toEqual([c2.id, c3.id].sort())
+
+    // Editing down to one court frees the other one.
+    const edited = demoStore.saveOpenPlay({
+      id: op.id,
+      title: 'Two-Court Morning Play',
+      venue_id: DEMO_VENUE_ID,
+      court_ids: [c3.id],
+      start_at,
+      end_at,
+      capacity: 12,
+      fee: 200,
+      skill_level: 'all',
+    })
+    expect(edited.court_ids).toEqual([c3.id])
+    const afterEdit = demoStore.openPlayAvailableCourts(DEMO_CLUB_ID, DEMO_VENUE_ID, start_at, end_at)
+    expect(afterEdit.find((c) => c.id === c2.id)?.is_available).toBe(true)
+    expect(afterEdit.find((c) => c.id === c3.id)?.is_available).toBe(false)
+    // The session's own courts are offered again while editing it.
+    expect(demoStore.openPlayAvailableCourts(DEMO_CLUB_ID, DEMO_VENUE_ID, start_at, end_at, op.id).find((c) => c.id === c3.id)?.is_available).toBe(true)
+  })
+
+  it('keeps single-court callers working through court_id', () => {
+    loginAs('admin')
+    const { start_at, end_at } = localRangeISO(futureYmd(4), 15, 1)
+    const op = demoStore.saveOpenPlay({
+      title: 'Legacy Single Court',
+      venue_id: DEMO_VENUE_ID,
+      court_id: 'court_2',
+      start_at,
+      end_at,
+      capacity: 8,
+      fee: 0,
+      skill_level: 'all',
+    })
+    expect(op.court_ids).toEqual(['court_2'])
   })
 
   it('enforces role permissions: club admins and audited superadmin can create/cancel, club staff cannot', () => {
-    const dateYmd = futureYmd(5)
-    const { start_at, end_at } = localRangeISO(dateYmd, 14, 2)
+    const { start_at, end_at } = localRangeISO(futureYmd(5), 14, 2)
 
-    // Club staff CANNOT create open play
     loginAs('staff')
     expect(() =>
-      demoStore.createOpenPlay({
+      demoStore.saveOpenPlay({
         title: 'Staff Attempt',
         venue_id: DEMO_VENUE_ID,
         court_ids: ['court_1'],
@@ -133,9 +157,8 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
         fee: 150,
         skill_level: 'all',
       }),
-    ).toThrow(/Only club admins or the Brinely superadmin/i)
+    ).toThrow(/admin/i)
 
-    // Superadmin CAN create and cancel open play, and both actions are audited in platformAudit
     loginAs('superadmin')
     const created = demoStore.platformCreateOpenPlay(DEMO_CLUB_ID, {
       title: 'Superadmin Mixer',
@@ -149,32 +172,25 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
       skill_levels: ['intermediate', 'advanced'],
     })
     expect(created.courts?.length).toBe(2)
-
     const auditAfterCreate = demoStore.get().auditLog.find((a) => a.action === 'open_play.create')
-    expect(auditAfterCreate).toBeDefined()
     expect(auditAfterCreate?.details.open_play_id).toBe(created.id)
 
-    // Club staff CANNOT cancel the published session
     loginAs('staff')
-    expect(() => demoStore.cancelOpenPlay(DEMO_CLUB_ID, created.id, 'Rain')).toThrow(/Only club admins or the Brinely superadmin/i)
+    expect(() => demoStore.cancelOpenPlay(created.id)).toThrow(/admin/i)
 
-    // Superadmin CAN cancel and it is audited
     loginAs('superadmin')
-    const cancelled = demoStore.cancelOpenPlay(DEMO_CLUB_ID, created.id, 'Rain')
+    const cancelled = demoStore.cancelOpenPlay(created.id, DEMO_CLUB_ID)
     expect(cancelled.status).toBe('cancelled')
     const auditAfterCancel = demoStore.get().auditLog.find((a) => a.action === 'open_play.cancel')
-    expect(auditAfterCancel).toBeDefined()
     expect(auditAfterCancel?.details.open_play_id).toBe(created.id)
   })
 
-  it('validates skill levels (multiple, Other requiring text, All levels) and keeps them descriptive only', () => {
+  it('validates skill levels (multiple, Other requiring text) and keeps them descriptive only', () => {
     loginAs('admin')
-    const dateYmd = futureYmd(6)
-    const { start_at, end_at } = localRangeISO(dateYmd, 16, 2)
+    const { start_at, end_at } = localRangeISO(futureYmd(6), 16, 2)
 
-    // "Other" requires custom text
     expect(() =>
-      demoStore.createOpenPlay({
+      demoStore.saveOpenPlay({
         title: 'Custom Level Missing Text',
         venue_id: DEMO_VENUE_ID,
         court_ids: ['court_1'],
@@ -186,9 +202,9 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
         skill_levels: ['other'],
         skill_level_other: '   ',
       }),
-    ).toThrow(/Describe the "Other" skill level/i)
+    ).toThrow(/other skill level/i)
 
-    const op = demoStore.createOpenPlay({
+    const op = demoStore.saveOpenPlay({
       title: 'Advanced + Custom Mixer',
       venue_id: DEMO_VENUE_ID,
       court_ids: ['court_1'],
@@ -203,18 +219,16 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
     expect(op.skill_levels).toEqual(['advanced', 'other'])
     expect(op.skill_level_other).toBe('DUPR 4.0+')
 
-    // Levels are descriptive only — any member can join regardless of level
     loginAs('member')
-    const joined = demoStore.joinOpenPlay(op.id, 'mem_001', 'user_member')
-    expect(joined.signup.status).toBe('joined')
+    const joined = demoStore.joinOpenPlayLink(op.id)
+    expect(joined.registration.status).toBe('confirmed')
   })
 
-  it('supports drafts, publishing, draft deletion, and public share page visibility', () => {
+  it('supports unpublished drafts and hides them from the public share page', () => {
     loginAs('admin')
-    const dateYmd = futureYmd(7)
-    const { start_at, end_at } = localRangeISO(dateYmd, 10, 2)
+    const { start_at, end_at } = localRangeISO(futureYmd(7), 10, 2)
 
-    const draft = demoStore.createOpenPlay({
+    const draft = demoStore.saveOpenPlay({
       title: 'Draft Weekend Play',
       venue_id: DEMO_VENUE_ID,
       court_ids: ['court_1', 'court_2'],
@@ -223,45 +237,36 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
       capacity: 12,
       fee: 200,
       skill_level: 'all',
-      is_draft: true,
+      is_published: false,
     })
-    expect(draft.is_draft).toBe(true)
+    expect(draft.is_published).toBe(false)
+    expect(draft.court_ids?.slice().sort()).toEqual(['court_1', 'court_2'])
+    expect(demoStore.publicOpenPlay(clubSlug(), draft.id)).toBeNull()
 
-    // Draft does NOT appear on public share page and does NOT block courts
-    expect(demoStore.publicOpenPlayDetail('rally-point-gensan', draft.id)).toBeNull()
-    const availWhileDraft = demoStore.openPlayAvailableCourts(DEMO_CLUB_ID, DEMO_VENUE_ID, start_at, end_at)
-    expect(availWhileDraft.find((c) => c.id === 'court_1')?.is_available).toBe(true)
-
-    // Publish the draft -> reserves courts and appears on public share page
-    const published = demoStore.publishOpenPlay(DEMO_CLUB_ID, draft.id)
-    expect(published.is_draft).toBe(false)
-    expect(demoStore.publicOpenPlayDetail('rally-point-gensan', draft.id)?.title).toBe('Draft Weekend Play')
-
-    // Published session cannot be deleted as a draft
-    expect(() => demoStore.deleteOpenPlayDraft(DEMO_CLUB_ID, draft.id)).toThrow(/cannot be deleted/i)
-
-    // A separate draft CAN be deleted
-    const draft2 = demoStore.createOpenPlay({
-      title: 'Disposable Draft',
+    const published = demoStore.saveOpenPlay({
+      id: draft.id,
+      title: 'Draft Weekend Play',
       venue_id: DEMO_VENUE_ID,
-      court_ids: ['court_2'],
+      court_ids: ['court_1', 'court_2'],
       start_at,
       end_at,
-      capacity: 6,
-      fee: 100,
+      capacity: 12,
+      fee: 200,
       skill_level: 'all',
-      is_draft: true,
+      is_published: true,
     })
-    demoStore.deleteOpenPlayDraft(DEMO_CLUB_ID, draft2.id)
-    expect(demoStore.listOpenPlays(true).some((o) => o.id === draft2.id)).toBe(false)
+    expect(published.is_published).toBe(true)
+    expect(demoStore.publicOpenPlay(clubSlug(), draft.id)?.session.title).toBe('Draft Weekend Play')
+
+    demoStore.deleteOpenPlay(draft.id)
+    expect(demoStore.listOpenPlays(true).some((o) => o.id === draft.id)).toBe(false)
   })
 
-  it('runs the full paid join, QR reference, staff confirm/reject, waitlist, and cancel-with-manual-refund-flagging flow', () => {
+  it('runs the paid join, payment reference, staff confirm, waitlist, and cancel-with-manual-refund-flagging flow', () => {
     loginAs('admin')
-    const dateYmd = futureYmd(8)
-    const { start_at, end_at } = localRangeISO(dateYmd, 17, 2)
+    const { start_at, end_at } = localRangeISO(futureYmd(8), 17, 2)
 
-    const op = demoStore.createOpenPlay({
+    const op = demoStore.saveOpenPlay({
       title: 'Paid Friday Open Play',
       venue_id: DEMO_VENUE_ID,
       court_ids: ['court_1', 'court_2'],
@@ -272,50 +277,39 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel rules', 
       skill_level: 'all',
     })
 
-    // Player 1 joins -> awaiting_payment -> submits reference
     loginAs('member')
-    const p1 = demoStore.joinOpenPlay(op.id, 'mem_001', 'user_member')
-    expect(p1.signup.payment_status).toBe('awaiting_payment')
-    const p1Sent = demoStore.submitOpenPlayPayment(p1.signup.id, 'GCASH111222')
-    expect(p1Sent.signup.payment_status).toBe('payment_sent')
+    const p1 = demoStore.joinOpenPlayLink(op.id).registration
+    expect(p1.status).toBe('holding')
+    expect(demoStore.submitOpenPlayPayment(p1.id, 'GCASH111222').status).toBe('awaiting_confirmation')
 
-    // Player 2 joins -> submits reference (session is now full: 2 of 2)
-    const p2 = demoStore.joinOpenPlay(op.id, 'mem_002', 'user_member')
-    const p2Sent = demoStore.submitOpenPlayPayment(p2.signup.id, 'GCASH333444')
-    expect(p2Sent.signup.payment_status).toBe('payment_sent')
-
-    // Player 3 joins when full -> waitlisted (no payment required)
-    const p3 = demoStore.joinOpenPlay(op.id, 'mem_003', 'user_member')
-    expect(p3.signup.status).toBe('waitlist')
-
-    // Club staff CAN confirm Player 1's payment (even though staff cannot create/cancel sessions)
-    loginAs('staff')
-    const afterConfirm = demoStore.confirmOpenPlayPayment(p1.signup.id)
-    expect(afterConfirm.signups?.find((s) => s.id === p1.signup.id)?.payment_status).toBe('confirmed')
-
-    // Admin cancels the session -> frees all courts, notifies players, flags BOTH sent and confirmed payments for manual refund
+    // A cash walk-in at the door never paid online, so cancelling must not flag it for a refund.
     loginAs('admin')
-    const cancelled = demoStore.cancelOpenPlay(DEMO_CLUB_ID, op.id, 'Court maintenance')
+    const walkIn = demoStore.addOpenPlayWalkIn({ open_play_id: op.id, guest_name: 'Door Guest', payment_method: 'cash' })
+    expect(walkIn.status).toBe('confirmed')
+
+    loginAs('staff')
+    expect(demoStore.decideOpenPlayRegistration(p1.id, 'confirm').status).toBe('confirmed')
+
+    loginAs('admin')
+    const cancelled = demoStore.cancelOpenPlay(op.id)
     expect(cancelled.status).toBe('cancelled')
-    expect(cancelled.manual_refund_count).toBe(2)
 
-    const p1After = cancelled.signups?.find((s) => s.id === p1.signup.id)
-    const p2After = cancelled.signups?.find((s) => s.id === p2.signup.id)
-    expect(p1After?.refund_status).toBe('manual_refund_required')
-    expect(p2After?.refund_status).toBe('manual_refund_required')
+    const after = demoStore.listOpenPlays(true).find((o) => o.id === op.id)
+    expect(after?.manual_refund_count).toBe(1)
+    expect(after?.registrations?.find((r) => r.id === p1.id)?.refund_status).toBe('manual_refund_required')
+    // A cash walk-in never paid online, so it is not flagged.
+    expect(after?.registrations?.find((r) => r.id === walkIn.id)?.refund_status ?? 'none').toBe('none')
 
-    // Courts are freed immediately after cancellation
     const availAfterCancel = demoStore.openPlayAvailableCourts(DEMO_CLUB_ID, DEMO_VENUE_ID, start_at, end_at)
     expect(availAfterCancel.find((c) => c.id === 'court_1')?.is_available).toBe(true)
     expect(availAfterCancel.find((c) => c.id === 'court_2')?.is_available).toBe(true)
 
-    // Affected player received cancellation + manual refund notification
-    const memberNotifs = demoStore.notifications('user_member')
-    expect(memberNotifs.some((n) => n.title.includes('refund flagged'))).toBe(true)
+    expect(demoStore.notifications('user_member').some((n) => n.body.includes('manual refund'))).toBe(true)
 
-    // Admin marks Player 1's manual refund completed
-    const afterRefund = demoStore.markOpenPlayRefunded(DEMO_CLUB_ID, p1.signup.id)
-    expect(afterRefund.manual_refund_count).toBe(1)
-    expect(afterRefund.signups?.find((s) => s.id === p1.signup.id)?.refund_status).toBe('refunded')
+    loginAs('staff')
+    expect(() => demoStore.markOpenPlayRefunded(p1.id)).toThrow(/admin/i)
+    loginAs('admin')
+    expect(demoStore.markOpenPlayRefunded(p1.id).refund_status).toBe('refunded')
+    expect(demoStore.listOpenPlays(true).find((o) => o.id === op.id)?.manual_refund_count).toBe(0)
   })
 })

@@ -47,7 +47,7 @@ select extensions.ok(
   (select bool_and(prosecdef and 'search_path=""' = any(proconfig)) from pg_proc
    where oid in ('public.admin_club_profile()'::regprocedure,
                  'public.admin_update_club_profile(text, text, text, text, text, text, text, text[], text, text, text, text)'::regprocedure,
-                 'public.admin_upsert_club_addon(uuid, text, text, numeric, text, boolean)'::regprocedure,
+                 'public.admin_upsert_club_addon(uuid, text, text, numeric, text, boolean, boolean, integer)'::regprocedure,
                  'public.admin_remove_club_addon(uuid)'::regprocedure,
                  'public.admin_upsert_club_coach(uuid, text, text, text, numeric, text, text, boolean)'::regprocedure,
                  'public.admin_set_club_coach_photo(uuid, text)'::regprocedure,

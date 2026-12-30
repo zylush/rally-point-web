@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   ClubLeaderboardSnapshot,
@@ -18,6 +19,9 @@ import type {
   Venue,
 } from '../types'
 import { ClubDetailPage } from './Clubs'
+import { BigScreenCourtWall } from '../components/BigScreenCourtWall'
+import { LiveScoreboardTvView } from '../components/LiveScoreboardTvView'
+import { LiveScorekeeperModal } from '../components/LiveScorekeeperModal'
 import { TvBoard } from './ScheduleBoard'
 import { SuperadminOpenPlay } from './SuperadminOpenPlay'
 import { SuperadminTournaments } from './SuperadminTournaments'
@@ -381,7 +385,10 @@ describe('Tournaments pages & TV views (Phase 2)', () => {
     await user.click(screen.getByRole('tab', { name: /Players \(4\)/i }))
     expect(await screen.findByText(/Seed #1/i)).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /Standings/i }))
-    expect(await screen.findByText(/0 pts/i)).toBeInTheDocument()
+    for (const col of ['Wins', 'Losses', 'Scored', 'Allowed', 'Diff', 'Ratio']) {
+      expect(await screen.findByRole('columnheader', { name: col })).toBeInTheDocument()
+    }
+    expect(screen.getByText('Mia Member')).toBeInTheDocument()
   })
 
   it('switches TV board to Tournament view while preserving venue query parameter', async () => {
@@ -943,7 +950,7 @@ describe('Tournaments pages & TV views (Phase 2)', () => {
     await user.click(screen.getByRole('button', { name: /Try again/i }))
     await user.click(await screen.findByRole('tab', { name: /Standings/i }))
     expect(screen.getByText('2 losses in a row')).toBeInTheDocument()
-    expect(screen.getByText(/Diff -4/i)).toBeInTheDocument()
+    expect(screen.getByText('-4')).toBeInTheDocument()
     pubDetailErr.unmount()
 
     auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
@@ -1458,7 +1465,11 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     )
     expect(await screen.findByRole('heading', { name: 'Round 1' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /Standings/i }))
-    expect(await screen.findByText(/Diff \+10 · PF 22/i)).toBeInTheDocument()
+    expect(await screen.findByRole('columnheader', { name: 'Ratio' })).toBeInTheDocument()
+    expect(screen.getByText('+10')).toBeInTheDocument()
+    expect(screen.getByText('22')).toBeInTheDocument()
+    expect(screen.getByText('12')).toBeInTheDocument()
+    expect(screen.getByText('1.83')).toBeInTheDocument()
     rrView.unmount()
 
     const kotcDetail: TournamentDetail = {
@@ -1739,8 +1750,8 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
         </Routes>
       </MemoryRouter>,
     )
-    expect(await screen.findByRole('link', { name: /Sign in to register/i })).toHaveAttribute('href', '/login')
-    expect(screen.getByText(/Php 0\.00 platform fee/i)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Sign in to register/i })).toBeInTheDocument()
+    expect(screen.getByText(/Platform fee/i)).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /Player registrations/i })).not.toBeInTheDocument()
     expect(screen.queryByText('GCASH-SECRET-999')).not.toBeInTheDocument()
     visitorView.unmount()
@@ -1866,7 +1877,7 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     await waitFor(() => expect(api.joinTournamentInvite).toHaveBeenCalledWith('TM-ABC123', 'rally-point-gensan'))
     expect(await screen.findByRole('heading', { name: /Submit tournament payment/i })).toBeInTheDocument()
     expect(screen.getByText('09171234567')).toBeInTheDocument()
-    expect(screen.getByText(/Platform fee:/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Platform fee/i).length).toBeGreaterThanOrEqual(1)
 
     await user.type(screen.getByLabelText(/Payment reference number/i), 'GCASH-887766')
     await user.click(screen.getByRole('button', { name: /Submit payment reference/i }))
@@ -2080,7 +2091,7 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
 
     // Reject with reason
     await user.click(screen.getByRole('button', { name: /^Reject$/i }))
-    await user.type(screen.getByLabelText(/Reason \(optional\)/i), 'Wrong reference')
+    await user.type(screen.getByLabelText(/Reason player will see \(required\)/i), 'Wrong reference')
     await user.click(screen.getByRole('button', { name: /Confirm reject/i }))
     await waitFor(() =>
       expect(api.decideTournamentRegistration).toHaveBeenCalledWith('reg-pay', 'reject', 'Wrong reference', 'rally-point-gensan'),
@@ -2266,7 +2277,8 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
         court_id: 'c-1',
       }, 'rally-point-gensan'),
     )
-    expect(within(dialog).getByText(/Serving · #2/i)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/Serving · 2nd server/i)).toHaveTextContent('Server 2')
+    expect(within(dialog).getByLabelText('Score call 0–0–2')).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: /\+1 Mia Member \/ Jonah Cruz/i }))
     await waitFor(() => expect(api.recordLivePoint).toHaveBeenCalledWith('t-bracket', 'tm-finals', 'rally_a', 'rally-point-gensan'))
@@ -2318,6 +2330,33 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     expect(screen.queryByRole('button', { name: /Open live scorekeeper/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Live score$/i })).not.toBeInTheDocument()
     pubView.unmount()
+
+    const sideOutDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: { ...bracketDetail.tournament, team_size: 2 },
+      can_score: false,
+      can_manage: false,
+      matches: [{
+        ...bracketDetail.matches[0],
+        status: 'playing',
+        live_scoring_mode: 'side_out',
+        live_target_points: 11,
+        live_score_a: 4,
+        live_score_b: 2,
+        live_serving_side: 'a',
+        live_server_number: 2,
+      }],
+    }
+    vi.mocked(api.publicTournament).mockResolvedValueOnce(sideOutDetail)
+    const sideOutView = render(
+      <MemoryRouter initialEntries={['/clubs/rally-point-gensan/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByLabelText('Serving · 2nd server')).toHaveTextContent('2')
+    sideOutView.unmount()
   })
 
   it('renders TvBoard Live scores view with featured spotlight, multi-court grid, up next, recent results, and empty state', async () => {
@@ -2523,6 +2562,769 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     emptyTv.unmount()
   })
 
+  it('switches TvBoard Live scores to Big screen court wall with equal side-by-side cards, division filter, and Up next strip', async () => {
+    const user = userEvent.setup()
+    const wallPayload: PublicClubLiveScoreboard = {
+      club: publicClub,
+      updated_at: '2026-12-17T12:00:00Z',
+      featured_match: {
+        id: 'tm-1',
+        tournament_id: 't-1',
+        tournament_title: 'Veterans Category',
+        division_label: 'Veterans Category',
+        format: 'single_elimination',
+        team_size: 2,
+        match_format: 'best_of_3',
+        round_label: 'QF1',
+        stage: 'main',
+        court_id: 'c-1',
+        court_name: 'Court 1',
+        team_a_name: 'Smash Bros',
+        team_b_name: 'Drop Shotters',
+        team_a_players: [
+          { member_id: 'm-1', full_name: 'Ana Reyes', photo_url: null },
+          { member_id: 'm-2', full_name: 'Ben Cruz', photo_url: null },
+        ],
+        team_b_players: [
+          { member_id: 'm-3', full_name: 'Cara Diaz', photo_url: null },
+          { member_id: 'm-4', full_name: 'Dan Lim', photo_url: null },
+        ],
+        status: 'playing',
+        live_scoring_mode: 'side_out',
+        live_target_points: 11,
+        live_win_by_two: true,
+        live_set_number: 1,
+        live_sets_a: 0,
+        live_sets_b: 0,
+        live_completed_sets: [],
+        live_score_a: 5,
+        live_score_b: 1,
+        live_serving_side: 'b',
+        live_server_number: 2,
+        live_history_count: 4,
+        is_featured_on_tv: true,
+      },
+      live_matches: [
+        {
+          id: 'tm-2',
+          tournament_id: 't-2',
+          tournament_title: 'Open Doubles',
+          division_label: 'Open Doubles',
+          format: 'single_elimination',
+          team_size: 2,
+          match_format: 'single_game',
+          round_label: 'QF3',
+          stage: 'main',
+          court_id: 'c-2',
+          court_name: 'Court 2',
+          team_a_name: 'Court Kings',
+          team_b_name: 'Net Ninjas',
+          team_a_players: [{ member_id: 'm-5', full_name: 'Eli Tan', photo_url: null }],
+          team_b_players: [{ member_id: 'm-6', full_name: 'Fay Go', photo_url: null }],
+          status: 'playing',
+          live_scoring_mode: 'side_out',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_score_a: 5,
+          live_score_b: 2,
+          live_serving_side: 'b',
+          live_server_number: 1,
+          live_history_count: 3,
+          is_featured_on_tv: false,
+        },
+      ],
+      up_next: [
+        {
+          id: 'tm-3',
+          tournament_id: 't-1',
+          tournament_title: 'Veterans Category',
+          division_label: 'Veterans Category',
+          format: 'single_elimination',
+          team_size: 2,
+          round_label: 'QF2',
+          court_name: 'Court 1',
+          team_a_name: 'Team Next A',
+          team_b_name: 'Team Next B',
+          team_a_players: [],
+          team_b_players: [],
+          status: 'ready',
+          live_scoring_mode: 'side_out',
+          live_target_points: 11,
+          live_win_by_two: true,
+          live_set_number: 1,
+          live_sets_a: 0,
+          live_sets_b: 0,
+          live_completed_sets: [],
+          live_score_a: 0,
+          live_score_b: 0,
+          live_serving_side: 'a',
+          live_server_number: 2,
+          live_history_count: 0,
+          is_featured_on_tv: false,
+        },
+      ],
+      recent_results: [],
+    }
+
+    vi.mocked(api.publicClubLiveScoreboard).mockResolvedValue(wallPayload)
+    const wallView = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?view=live']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<><TvBoard /><Where /></>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('FEATURED LIVE')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Big screen' }))
+
+    expect(screen.getByTestId('where').textContent).toContain('layout=wall')
+    expect(screen.getByLabelText('Big screen live court wall')).toBeInTheDocument()
+    expect(screen.queryByText('FEATURED LIVE')).not.toBeInTheDocument()
+    expect(screen.getByText('Featured')).toBeInTheDocument()
+    expect(screen.getByText('Court 1')).toBeInTheDocument()
+    expect(screen.getByText('Court 2')).toBeInTheDocument()
+    expect(screen.getByLabelText('Serving · 2nd server')).toHaveTextContent('Server 2')
+    expect(screen.getByLabelText('Serving · 1st server')).toHaveTextContent('Server 1')
+    expect(screen.getByLabelText('Score call 1–5–2')).toBeInTheDocument()
+    expect(screen.getByLabelText('Score call 2–5–1')).toBeInTheDocument()
+    expect(screen.getByLabelText('Up next')).toHaveTextContent('Team Next A vs Team Next B')
+
+    await user.selectOptions(screen.getByLabelText('Division filter'), 'Veterans Category')
+    expect(screen.getByText('Court 1')).toBeInTheDocument()
+    expect(screen.queryByText('Court 2')).not.toBeInTheDocument()
+
+    expect(screen.getByLabelText('Big screen live court wall')).toHaveAttribute('data-wall-theme', 'night')
+    await user.click(screen.getByRole('button', { name: 'Day mode' }))
+    expect(screen.getByLabelText('Big screen live court wall')).toHaveAttribute('data-wall-theme', 'day')
+    expect(screen.getByTestId('where').textContent).toContain('theme=day')
+    await user.click(screen.getByRole('button', { name: 'Night mode' }))
+    expect(screen.getByLabelText('Big screen live court wall')).toHaveAttribute('data-wall-theme', 'night')
+
+    await user.click(screen.getByRole('button', { name: 'Standard view' }))
+    expect(await screen.findByText('FEATURED LIVE')).toBeInTheDocument()
+    expect(screen.getByTestId('where').textContent).not.toContain('layout=wall')
+    wallView.unmount()
+  })
+
+  it('queues and displays Big Screen winner spotlights for newly completed tournament matches and replays last winner', async () => {
+    const user = userEvent.setup()
+    const baseCompleted = {
+      tournament_id: 't-1',
+      tournament_title: 'Veterans Category',
+      division_label: 'Veterans Category',
+      format: 'single_elimination' as const,
+      team_size: 2 as const,
+      match_format: 'single_game' as const,
+      status: 'completed' as const,
+      live_scoring_mode: 'side_out' as const,
+      live_target_points: 11 as const,
+      live_win_by_two: true,
+      live_set_number: 1,
+      live_sets_a: 0,
+      live_sets_b: 0,
+      live_completed_sets: [],
+      live_score_a: 0,
+      live_score_b: 0,
+      live_serving_side: 'a' as const,
+      live_server_number: 2 as const,
+      live_history_count: 0,
+      is_featured_on_tv: false,
+    }
+
+    const oldResult = {
+      ...baseCompleted,
+      id: 'tm-old',
+      round_label: 'QF1',
+      stage: 'main' as const,
+      court_name: 'Court 1',
+      team_a_name: 'Old Winners',
+      team_b_name: 'Old Runners',
+      team_a_players: [{ member_id: 'm-1', full_name: 'Mia Member', photo_url: null }],
+      team_b_players: [{ member_id: 'm-2', full_name: 'Jonah Cruz', photo_url: null }],
+      winner_side: 'a' as const,
+      score_a: 11,
+      score_b: 5,
+      completed_at: '2026-12-27T09:00:00Z',
+    }
+
+    const firstNew = {
+      ...baseCompleted,
+      id: 'tm-new-1',
+      round_label: 'Semifinals',
+      stage: 'main' as const,
+      court_name: 'Court 2',
+      team_a_name: 'Sky Smashers',
+      team_b_name: 'Net Hawks',
+      team_a_players: [{ member_id: 'm-3', full_name: 'Ana Reyes', photo_url: null }],
+      team_b_players: [{ member_id: 'm-4', full_name: 'Ben Cruz', photo_url: null }],
+      winner_side: 'b' as const,
+      score_a: 8,
+      score_b: 11,
+      completed_at: '2026-12-27T09:10:00Z',
+    }
+
+    const grandFinalResetTrigger = {
+      ...baseCompleted,
+      id: 'tm-gf-1',
+      round_label: 'Grand Finals',
+      stage: 'grand_finals' as const,
+      court_name: 'Center Court',
+      team_a_name: 'Court Legends',
+      team_b_name: 'Golden Dinks',
+      team_a_players: [{ member_id: 'm-5', full_name: 'Eli Tan', photo_url: null }],
+      team_b_players: [{ member_id: 'm-6', full_name: 'Fay Go', photo_url: null }],
+      winner_side: 'b' as const,
+      score_a: 11,
+      score_b: 15,
+      completed_at: '2026-12-27T09:11:00Z',
+    }
+
+    const grandFinal = {
+      ...baseCompleted,
+      id: 'tm-gf',
+      round_label: 'Grand Finals',
+      stage: 'grand_finals' as const,
+      court_name: 'Center Court',
+      team_a_name: 'Court Legends',
+      team_b_name: 'Golden Dinks',
+      team_a_players: [{ member_id: 'm-5', full_name: 'Eli Tan', photo_url: null }],
+      team_b_players: [{ member_id: 'm-6', full_name: 'Fay Go', photo_url: null }],
+      winner_side: 'a' as const,
+      score_a: 15,
+      score_b: 12,
+      set_scores: [{ a: 15, b: 12 }],
+      completed_at: '2026-12-27T09:12:00Z',
+    }
+
+    const makeBoard = (recent_results: PublicClubLiveScoreboard['recent_results']): PublicClubLiveScoreboard => ({
+      club: publicClub,
+      updated_at: '2026-12-27T09:12:00Z',
+      featured_match: null,
+      live_matches: [],
+      up_next: [],
+      recent_results,
+    })
+
+    const view = render(
+      <LiveScoreboardTvView
+        board={makeBoard([oldResult])}
+        layout="wall"
+        club={publicClub}
+        onLayoutChange={() => {}}
+      />,
+    )
+
+    // Pre-existing completed match must NOT auto-pop on initial load.
+    expect(screen.queryByTestId('big-screen-winner-spotlight')).not.toBeInTheDocument()
+
+    // Replay latest winner on demand via header button.
+    await user.click(screen.getByRole('button', { name: 'Last winner' }))
+    const replaySpotlight = screen.getByTestId('big-screen-winner-spotlight')
+    expect(within(replaySpotlight).getByText('Mia Member')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByTestId('big-screen-winner-spotlight')).not.toBeInTheDocument()
+
+    // Add newly completed semifinal, non-deciding grand final reset trigger, and deciding grand final.
+    view.rerender(
+      <LiveScoreboardTvView
+        board={makeBoard([grandFinal, grandFinalResetTrigger, firstNew, oldResult])}
+        layout="wall"
+        club={publicClub}
+        onLayoutChange={() => {}}
+      />,
+    )
+
+    const firstSpotlight = screen.getByTestId('big-screen-winner-spotlight')
+    expect(firstSpotlight).toHaveAttribute('data-tier', 'match')
+    expect(within(firstSpotlight).getByText('1 of 3')).toBeInTheDocument()
+    expect(within(firstSpotlight).getByText('Match winner')).toBeInTheDocument()
+    expect(within(firstSpotlight).queryByText('Tournament champion')).not.toBeInTheDocument()
+    expect(within(firstSpotlight).getByText('Ben Cruz')).toBeInTheDocument()
+    expect(within(firstSpotlight).getByText('11')).toBeInTheDocument()
+    expect(within(firstSpotlight).getByText('8')).toBeInTheDocument()
+    expect(within(firstSpotlight).getByText('def. Ana Reyes')).toBeInTheDocument()
+
+    await user.click(within(firstSpotlight).getByRole('button', { name: 'Dismiss winner announcement' }))
+
+    // Team B winning Grand Finals match 1 forces a reset, so not tournament champion yet.
+    const resetSpotlight = screen.getByTestId('big-screen-winner-spotlight')
+    expect(resetSpotlight).toHaveAttribute('data-tier', 'match')
+    expect(within(resetSpotlight).getByText('Match winner')).toBeInTheDocument()
+    expect(within(resetSpotlight).queryByText('Tournament champion')).not.toBeInTheDocument()
+    expect(within(resetSpotlight).getByText('Fay Go')).toBeInTheDocument()
+
+    await user.click(within(resetSpotlight).getByRole('button', { name: 'Dismiss winner announcement' }))
+
+    const champSpotlight = screen.getByTestId('big-screen-winner-spotlight')
+    expect(champSpotlight).toHaveAttribute('data-tier', 'champion')
+    expect(within(champSpotlight).getByText('Tournament champion')).toBeInTheDocument()
+    expect(within(champSpotlight).getByText('Eli Tan')).toBeInTheDocument()
+    expect(within(champSpotlight).getByText('def. Fay Go')).toBeInTheDocument()
+    expect(within(champSpotlight).getByText('S1: 15–12')).toBeInTheDocument()
+
+    await user.click(within(champSpotlight).getByRole('button', { name: 'Dismiss winner announcement' }))
+    expect(screen.queryByTestId('big-screen-winner-spotlight')).not.toBeInTheDocument()
+    view.unmount()
+
+    // Auto-dismiss after winnerDurationMs.
+    vi.useFakeTimers()
+    try {
+      const autoView = render(
+        <BigScreenCourtWall
+          clubName="Rally Point Gensan"
+          title="Live courts"
+          matches={[]}
+          recentResults={[]}
+          winnerDurationMs={80}
+          onExit={() => {}}
+        />,
+      )
+      autoView.rerender(
+        <BigScreenCourtWall
+          clubName="Rally Point Gensan"
+          title="Live courts"
+          matches={[]}
+          recentResults={[
+            {
+              id: 'auto-1',
+              headline: 'Match winner',
+              courtName: 'Court 1',
+              roundLabel: 'Final',
+              winnerTeamName: 'Team Auto',
+              winnerPlayers: [],
+              opponentTeamName: 'Team Other',
+              winnerScore: 11,
+              opponentScore: 6,
+            },
+          ]}
+          winnerDurationMs={80}
+          onExit={() => {}}
+        />,
+      )
+      expect(screen.getByTestId('big-screen-winner-spotlight')).toBeInTheDocument()
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
+      expect(screen.queryByTestId('big-screen-winner-spotlight')).not.toBeInTheDocument()
+      autoView.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('persists Event and Division filters in Big Screen TV URLs across multiple concurrent events', async () => {
+    const user = userEvent.setup()
+    const Where = () => {
+      const loc = useLocation()
+      return <span data-testid="where">{loc.pathname}{loc.search}</span>
+    }
+    const baseMatch = {
+      format: 'single_elimination' as const,
+      team_size: 2 as const,
+      match_format: 'single_game' as const,
+      stage: 'main' as const,
+      live_scoring_mode: 'side_out' as const,
+      live_target_points: 11 as const,
+      live_win_by_two: true,
+      live_set_number: 1,
+      live_sets_a: 0,
+      live_sets_b: 0,
+      live_completed_sets: [],
+      live_score_a: 4,
+      live_score_b: 3,
+      live_serving_side: 'a' as const,
+      live_server_number: 1 as const,
+      live_history_count: 2,
+      is_featured_on_tv: false,
+      team_a_players: [],
+      team_b_players: [],
+    }
+
+    const multiEventBoard: PublicClubLiveScoreboard = {
+      club: publicClub,
+      updated_at: '2026-12-27T10:00:00Z',
+      featured_match: null,
+      live_matches: [
+        {
+          ...baseMatch,
+          id: 'm-ye-men',
+          event_id: 'ev-1',
+          event_title: 'Year-End Cup',
+          tournament_id: 't-ye-men',
+          tournament_title: 'Year-End Cup — Men’s Doubles',
+          division_label: "Men's Doubles",
+          round_label: 'QF1',
+          court_name: 'Court 1',
+          team_a_name: 'YE Men A',
+          team_b_name: 'YE Men B',
+          status: 'playing',
+        },
+        {
+          ...baseMatch,
+          id: 'm-ye-women',
+          event_id: 'ev-1',
+          event_title: 'Year-End Cup',
+          tournament_id: 't-ye-women',
+          tournament_title: 'Year-End Cup — Women’s Doubles',
+          division_label: "Women's Doubles",
+          round_label: 'QF2',
+          court_name: 'Court 2',
+          team_a_name: 'YE Women A',
+          team_b_name: 'YE Women B',
+          status: 'playing',
+        },
+        {
+          ...baseMatch,
+          id: 'm-so-men',
+          event_id: 'ev-2',
+          event_title: 'Summer Open',
+          tournament_id: 't-so-men',
+          tournament_title: 'Summer Open — Men’s Doubles',
+          division_label: "Men's Doubles",
+          round_label: 'R1',
+          court_name: 'Court 3',
+          team_a_name: 'SO Men A',
+          team_b_name: 'SO Men B',
+          status: 'playing',
+        },
+        {
+          ...baseMatch,
+          id: 'm-so-mix',
+          event_id: 'ev-2',
+          event_title: 'Summer Open',
+          tournament_id: 't-so-mix',
+          tournament_title: 'Summer Open — Mixed Doubles',
+          division_label: 'Mixed Doubles',
+          round_label: 'R1',
+          court_name: 'Court 4',
+          team_a_name: 'SO Mix A',
+          team_b_name: 'SO Mix B',
+          status: 'playing',
+        },
+      ],
+      up_next: [
+        {
+          ...baseMatch,
+          id: 'u-ye-men',
+          event_id: 'ev-1',
+          event_title: 'Year-End Cup',
+          tournament_id: 't-ye-men',
+          tournament_title: 'Year-End Cup — Men’s Doubles',
+          division_label: "Men's Doubles",
+          round_label: 'QF3',
+          court_name: 'Court 1',
+          team_a_name: 'Next YE Men A',
+          team_b_name: 'Next YE Men B',
+          status: 'ready',
+        },
+        {
+          ...baseMatch,
+          id: 'u-so-mix',
+          event_id: 'ev-2',
+          event_title: 'Summer Open',
+          tournament_id: 't-so-mix',
+          tournament_title: 'Summer Open — Mixed Doubles',
+          division_label: 'Mixed Doubles',
+          round_label: 'R2',
+          court_name: 'Court 4',
+          team_a_name: 'Next SO Mix A',
+          team_b_name: 'Next SO Mix B',
+          status: 'ready',
+        },
+      ],
+      recent_results: [
+        {
+          ...baseMatch,
+          id: 'r-so-1',
+          event_id: 'ev-2',
+          event_title: 'Summer Open',
+          tournament_id: 't-so-mix',
+          tournament_title: 'Summer Open — Mixed Doubles',
+          division_label: 'Mixed Doubles',
+          round_label: 'R1',
+          court_name: 'Court 4',
+          team_a_name: 'SO Recent Winner',
+          team_b_name: 'SO Recent Loser',
+          status: 'completed',
+          winner_side: 'a',
+          score_a: 11,
+          score_b: 6,
+          completed_at: '2026-12-27T09:58:00Z',
+        },
+        {
+          ...baseMatch,
+          id: 'r-ye-1',
+          event_id: 'ev-1',
+          event_title: 'Year-End Cup',
+          tournament_id: 't-ye-men',
+          tournament_title: 'Year-End Cup — Men’s Doubles',
+          division_label: "Men's Doubles",
+          round_label: 'R1',
+          court_name: 'Court 1',
+          team_a_name: 'YE Recent Winner',
+          team_b_name: 'YE Recent Loser',
+          status: 'completed',
+          winner_side: 'a',
+          score_a: 11,
+          score_b: 8,
+          completed_at: '2026-12-27T09:55:00Z',
+        },
+      ],
+    }
+
+    vi.mocked(api.publicClubLiveScoreboard).mockResolvedValue(multiEventBoard)
+    const view = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?view=live&layout=wall']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<><TvBoard /><Where /></>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const eventSelect = await screen.findByLabelText('Event filter')
+    const divSelect = screen.getByLabelText('Division filter')
+    // Colliding division names across events are disambiguated when All events are shown.
+    expect(within(divSelect).getByRole('option', { name: "Year-End Cup · Men's Doubles" })).toBeInTheDocument()
+    expect(within(divSelect).getByRole('option', { name: "Summer Open · Men's Doubles" })).toBeInTheDocument()
+    // Cards show event prefix alongside division when multiple events are visible.
+    expect(screen.getAllByText("Year-End Cup · Men's Doubles").length).toBeGreaterThan(0)
+    expect(screen.getAllByText("Summer Open · Men's Doubles").length).toBeGreaterThan(0)
+
+    // Filter to Year-End Cup -> persists in URL, narrows courts, divisions, Up next, and Last winner.
+    await user.selectOptions(eventSelect, 'event:ev-1')
+    expect(screen.getByTestId('where').textContent).toContain('event=event%3Aev-1')
+    expect(screen.getByText('YE Men A')).toBeInTheDocument()
+    expect(screen.getByText('YE Women A')).toBeInTheDocument()
+    expect(screen.queryByText('SO Men A')).not.toBeInTheDocument()
+    expect(screen.queryByText('SO Mix A')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Up next')).toHaveTextContent('Next YE Men A')
+    expect(screen.getByLabelText('Up next')).not.toHaveTextContent('Next SO Mix A')
+    expect(within(screen.getByLabelText('Division filter')).queryByRole('option', { name: 'Mixed Doubles' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Last winner' }))
+    const replay = screen.getByTestId('big-screen-winner-spotlight')
+    expect(within(replay).getByText('YE Recent Winner')).toBeInTheDocument()
+    await user.click(within(replay).getByRole('button', { name: 'Dismiss winner announcement' }))
+
+    // Pick Men's Doubles inside Year-End Cup -> persists division ID in URL.
+    await user.selectOptions(screen.getByLabelText('Division filter'), 't-ye-men')
+    expect(screen.getByTestId('where').textContent).toContain('division=t-ye-men')
+    expect(screen.getByText('YE Men A')).toBeInTheDocument()
+    expect(screen.queryByText('YE Women A')).not.toBeInTheDocument()
+    view.unmount()
+
+    // Reloading directly with ?event=&division= restores the locked view immediately.
+    const reloaded = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?view=live&layout=wall&event=event:ev-2&division=t-so-mix']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<><TvBoard /><Where /></>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('SO Mix A')).toBeInTheDocument()
+    expect(screen.queryByText('YE Men A')).not.toBeInTheDocument()
+    expect(screen.queryByText('SO Men A')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Up next')).toHaveTextContent('Next SO Mix A')
+    expect(screen.getByLabelText('Up next')).not.toHaveTextContent('Next YE Men A')
+    reloaded.unmount()
+  })
+
+  it('shows branch locations on Big Screen cards, Up next, Winner Spotlight, and filters by location via URL', async () => {
+    const user = userEvent.setup()
+    const multiBranchClubDetail: PublicClubDetail = {
+      ...clubDetail,
+      venues: [
+        {
+          id: 'v-gensan',
+          name: 'Gensan Main',
+          open_hour: 0,
+          close_hour: 24,
+          address: null,
+          city: 'General Santos',
+          latitude: null,
+          longitude: null,
+          courts: [{ id: 'c-g1', name: 'Court 1', hourly_rate: 500, member_rate: null, in_service: true }],
+        },
+        {
+          id: 'v-lagao',
+          name: 'Lagao Branch',
+          open_hour: 0,
+          close_hour: 24,
+          address: null,
+          city: 'General Santos',
+          latitude: null,
+          longitude: null,
+          courts: [{ id: 'c-l1', name: 'Court 2', hourly_rate: 500, member_rate: null, in_service: true }],
+        },
+      ],
+    }
+
+    const baseMatch = {
+      format: 'single_elimination' as const,
+      team_size: 2 as const,
+      match_format: 'single_game' as const,
+      stage: 'main' as const,
+      tournament_id: 't-branch',
+      tournament_title: 'City Open',
+      division_label: 'Open Doubles',
+      live_scoring_mode: 'side_out' as const,
+      live_target_points: 11 as const,
+      live_win_by_two: true,
+      live_set_number: 1,
+      live_sets_a: 0,
+      live_sets_b: 0,
+      live_completed_sets: [],
+      live_score_a: 5,
+      live_score_b: 4,
+      live_serving_side: 'a' as const,
+      live_server_number: 1 as const,
+      live_history_count: 2,
+      is_featured_on_tv: false,
+      team_a_players: [],
+      team_b_players: [],
+    }
+
+    vi.mocked(api.publicClubDetail).mockResolvedValue(multiBranchClubDetail)
+    vi.mocked(api.publicClubLiveScoreboard).mockResolvedValue({
+      club: publicClub,
+      updated_at: '2026-12-27T10:00:00Z',
+      featured_match: null,
+      live_matches: [
+        {
+          ...baseMatch,
+          id: 'br-g1',
+          court_name: 'Court 1',
+          venue_id: 'v-gensan',
+          round_label: 'QF1',
+          team_a_name: 'Gensan A',
+          team_b_name: 'Gensan B',
+          status: 'playing',
+        },
+        {
+          ...baseMatch,
+          id: 'br-l1',
+          court_name: 'Court 2',
+          venue_id: 'v-lagao',
+          round_label: 'QF2',
+          team_a_name: 'Lagao A',
+          team_b_name: 'Lagao B',
+          status: 'playing',
+        },
+      ],
+      up_next: [
+        {
+          ...baseMatch,
+          id: 'br-up',
+          court_name: 'Court 2',
+          venue_id: 'v-lagao',
+          round_label: 'QF3',
+          team_a_name: 'Lagao Next A',
+          team_b_name: 'Lagao Next B',
+          status: 'ready',
+        },
+      ],
+      recent_results: [
+        {
+          ...baseMatch,
+          id: 'br-done',
+          court_name: 'Court 2',
+          venue_id: 'v-lagao',
+          round_label: 'R1',
+          team_a_name: 'Lagao Winners',
+          team_b_name: 'Lagao Runners',
+          status: 'completed',
+          winner_side: 'a',
+          score_a: 11,
+          score_b: 6,
+          completed_at: '2026-12-27T09:58:00Z',
+        },
+      ],
+    })
+
+    const view = render(
+      <MemoryRouter initialEntries={['/board/tv/rally-point-gensan?view=live&layout=wall']}>
+        <Routes>
+          <Route path="/board/tv/:slug" element={<><TvBoard /><Where /></>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const locationSelect = await screen.findByLabelText('Location filter')
+    expect(screen.getAllByText('Gensan Main').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Lagao Branch').length).toBeGreaterThan(0)
+    expect(screen.getByLabelText('Up next')).toHaveTextContent('Lagao Branch')
+
+    await user.click(screen.getByRole('button', { name: 'Last winner' }))
+    const replay = screen.getByTestId('big-screen-winner-spotlight')
+    expect(within(replay).getByText('Lagao Branch')).toBeInTheDocument()
+    await user.click(within(replay).getByRole('button', { name: 'Dismiss winner announcement' }))
+
+    await user.selectOptions(locationSelect, 'v-lagao')
+    expect(screen.getByTestId('where').textContent).toContain('venue=v-lagao')
+    await waitFor(() => {
+      expect(api.publicClubLiveScoreboard).toHaveBeenLastCalledWith('rally-point-gensan', 'v-lagao')
+    })
+    view.unmount()
+  })
+
+  it('locks LiveScorekeeperModal scoring controls once target points are won while keeping deuce unlocked', () => {
+    const baseMatch = {
+      ...bracketDetail.matches[0],
+      status: 'playing' as const,
+      live_scoring_mode: 'side_out' as const,
+      live_target_points: 15 as const,
+      live_win_by_two: true,
+      live_serving_side: 'a' as const,
+      live_server_number: 1 as const,
+      live_history_count: 5,
+    }
+
+    const deuceView = render(
+      <LiveScorekeeperModal
+        open
+        tournamentId="t-bracket"
+        match={{ ...baseMatch, live_score_a: 15, live_score_b: 14 }}
+        courts={[]}
+        teamSize={2}
+        clubSlug="rally-point-gensan"
+        onClose={() => {}}
+        onDetailChange={() => {}}
+        onToast={() => {}}
+      />,
+    )
+    const deuceDialog = screen.getByRole('dialog')
+    expect(within(deuceDialog).getByRole('button', { name: /\+1 A$/ })).toBeEnabled()
+    expect(within(deuceDialog).getByRole('button', { name: /\+1 B$/ })).toBeEnabled()
+    expect(within(deuceDialog).getByRole('button', { name: /Switch serve/i })).toBeEnabled()
+    deuceView.unmount()
+
+    const wonView = render(
+      <LiveScorekeeperModal
+        open
+        tournamentId="t-bracket"
+        match={{ ...baseMatch, live_score_a: 15, live_score_b: 13 }}
+        courts={[]}
+        teamSize={2}
+        clubSlug="rally-point-gensan"
+        onClose={() => {}}
+        onDetailChange={() => {}}
+        onToast={() => {}}
+      />,
+    )
+    const wonDialog = screen.getByRole('dialog')
+    expect(within(wonDialog).getByRole('button', { name: /\+1 A$/ })).toBeDisabled()
+    expect(within(wonDialog).getByRole('button', { name: /\+1 B$/ })).toBeDisabled()
+    expect(within(wonDialog).getByRole('button', { name: /Switch serve/i })).toBeDisabled()
+    expect(within(wonDialog).getByRole('button', { name: /Undo point/i })).toBeEnabled()
+    expect(within(wonDialog).getByRole('button', { name: /Finish & save match/i })).toBeEnabled()
+    wonView.unmount()
+  })
+
   it('auto-pairs remaining unassigned players during fixed-team setup while keeping existing teams', async () => {
     const user = userEvent.setup()
     auth.user = { id: 'u-admin', email: 'admin@brinely.info', full_name: 'Alex Admin', role: 'admin', created_at: '2026-01-01' }
@@ -2679,5 +3481,90 @@ describe('Multi-division events, 7 tournament formats, Best-of-3, and live contr
     expect(await screen.findByText(/Setup controls/i)).toBeInTheDocument()
     expect(api.platformTournamentRoster).toHaveBeenCalledWith('club-davao')
     detailView.unmount()
+  })
+
+  it('shows Promote and Reject on offered registrations and enforces 2-80 char payment references', async () => {
+    const user = userEvent.setup()
+    auth.user = { id: 'u-staff', email: 'staff@brinely.info', full_name: 'Sam Staff', role: 'staff', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'staff' }
+
+    const offeredReg = {
+      id: 'reg-offered-1',
+      club_id: 'club-gensan',
+      tournament_id: 't-bracket',
+      member_id: 'mem-2',
+      member_name: 'Jonah Cruz',
+      member_code: 'BR-1002',
+      is_free_agent: false,
+      status: 'offered' as const,
+      fee_amount: 325,
+      platform_fee_php: 25,
+      offer_expires_at: new Date(Date.now() + 3600000).toISOString(),
+      created_at: '2026-12-20T00:00:00Z',
+    }
+    const staffOfferedDetail: TournamentDetail = {
+      ...bracketDetail,
+      tournament: {
+        ...bracketSummary,
+        status: 'setup',
+        registration_open: true,
+        fee_mode: 'per_player',
+        entry_fee_php: 300,
+        platform_fee_php: 25,
+        max_entries: 4,
+      },
+      registrations: [offeredReg],
+      can_manage: false,
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(staffOfferedDetail)
+    vi.mocked(api.listTournamentRegistrations).mockResolvedValueOnce([offeredReg])
+
+    const staffView = render(
+      <MemoryRouter initialEntries={['/staff/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/staff/tournaments/:tournamentId" element={<StaffTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Offer ends in/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Promote' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    staffView.unmount()
+
+    // Member payment reference rejects 1-char value
+    auth.user = { id: 'u-member', email: 'member@brinely.info', full_name: 'Mia Member', role: 'member', created_at: '2026-01-01' }
+    auth.activeClub = { club_id: 'club-gensan', slug: 'rally-point-gensan', name: 'Rally Point Gensan', role: 'member' }
+    const memberPendingDetail: TournamentDetail = {
+      ...staffOfferedDetail,
+      registrations: [],
+      payment_methods: [{ id: 'pm-1', label: 'GCash', account_name: 'Rally Point', account_number: '09171234567', qr_url: null }],
+      my_registration: {
+        ...offeredReg,
+        id: 'reg-pay-1',
+        status: 'pending_payment',
+        hold_expires_at: new Date(Date.now() + 600000).toISOString(),
+        offer_expires_at: null,
+      },
+    }
+    vi.mocked(api.clubTournament).mockResolvedValueOnce(memberPendingDetail)
+    vi.mocked(api.submitTournamentPayment).mockClear()
+
+    render(
+      <MemoryRouter initialEntries={['/member/tournaments/t-bracket']}>
+        <Routes>
+          <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Pay & submit reference/i }))
+    const dialog = await screen.findByRole('dialog')
+    const refInput = within(dialog).getByLabelText(/Payment reference number/i)
+    expect(refInput).toHaveAttribute('maxLength', '80')
+    await user.type(refInput, '1')
+    await user.click(within(dialog).getByRole('button', { name: /Submit payment reference/i }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/2 to 80 characters/i)
+    expect(api.submitTournamentPayment).not.toHaveBeenCalled()
   })
 })

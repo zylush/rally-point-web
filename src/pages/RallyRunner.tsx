@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import { Check, Copy, Download, Play, QrCode, Radio, RefreshCw, Shuffle, StopCircle, Trash2, X } from 'lucide-react'
 import { BackButton } from '../components/BackButton'
+import { CourtSelectionControl } from '../components/CourtSelectionControl'
 import { RallyLiveScorekeeperModal } from '../components/RallyLiveScorekeeperModal'
 import { AppHeader, AppShell, LoadingBlock } from '../components/Shell'
 import { StandingsTable } from '../components/StandingsTable'
@@ -11,9 +12,27 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { downloadCsv, slugPart, toCsv } from '../lib/csv'
 import { generateNextRallyMatches } from '../lib/rallyMatchmaker'
+import {
+  buildRallyCourtList,
+  evaluateRallyScore,
+  formatRallyRuleSummary,
+  resolveMatchRules,
+} from '../lib/rallyRules'
 import { useModalDialog } from '../lib/useModalDialog'
-import type { RallyMatch, RallyMode, RallyPlayer, RallyScoringTarget, RallySnapshot } from '../types'
-import { formatPointRatio } from '../types'
+import type { LiveScoringMode, RallyMatch, RallyMode, RallyPlayer, RallySnapshot } from '../types'
+import {
+  RALLY_MAX_COURT_COUNT,
+  RALLY_MAX_TARGET_POINTS,
+  RALLY_MIN_TARGET_POINTS,
+  RALLY_PRESET_TARGETS,
+  formatPointRatio,
+} from '../types'
+
+type TargetChoice = '11' | '15' | '21' | 'other'
+
+function toTargetChoice(value: number): TargetChoice {
+  return (RALLY_PRESET_TARGETS as readonly number[]).includes(value) ? String(value) as TargetChoice : 'other'
+}
 
 function teamLabel(ids: string[], map: Map<string, RallyPlayer>): string {
   return ids.map((id) => map.get(id)?.display_name ?? 'Player').join(' / ')
@@ -31,14 +50,20 @@ export function RallyRunnerPage() {
   // Setup config
   const [mode, setMode] = useState<RallyMode>('fair_rotation')
   const [teamSize, setTeamSize] = useState<1 | 2>(2)
-  const [target, setTarget] = useState<RallyScoringTarget>(11)
+  const [scoringMode, setScoringMode] = useState<LiveScoringMode>('side_out')
+  const [targetChoice, setTargetChoice] = useState<TargetChoice>('11')
+  const [customTarget, setCustomTarget] = useState('11')
+  const [winByTwo, setWinByTwo] = useState(true)
   const [kotcCap, setKotcCap] = useState(3)
   const [skillBalanced, setSkillBalanced] = useState(false)
   const [countsForRating, setCountsForRating] = useState(true)
+  const [courtCount, setCourtCount] = useState(1)
   const [selectedCourtIds, setSelectedCourtIds] = useState<string[]>([])
+  const [targetError, setTargetError] = useState<string | null>(null)
 
   // Score inputs per match
   const [scores, setScores] = useState<Record<string, { a: string; b: string }>>({})
+  const [earlyConfirm, setEarlyConfirm] = useState<{ matchId: string; scoreA: number; scoreB: number; message: string } | null>(null)
   const [liveMatchId, setLiveMatchId] = useState<string | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -55,15 +80,33 @@ export function RallyRunnerPage() {
   const applySnap = useCallback((next: RallySnapshot) => {
     setSnap(next)
     if (next.session) {
+      const nextTarget = next.session.scoring_target
+      const choice = toTargetChoice(nextTarget)
       setMode(next.session.mode)
       setTeamSize(next.session.team_size)
-      setTarget(next.session.scoring_target)
+      setScoringMode(next.session.scoring_mode ?? 'side_out')
+      setTargetChoice(choice)
+      setCustomTarget(String(nextTarget))
+      setWinByTwo(next.session.win_by_two ?? true)
       setKotcCap(next.session.kotc_streak_cap)
       setSkillBalanced(next.session.skill_balanced)
       setCountsForRating(next.session.counts_for_rating)
       setSelectedCourtIds(next.session.court_ids)
+      const fallbackCount = next.session.court_ids.length > 0 ? next.session.court_ids.length : 1
+      setCourtCount(Math.max(1, Math.min(next.session.court_count ?? fallbackCount, RALLY_MAX_COURT_COUNT)))
     } else if (next.available_courts.length > 0) {
-      setSelectedCourtIds((curr) => (curr.length > 0 ? curr : next.available_courts.map((c) => c.id)))
+      const availableSet = new Set(next.available_courts.map((c) => c.id))
+      const reserved = (next.open_play_court_ids ?? []).filter((id) => availableSet.has(id))
+      if (reserved.length > 0) {
+        setSelectedCourtIds((curr) => (curr.length > 0 ? curr : reserved))
+        setCourtCount((curr) => (curr > 1 ? curr : reserved.length))
+      } else {
+        setSelectedCourtIds([])
+        setCourtCount((curr) => Math.max(1, curr))
+      }
+    } else {
+      setSelectedCourtIds([])
+      setCourtCount((curr) => Math.max(1, curr))
     }
   }, [])
 
@@ -92,11 +135,11 @@ export function RallyRunnerPage() {
     [liveMatchId, playingMatches],
   )
   const completedMatches = useMemo(() => (snap?.matches ?? []).filter((m) => m.status === 'completed'), [snap?.matches])
-  const activeCourts = useMemo(() => {
-    if (!snap) return []
-    if (selectedCourtIds.length === 0) return snap.available_courts
-    return snap.available_courts.filter((c) => selectedCourtIds.includes(c.id))
-  }, [snap, selectedCourtIds])
+  const reservedCourtNames = useMemo(() => {
+    if (!snap || !snap.open_play_court_ids || snap.open_play_court_ids.length === 0) return []
+    const byId = new Map(snap.available_courts.map((c) => [c.id, c.name]))
+    return snap.open_play_court_ids.map((id) => byId.get(id)).filter((name): name is string => Boolean(name))
+  }, [snap])
 
   const watchUrl = useMemo(() => {
     if (!snap) return ''
@@ -104,22 +147,53 @@ export function RallyRunnerPage() {
     return `${base}#/clubs/${snap.club.slug}/open-play/${snap.open_play_id}/watch`
   }, [snap])
 
+  function resolveTargetInput(): number | null {
+    if (targetChoice !== 'other') {
+      const preset = Number(targetChoice)
+      return Number.isInteger(preset) ? preset : 11
+    }
+    const raw = customTarget.trim()
+    const parsed = Number(raw)
+    if (
+      raw === ''
+      || !Number.isInteger(parsed)
+      || parsed < RALLY_MIN_TARGET_POINTS
+      || parsed > RALLY_MAX_TARGET_POINTS
+    ) {
+      return null
+    }
+    return parsed
+  }
+
   async function saveConfig() {
     if (!openPlayId || busy) return
+    const resolvedTarget = resolveTargetInput()
+    if (resolvedTarget === null) {
+      setTargetError(`Enter a whole number from ${RALLY_MIN_TARGET_POINTS} to ${RALLY_MAX_TARGET_POINTS}.`)
+      return
+    }
+    const maxRallyCourts = snap && snap.available_courts.length > 0 ? snap.available_courts.length : RALLY_MAX_COURT_COUNT
+    const resolvedCourtCount = selectedCourtIds.length > 0
+      ? selectedCourtIds.length
+      : Math.max(1, Math.min(courtCount, maxRallyCourts))
+    setTargetError(null)
     setBusy(true)
     setError(null)
     try {
       const next = await api.startOrUpdateRally(openPlayId, {
         mode,
         team_size: teamSize,
-        scoring_target: target,
+        scoring_mode: scoringMode,
+        scoring_target: resolvedTarget,
+        win_by_two: winByTwo,
         kotc_streak_cap: kotcCap,
         skill_balanced: skillBalanced,
         counts_for_rating: countsForRating,
+        court_count: resolvedCourtCount,
         court_ids: selectedCourtIds,
       })
       applySnap(next)
-      setNotice(snap?.session ? 'Rally settings updated.' : 'Rally started and roster loaded!')
+      setNotice(snap?.session ? 'Rally settings updated. Running games keep their starting rules.' : 'Rally started and roster loaded!')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start Rally.')
     } finally {
@@ -159,10 +233,15 @@ export function RallyRunnerPage() {
   async function autoMakeGames() {
     if (!snap?.session || busy) return
     setError(null)
+    const courtPool = buildRallyCourtList(
+      snap.available_courts,
+      snap.session.court_ids,
+      snap.session.court_count ?? Math.max(1, snap.session.court_ids.length || 1),
+    )
     const drafts = generateNextRallyMatches({
       mode: snap.session.mode,
       teamSize: snap.session.team_size,
-      courts: activeCourts.length > 0 ? activeCourts : [{ id: '', name: 'Court 1', status: 'available' }],
+      courts: courtPool,
       players: snap.players,
       matches: snap.matches,
       skillBalanced: snap.session.skill_balanced,
@@ -184,8 +263,9 @@ export function RallyRunnerPage() {
     }
   }
 
-  async function recordScore(matchId: string) {
+  async function recordScore(matchId: string, forceEndedEarly = false) {
     if (busy) return
+    const match = snap?.matches.find((m) => m.id === matchId)
     const entry = scores[matchId]
     const rawA = entry?.a.trim() ?? ''
     const rawB = entry?.b.trim() ?? ''
@@ -202,15 +282,35 @@ export function RallyRunnerPage() {
       || sb > 99
       || sa === sb
     ) {
+      setEarlyConfirm(null)
       setError('Enter both final scores (0–99, no ties).')
       return
     }
+    const rules = match ? resolveMatchRules(match, snap?.session) : resolveMatchRules({}, snap?.session)
+    const check = evaluateRallyScore(sa, sb, rules.targetPoints, rules.winByTwo)
+    if (check.status === 'invalid' || check.status === 'tie') {
+      setEarlyConfirm(null)
+      setError(check.message ?? 'Enter valid final scores.')
+      return
+    }
+    if ((check.status === 'below_target' || check.status === 'needs_margin') && !forceEndedEarly) {
+      setError(null)
+      setEarlyConfirm({
+        matchId,
+        scoreA: sa,
+        scoreB: sb,
+        message: check.message ?? 'This game has not reached its winning score yet. Save as Ended early?',
+      })
+      return
+    }
+    const isEndedEarly = check.status === 'below_target' || check.status === 'needs_margin'
     setBusy(true)
     setError(null)
+    setEarlyConfirm(null)
     try {
-      const next = await api.recordRallyScore(matchId, sa, sb)
+      const next = await api.recordRallyScore(matchId, sa, sb, isEndedEarly)
       applySnap(next)
-      setNotice('Score recorded and standings updated.')
+      setNotice(isEndedEarly ? 'Saved as Ended early and standings updated.' : 'Score recorded and standings updated.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not record score.')
     } finally {
@@ -319,27 +419,12 @@ export function RallyRunnerPage() {
                 ) : null}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="label" htmlFor="rally-mode">Format</label>
-                  <select id="rally-mode" className="input" value={mode} onChange={(e) => setMode(e.target.value as RallyMode)}>
-                    <option value="fair_rotation">Fair rotation</option>
+                  <select id="rally-mode" className="input min-h-12" value={mode} onChange={(e) => setMode(e.target.value as RallyMode)}>
+                    <option value="fair_rotation">Random Rotation</option>
                     <option value="king_of_the_court">King of the Court</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="label" htmlFor="rally-team-size">Play type</label>
-                  <select id="rally-team-size" className="input" value={teamSize} onChange={(e) => setTeamSize(Number(e.target.value) as 1 | 2)}>
-                    <option value={2}>Doubles</option>
-                    <option value={1}>Singles</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="label" htmlFor="rally-target">Points to win</label>
-                  <select id="rally-target" className="input" value={target} onChange={(e) => setTarget(Number(e.target.value) as RallyScoringTarget)}>
-                    <option value={11}>11 points</option>
-                    <option value={15}>15 points</option>
-                    <option value={21}>21 points</option>
                   </select>
                 </div>
                 {mode === 'king_of_the_court' ? (
@@ -350,13 +435,108 @@ export function RallyRunnerPage() {
                       type="number"
                       min={1}
                       max={20}
-                      className="input"
+                      className="input min-h-12"
                       value={kotcCap}
                       onChange={(e) => setKotcCap(Number(e.target.value))}
                     />
                   </div>
                 ) : null}
               </div>
+
+              <CourtSelectionControl
+                mode="rally"
+                label="Courts in use"
+                countLabel="Number of courts"
+                courts={snap.available_courts}
+                selectedCourtIds={selectedCourtIds}
+                courtCount={courtCount}
+                disabled={busy}
+                countTestId="rally-court-count-value"
+                handoffNote={
+                  !snap.session && reservedCourtNames.length > 0
+                    ? `Pre-filled from Open Play: ${reservedCourtNames.join(', ')}.`
+                    : null
+                }
+                onChange={({ selectedCourtIds: nextIds, courtCount: nextCount }) => {
+                  setSelectedCourtIds(nextIds)
+                  setCourtCount(nextCount)
+                }}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="label" htmlFor="rally-team-size">Play type</label>
+                  <select id="rally-team-size" className="input min-h-12" value={teamSize} onChange={(e) => setTeamSize(Number(e.target.value) as 1 | 2)}>
+                    <option value={2}>Doubles</option>
+                    <option value={1}>Singles</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="rally-scoring-mode">Scoring type</label>
+                  <select
+                    id="rally-scoring-mode"
+                    className="input min-h-12"
+                    value={scoringMode}
+                    onChange={(e) => setScoringMode(e.target.value as LiveScoringMode)}
+                  >
+                    <option value="side_out">Side-out</option>
+                    <option value="rally">Rally</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="rally-target">Points to win</label>
+                  <select
+                    id="rally-target"
+                    className="input min-h-12"
+                    value={targetChoice}
+                    onChange={(e) => {
+                      const next = e.target.value as TargetChoice
+                      setTargetChoice(next)
+                      setTargetError(null)
+                      if (next !== 'other') setCustomTarget(next)
+                    }}
+                  >
+                    <option value="11">11 points</option>
+                    <option value="15">15 points</option>
+                    <option value="21">21 points</option>
+                    <option value="other">Other (custom)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="rally-win-by">Winning condition</label>
+                  <select
+                    id="rally-win-by"
+                    className="input min-h-12"
+                    value={winByTwo ? '2' : '1'}
+                    onChange={(e) => setWinByTwo(e.target.value === '2')}
+                  >
+                    <option value="2">Win by 2</option>
+                    <option value="1">Win by 1</option>
+                  </select>
+                </div>
+              </div>
+
+              {targetChoice === 'other' ? (
+                <div className="max-w-xs space-y-1">
+                  <label className="label" htmlFor="rally-custom-target">
+                    Custom points ({RALLY_MIN_TARGET_POINTS}–{RALLY_MAX_TARGET_POINTS})
+                  </label>
+                  <input
+                    id="rally-custom-target"
+                    type="number"
+                    min={RALLY_MIN_TARGET_POINTS}
+                    max={RALLY_MAX_TARGET_POINTS}
+                    inputMode="numeric"
+                    className="input min-h-12 tabular-nums"
+                    value={customTarget}
+                    onChange={(e) => {
+                      setCustomTarget(e.target.value)
+                      setTargetError(null)
+                    }}
+                  />
+                  {targetError ? <p role="alert" className="text-caption font-semibold text-danger">{targetError}</p> : null}
+                </div>
+              ) : null}
 
               <div className="flex flex-wrap gap-4">
                 <label className="flex min-h-12 cursor-pointer items-center gap-2 text-body font-medium text-ink">
@@ -368,28 +548,6 @@ export function RallyRunnerPage() {
                   Count games for season rating
                 </label>
               </div>
-
-              {snap.available_courts.length > 0 ? (
-                <div className="space-y-1.5">
-                  <p className="label">Courts in use</p>
-                  <div className="flex flex-wrap gap-2">
-                    {snap.available_courts.map((c) => {
-                      const checked = selectedCourtIds.includes(c.id)
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          aria-pressed={checked}
-                          onClick={() => setSelectedCourtIds((curr) => checked ? curr.filter((id) => id !== c.id) : [...curr, c.id])}
-                          className={`control-feedback min-h-12 rounded-xl border px-3 text-body font-semibold ${checked ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700' : 'border-field bg-white text-ink'}`}
-                        >
-                          {c.name}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              ) : null}
 
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={busy} onClick={() => void saveConfig()} className="btn-primary min-h-12">
@@ -435,15 +593,17 @@ export function RallyRunnerPage() {
                       {playingMatches.map((m) => {
                         const s = scores[m.id] ?? { a: '', b: '' }
                         const liveActive = Boolean(m.live_started_at)
-                        const liveMode = m.live_scoring_mode ?? 'side_out'
-                        const showServerNum = liveMode === 'side_out' && snap.session!.team_size === 2
+                        const rules = resolveMatchRules(m, snap.session)
+                        const showServerNum = rules.scoringMode === 'side_out' && rules.teamSize === 2
                         const serverNum = m.live_server_number ?? 2
                         const serveSide = m.live_serving_side ?? 'a'
+                        const confirmThis = earlyConfirm?.matchId === m.id ? earlyConfirm : null
                         return (
                           <article key={m.id} className="card p-4 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="pill pill-ok">{m.court_name}</span>
+                                <span className="pill pill-muted">{formatRallyRuleSummary(rules)}</span>
                                 {liveActive ? (
                                   <span className="pill pill-brand inline-flex items-center gap-1">
                                     <Radio size={12} aria-hidden /> Live
@@ -499,7 +659,10 @@ export function RallyRunnerPage() {
                                     max={99}
                                     className="input w-20 text-center font-bold tabular-nums"
                                     value={s.a}
-                                    onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, a: e.target.value } }))}
+                                    onChange={(e) => {
+                                      setScores((curr) => ({ ...curr, [m.id]: { ...s, a: e.target.value } }))
+                                      if (confirmThis) setEarlyConfirm(null)
+                                    }}
                                   />
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -511,11 +674,38 @@ export function RallyRunnerPage() {
                                     max={99}
                                     className="input w-20 text-center font-bold tabular-nums"
                                     value={s.b}
-                                    onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, b: e.target.value } }))}
+                                    onChange={(e) => {
+                                      setScores((curr) => ({ ...curr, [m.id]: { ...s, b: e.target.value } }))
+                                      if (confirmThis) setEarlyConfirm(null)
+                                    }}
                                   />
                                 </div>
                               </div>
                             )}
+
+                            {confirmThis ? (
+                              <div role="alert" className="notice notice-warn space-y-2">
+                                <p className="text-body font-semibold text-ink">{confirmThis.message}</p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void recordScore(m.id, true)}
+                                    className="btn-primary min-h-12 flex-1"
+                                  >
+                                    Save as Ended early
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setEarlyConfirm(null)}
+                                    className="btn-secondary min-h-12 flex-1"
+                                  >
+                                    Keep playing
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
 
                             <div className="flex flex-wrap gap-2">
                               <button
@@ -602,9 +792,10 @@ export function RallyRunnerPage() {
                     <ul className="divide-y divide-line">
                       {completedMatches.map((m) => (
                         <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-body">
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex flex-wrap items-center gap-1.5">
                             <span className="font-semibold text-ink">{m.court_name}:</span>{' '}
-                            {teamLabel(m.team_a_player_ids, playerMap)} vs {teamLabel(m.team_b_player_ids, playerMap)}
+                            <span>{teamLabel(m.team_a_player_ids, playerMap)} vs {teamLabel(m.team_b_player_ids, playerMap)}</span>
+                            {m.ended_early ? <span className="pill pill-warn">Ended early</span> : null}
                           </div>
                           <span className="font-bold tabular-nums text-ink">{m.score_a}–{m.score_b}</span>
                         </li>

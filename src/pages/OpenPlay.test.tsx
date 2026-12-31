@@ -267,4 +267,45 @@ describe('OpenPlayManage role boundaries and share-link form', () => {
     expect(screen.getByRole('button', { name: 'Publish session' })).toBeInTheDocument()
     expect(api.listManageOpenPlays).toHaveBeenCalledTimes(1)
   })
+
+  it('syncs the − / + court stepper with Open floor and court checkboxes', async () => {
+    const user = userEvent.setup()
+    render(<MemoryRouter><OpenPlayManage role="admin" /></MemoryRouter>)
+    await waitFor(() => expect(api.listCourts).toHaveBeenCalledTimes(1))
+
+    await user.click(screen.getByRole('button', { name: /New session/i }))
+    const openFloor = screen.getByRole('checkbox', { name: /Open floor/i })
+    const courtA = screen.getByRole('checkbox', { name: 'Court A' })
+    const courtB = screen.getByRole('checkbox', { name: 'Court B' })
+    const decreaseBtn = screen.getByRole('button', { name: 'Decrease number of courts' })
+    const increaseBtn = screen.getByRole('button', { name: 'Increase number of courts' })
+
+    // Switch to Open floor (0)
+    await user.click(openFloor)
+    expect(openFloor).toBeChecked()
+    expect(courtA).not.toBeChecked()
+    expect(courtB).not.toBeChecked()
+    expect(decreaseBtn).toBeDisabled()
+
+    // Step 0 -> 1 -> 2
+    await user.click(increaseBtn)
+    expect(openFloor).not.toBeChecked()
+    expect(courtA).toBeChecked()
+    expect(courtB).not.toBeChecked()
+
+    await user.click(increaseBtn)
+    expect(courtA).toBeChecked()
+    expect(courtB).toBeChecked()
+    expect(increaseBtn).toBeDisabled()
+
+    // Step 2 -> 1 -> 0 (returns to Open floor)
+    await user.click(decreaseBtn)
+    expect(courtA).toBeChecked()
+    expect(courtB).not.toBeChecked()
+
+    await user.click(decreaseBtn)
+    expect(openFloor).toBeChecked()
+    expect(courtA).not.toBeChecked()
+    expect(decreaseBtn).toBeDisabled()
+  })
 })

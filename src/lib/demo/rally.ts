@@ -9,7 +9,15 @@ import type {
   RallySnapshot,
   StartRallyLiveInput,
 } from '../../types'
-import { computePointRatio, pointRatioSortKey } from '../../types'
+import {
+  RALLY_MAX_COURT_COUNT,
+  RALLY_MAX_TARGET_POINTS,
+  RALLY_MIN_TARGET_POINTS,
+  computePointRatio,
+  pointRatioSortKey,
+} from '../../types'
+import { openPlayCourtIds } from '../openPlay'
+import { evaluateRallyScore } from '../rallyRules'
 import { activeClubBySlug } from './access'
 import { tidyName } from './account'
 import { todayISO, uid } from './common'
@@ -136,18 +144,29 @@ function applyMatchScoreAndRatings(
   m: DemoRallyMatch,
   scoreA: number,
   scoreB: number,
+  endedEarly = false,
 ) {
   const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
   if (!rs) return
-  if (!Number.isFinite(scoreA) || !Number.isFinite(scoreB) || scoreA < 0 || scoreB < 0 || scoreA > 99 || scoreB > 99) {
-    throw new Error('Scores must be between 0 and 99')
+  const target = m.target_points ?? rs.scoring_target ?? 11
+  const winByTwo = m.live_win_by_two ?? rs.win_by_two ?? true
+  const check = evaluateRallyScore(scoreA, scoreB, target, winByTwo)
+  if (check.status === 'invalid' || check.status === 'tie') {
+    throw new Error(check.message ?? 'Invalid score')
   }
-  if (scoreA === scoreB) throw new Error('Games cannot end in a tie')
+  let markedEndedEarly = false
+  if (check.status === 'below_target' || check.status === 'needs_margin') {
+    if (!endedEarly) {
+      throw new Error(check.message ?? 'Score does not meet winning condition yet')
+    }
+    markedEndedEarly = true
+  }
   const wasPlaying = m.status === 'playing'
   m.status = 'completed'
   m.score_a = Math.round(scoreA)
   m.score_b = Math.round(scoreB)
-  m.winner_side = scoreA > scoreB ? 'a' : 'b'
+  m.winner_side = check.winner!
+  m.ended_early = markedEndedEarly
   m.completed_at = todayISO()
   recomputeRallyStandings(db, rs.id)
 
@@ -203,6 +222,7 @@ function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallyS
     start_at: op.start_at,
     end_at: op.end_at,
     session,
+    open_play_court_ids: openPlayCourtIds(op),
     available_courts: courts,
     players,
     matches,
@@ -227,6 +247,19 @@ export const rallyOperations = {
     if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to run Rally for this session')
     }
+    const scoringTarget = Math.round(Number(config.scoring_target))
+    if (!Number.isFinite(scoringTarget) || scoringTarget < RALLY_MIN_TARGET_POINTS || scoringTarget > RALLY_MAX_TARGET_POINTS) {
+      throw new Error(`Points to win must be between ${RALLY_MIN_TARGET_POINTS} and ${RALLY_MAX_TARGET_POINTS}`)
+    }
+    const scoringMode: LiveScoringMode = config.scoring_mode ?? 'side_out'
+    if (scoringMode !== 'side_out' && scoringMode !== 'rally') {
+      throw new Error('Choose side-out or rally scoring')
+    }
+    const winByTwo = config.win_by_two ?? true
+    const courtCount = Math.round(Number(config.court_count ?? Math.max(1, config.court_ids.length || 1)))
+    if (!Number.isFinite(courtCount) || courtCount < 1 || courtCount > RALLY_MAX_COURT_COUNT) {
+      throw new Error(`Number of courts must be between 1 and ${RALLY_MAX_COURT_COUNT}`)
+    }
     db.rallySessions ??= []
     let rs = db.rallySessions.find((s) => s.open_play_id === op.id)
     if (!rs) {
@@ -236,9 +269,12 @@ export const rallyOperations = {
         open_play_id: op.id,
         mode: config.mode,
         team_size: config.team_size,
-        scoring_target: config.scoring_target,
+        scoring_mode: scoringMode,
+        scoring_target: scoringTarget,
+        win_by_two: winByTwo,
         kotc_streak_cap: config.kotc_streak_cap,
         skill_balanced: config.skill_balanced,
+        court_count: courtCount,
         court_ids: config.court_ids,
         status: 'live',
         counts_for_rating: config.counts_for_rating,
@@ -249,9 +285,12 @@ export const rallyOperations = {
     } else {
       rs.mode = config.mode
       rs.team_size = config.team_size
-      rs.scoring_target = config.scoring_target
+      rs.scoring_mode = scoringMode
+      rs.scoring_target = scoringTarget
+      rs.win_by_two = winByTwo
       rs.kotc_streak_cap = config.kotc_streak_cap
       rs.skill_balanced = config.skill_balanced
+      rs.court_count = courtCount
       rs.court_ids = config.court_ids
       rs.counts_for_rating = config.counts_for_rating
       if (rs.status === 'completed') rs.status = 'live'
@@ -319,6 +358,8 @@ export const rallyOperations = {
       if (!allIds.every((id) => sessionPlayerIds.has(id))) {
         throw new Error('All match players must belong to this Rally session')
       }
+      const matchMode: LiveScoringMode = rs.scoring_mode ?? 'side_out'
+      const matchWinByTwo = rs.win_by_two ?? true
       db.rallyMatches.push({
         id: uid('rm'),
         rally_session_id: rs.id,
@@ -333,23 +374,26 @@ export const rallyOperations = {
         winner_side: null,
         started_at: todayISO(),
         completed_at: null,
-        live_scoring_mode: 'side_out',
-        live_win_by_two: true,
+        live_scoring_mode: matchMode,
+        live_win_by_two: matchWinByTwo,
         live_score_a: 0,
         live_score_b: 0,
         live_serving_side: 'a',
-        live_server_number: rs.team_size === 2 ? 2 : 1,
+        live_server_number: matchMode === 'side_out' && rs.team_size === 2 ? 2 : 1,
         live_history: [],
         live_history_count: 0,
         live_started_at: null,
         live_updated_at: null,
+        target_points: rs.scoring_target,
+        team_size: rs.team_size,
+        ended_early: false,
       })
     }
     save(db)
     return buildPayload(db, op.id, false)!
   },
 
-  recordRallyScore(matchId: string, scoreA: number, scoreB: number): RallySnapshot {
+  recordRallyScore(matchId: string, scoreA: number, scoreB: number, endedEarly = false): RallySnapshot {
     const db = load()
     const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
     if (!m) throw new Error('Match not found')
@@ -361,7 +405,7 @@ export const rallyOperations = {
     if (m.status === 'voided') {
       throw new Error('Cannot score a voided match')
     }
-    applyMatchScoreAndRatings(db, m, scoreA, scoreB)
+    applyMatchScoreAndRatings(db, m, scoreA, scoreB, endedEarly)
     save(db)
     return buildPayload(db, op.id, false)!
   },
@@ -381,7 +425,7 @@ export const rallyOperations = {
     if (m.live_started_at && (Number(m.live_score_a ?? 0) > 0 || Number(m.live_score_b ?? 0) > 0)) {
       throw new Error('This game already has a live score. Reset it first to start again.')
     }
-    const mode: LiveScoringMode = input.scoring_mode ?? 'side_out'
+    const mode: LiveScoringMode = input.scoring_mode ?? m.live_scoring_mode ?? rs.scoring_mode ?? 'side_out'
     if (mode !== 'rally' && mode !== 'side_out') {
       throw new Error('Choose rally or side-out scoring')
     }
@@ -389,13 +433,14 @@ export const rallyOperations = {
     if (serve !== 'a' && serve !== 'b') {
       throw new Error('Choose Team A or Team B to serve first')
     }
+    const matchTeamSize = m.team_size ?? rs.team_size
     const now = todayISO()
     m.live_scoring_mode = mode
-    m.live_win_by_two = input.win_by_two ?? true
+    m.live_win_by_two = input.win_by_two ?? m.live_win_by_two ?? rs.win_by_two ?? true
     m.live_score_a = 0
     m.live_score_b = 0
     m.live_serving_side = serve
-    m.live_server_number = mode === 'side_out' && rs.team_size === 2 ? 2 : 1
+    m.live_server_number = mode === 'side_out' && matchTeamSize === 2 ? 2 : 1
     m.live_history = []
     m.live_started_at = now
     m.live_updated_at = now
@@ -427,6 +472,7 @@ export const rallyOperations = {
     const history = (m.live_history ?? []).slice()
     const snapshot = { a, b, serving_side: serve, server_number: server }
 
+    const matchTeamSize = m.team_size ?? rs.team_size
     if (action === 'rally_a') {
       if (mode === 'rally') {
         a += 1
@@ -434,7 +480,7 @@ export const rallyOperations = {
         server = 1
       } else if (serve === 'a') {
         a += 1
-      } else if (rs.team_size === 2 && server === 1) {
+      } else if (matchTeamSize === 2 && server === 1) {
         server = 2
       } else {
         serve = 'a'
@@ -447,7 +493,7 @@ export const rallyOperations = {
         server = 1
       } else if (serve === 'b') {
         b += 1
-      } else if (rs.team_size === 2 && server === 1) {
+      } else if (matchTeamSize === 2 && server === 1) {
         server = 2
       } else {
         serve = 'b'
@@ -458,7 +504,7 @@ export const rallyOperations = {
     } else if (action === 'point_b') {
       b += 1
     } else if (action === 'switch_serve') {
-      if (mode === 'side_out' && rs.team_size === 2) {
+      if (mode === 'side_out' && matchTeamSize === 2) {
         if (serve === 'a' && server === 1) server = 2
         else if (serve === 'a' && server === 2) { serve = 'b'; server = 1 }
         else if (serve === 'b' && server === 1) server = 2
@@ -523,16 +569,17 @@ export const rallyOperations = {
     if (m.status !== 'playing') {
       throw new Error('Only an active game can reset live scoring')
     }
+    const matchTeamSize = m.team_size ?? rs.team_size
     m.live_score_a = 0
     m.live_score_b = 0
-    m.live_server_number = (m.live_scoring_mode ?? 'side_out') === 'side_out' && rs.team_size === 2 ? 2 : 1
+    m.live_server_number = (m.live_scoring_mode ?? 'side_out') === 'side_out' && matchTeamSize === 2 ? 2 : 1
     m.live_history = []
     m.live_updated_at = todayISO()
     save(db)
     return buildPayload(db, op.id, false)!
   },
 
-  finalizeRallyLiveMatch(matchId: string): RallySnapshot {
+  finalizeRallyLiveMatch(matchId: string, endedEarly = false): RallySnapshot {
     const db = load()
     const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
     if (!m) throw new Error('Match not found')
@@ -547,7 +594,7 @@ export const rallyOperations = {
     const sa = Number(m.live_score_a ?? 0)
     const sb = Number(m.live_score_b ?? 0)
     if (sa === sb) throw new Error('Games cannot end in a tie')
-    applyMatchScoreAndRatings(db, m, sa, sb)
+    applyMatchScoreAndRatings(db, m, sa, sb, endedEarly)
     save(db)
     return buildPayload(db, op.id, false)!
   },

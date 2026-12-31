@@ -238,7 +238,7 @@ $$;
 
 create or replace function private.normalize_place_name(p_name text)
 returns text
-language sql immutable set search_path = ''
+language sql immutable security definer set search_path = ''
 as $$
   select btrim(regexp_replace(lower(coalesce(p_name, '')), '[^a-z0-9]+', ' ', 'g'));
 $$;
@@ -290,7 +290,7 @@ as $$
   join public.members m on m.id = b.member_id
   left join public.courts c on c.id = b.court_id
   where m.user_id = p_user_id
-    and b.status in ('confirmed', 'paid')
+    and b.status = 'confirmed'::public.booking_status
     and coalesce(c.venue_id, b.venue_id) = p_venue_id
     and b.start_at <= p_start_at
     and b.end_at >= p_end_at
@@ -312,7 +312,7 @@ as $$
     join public.members m on m.id = b.member_id
     left join public.courts c on c.id = b.court_id
     where m.user_id = p_user_id
-      and b.status in ('confirmed', 'paid')
+      and b.status = 'confirmed'::public.booking_status
       and coalesce(c.venue_id, b.venue_id) = p_venue_id
       and timezone('Asia/Manila', b.start_at)::date = timezone('Asia/Manila', p_start_at)::date
   );
@@ -617,7 +617,7 @@ begin
       join public.members m on m.id = b.member_id
       left join public.courts c on c.id = b.court_id
       where m.user_id = v_user
-        and b.status in ('confirmed', 'paid')
+        and b.status = 'confirmed'::public.booking_status
         and coalesce(c.venue_id, b.venue_id) = v.id
         and (
           (v_has_range and b.start_at <= p_start_at and b.end_at >= p_end_at)
@@ -671,6 +671,8 @@ declare
   v_covering_booking uuid;
   v_approval_status text;
   v_matched_place text;
+  v_local_start timestamp;
+  v_dur_hours smallint;
   v_row public.open_plays;
 begin
   if private.is_platform_superadmin() then
@@ -785,8 +787,7 @@ begin
         notes = v_notes,
         waitlist_offer_minutes = v_offer_mins,
         signup_deadline = v_deadline,
-        is_published = v_published,
-        updated_at = now()
+        is_published = v_published
     where id = v_id
     returning * into v_row;
     return to_jsonb(v_row);
@@ -798,8 +799,21 @@ begin
   end if;
 
   if v_repeat > 1 then
-    insert into public.open_play_series (club_id, host_user_id, title, session_count)
-    values (null, v_user, v_title, v_repeat)
+    v_local_start := v_start at time zone 'Asia/Manila';
+    v_dur_hours := greatest(1, least(12, round(extract(epoch from (v_end - v_start)) / 3600.0)::integer))::smallint;
+    insert into public.open_play_series (
+      club_id, host_user_id, title, weekday, start_hour, duration_hours,
+      capacity, fee, platform_fee_php, notes, is_published, session_count, created_by
+    )
+    values (
+      null, v_user, v_title,
+      extract(dow from v_local_start)::smallint,
+      extract(hour from v_local_start)::smallint,
+      v_dur_hours,
+      v_cap, least(v_fee, 100000), 0,
+      case when v_notes is not null then nullif(btrim(left(v_notes, 300)), '') else null end,
+      v_published, v_repeat::smallint, v_user
+    )
     returning id into v_series_id;
   end if;
 
@@ -1014,8 +1028,7 @@ begin
   set hidden_by_platform = coalesce(p_hidden, false),
       hidden_reason = case when coalesce(p_hidden, false) then v_reason else null end,
       hidden_at = case when coalesce(p_hidden, false) then now() else null end,
-      hidden_by = case when coalesce(p_hidden, false) then auth.uid() else null end,
-      updated_at = now()
+      hidden_by = case when coalesce(p_hidden, false) then auth.uid() else null end
   where id = p_open_play_id
   returning * into v_row;
   if not found then
@@ -1234,21 +1247,28 @@ begin
     order by case when r.status in ('holding', 'awaiting_confirmation', 'confirmed', 'waitlisted', 'offered') then 0 else 1 end, r.created_at desc
     limit 1;
 
-    select coalesce(jsonb_agg(
-      jsonb_build_object(
-        'id', pm.id,
-        'label', pm.label,
-        'account_name', pm.account_name,
-        'account_number', pm.account_number,
-        'qr_url', case when pm.qr_bytes is not null then 'data:' || coalesce(pm.qr_content_type, 'image/png') || ';base64,' || encode(pm.qr_bytes, 'base64') else null end
-      )
-      order by pm.created_at asc
-    ), '[]'::jsonb)
-    into v_payment_methods
-    from public.player_payment_methods pm
-    where pm.id = any(v_op.host_payment_method_ids)
-      and pm.user_id = v_op.host_user_id
-      and pm.is_active;
+    if v_can_manage
+       or (
+         v_my_reg is not null
+         and (v_my_reg ->> 'status') in ('holding', 'offered')
+         and coalesce(v_op.fee, 0) > 0
+       ) then
+      select coalesce(jsonb_agg(
+        jsonb_build_object(
+          'id', pm.id,
+          'label', pm.label,
+          'account_name', pm.account_name,
+          'account_number', pm.account_number,
+          'qr_url', case when pm.qr_bytes is not null then 'data:' || coalesce(pm.qr_content_type, 'image/png') || ';base64,' || encode(pm.qr_bytes, 'base64') else null end
+        )
+        order by pm.created_at asc
+      ), '[]'::jsonb)
+      into v_payment_methods
+      from public.player_payment_methods pm
+      where pm.id = any(v_op.host_payment_method_ids)
+        and pm.user_id = v_op.host_user_id
+        and pm.is_active;
+    end if;
   end if;
 
   if v_can_manage then
@@ -1281,11 +1301,41 @@ begin
   return jsonb_build_object(
     'club', jsonb_build_object('id', '', 'slug', '', 'name', 'Community Open Play', 'logo_url', null),
     'venue', v_venue,
-    'session', to_jsonb(v_op) || jsonb_build_object(
-      'is_player_hosted', true,
-      'host_display_name', coalesce(v_host_name, 'Community host'),
+    'session', jsonb_build_object(
+      'id', v_op.id,
+      'club_id', v_op.club_id,
+      'venue_id', v_op.venue_id,
+      'hosted_venue_id', v_op.hosted_venue_id,
+      'venue_approval_status', v_op.venue_approval_status,
+      'venue_approval_reason', v_op.venue_approval_reason,
+      'custom_place_name', v_op.custom_place_name,
+      'custom_place_address', v_op.custom_place_address,
+      'custom_place_city', v_op.custom_place_city,
+      'custom_place_lat', v_op.custom_place_lat,
+      'custom_place_lng', v_op.custom_place_lng,
+      'title', v_op.title,
+      'start_at', v_op.start_at,
+      'end_at', v_op.end_at,
+      'capacity', v_op.capacity,
+      'fee', v_op.fee,
       'platform_fee_php', 0,
       'total_fee', greatest(0, coalesce(v_op.fee, 0)),
+      'skill_level', v_op.skill_level,
+      'skill_levels', v_op.skill_levels,
+      'skill_level_other', v_op.skill_level_other,
+      'status', v_op.status,
+      'notes', v_op.notes,
+      'is_published', v_op.is_published,
+      'signup_deadline', v_op.signup_deadline,
+      'eligibility', v_op.eligibility,
+      'waitlist_offer_minutes', v_op.waitlist_offer_minutes,
+      'series_id', v_op.series_id,
+      'accepts_cash', v_op.accepts_cash,
+      'hidden_by_platform', v_op.hidden_by_platform,
+      'hidden_reason', v_op.hidden_reason,
+      'created_at', v_op.created_at,
+      'is_player_hosted', true,
+      'host_display_name', coalesce(v_host_name, 'Community host'),
       'confirmed_seats', v_confirmed,
       'occupied_seats', v_occupied,
       'seats_taken', v_occupied,
@@ -1298,7 +1348,10 @@ begin
         )
       ),
       'registrations', v_regs
-    ),
+    ) || case
+      when v_can_manage then jsonb_build_object('host_payment_method_ids', to_jsonb(v_op.host_payment_method_ids))
+      else '{}'::jsonb
+    end,
     'my_registration', v_my_reg,
     'payment_methods', v_payment_methods,
     'roster', v_roster,
@@ -1457,8 +1510,7 @@ begin
       venue_approval_reason = v_reason,
       venue_approval_decided_at = now(),
       venue_approval_decided_by = v_user,
-      venue_approved_by_booking_id = case when v_next_status = 'declined' then null else op.venue_approved_by_booking_id end,
-      updated_at = now()
+      venue_approved_by_booking_id = case when v_next_status = 'declined' then null else op.venue_approved_by_booking_id end
   where op.id = v_op.id
      or (
        coalesce(p_apply_to_series, false)
@@ -1482,6 +1534,507 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- 7d. Live-mode parity for club_id IS NULL
+-- ---------------------------------------------------------------------------
+
+create or replace function private.open_play_public_roster_json(
+  p_open_play_id uuid,
+  p_limit integer default 64
+)
+returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  with combined as (
+    select
+      r.id as row_id,
+      r.member_id,
+      r.user_id,
+      r.guest_name,
+      coalesce(r.confirmed_at, r.created_at) as joined_at
+    from public.open_play_registrations r
+    where r.open_play_id = p_open_play_id
+      and r.status = 'confirmed'
+
+    union all
+
+    select
+      su.id as row_id,
+      su.member_id,
+      null::uuid as user_id,
+      null::text as guest_name,
+      su.created_at as joined_at
+    from public.open_play_signups su
+    where su.open_play_id = p_open_play_id
+      and su.status = 'joined'::public.open_play_signup_status
+      and not exists (
+        select 1
+        from public.open_play_registrations r2
+        where r2.open_play_id = p_open_play_id
+          and r2.member_id = su.member_id
+          and r2.status = 'confirmed'
+      )
+  ),
+  ordered as (
+    select
+      c.row_id,
+      c.joined_at,
+      private.public_roster_display_name(
+        coalesce(m.full_name, p.full_name, c.guest_name),
+        p.nickname,
+        p.open_play_roster_visibility
+      ) as display_name,
+      case
+        when coalesce(p.open_play_roster_visibility, 'display_name') = 'hidden' then null
+        else p.photo_path
+      end as photo_path,
+      (coalesce(p.open_play_roster_visibility, 'display_name') = 'hidden') as is_anonymous
+    from combined c
+    left join public.members m on m.id = c.member_id
+    left join public.profiles p on p.id = coalesce(c.user_id, m.user_id)
+    order by c.joined_at asc, c.row_id asc
+    limit greatest(1, least(coalesce(p_limit, 64), 64))
+  )
+  select coalesce((
+    select jsonb_agg(
+      jsonb_build_object(
+        'id', o.row_id,
+        'display_name', o.display_name,
+        'photo_path', o.photo_path,
+        'is_anonymous', o.is_anonymous,
+        'joined_at', o.joined_at
+      )
+      order by o.joined_at asc, o.row_id asc
+    )
+    from ordered o
+  ), '[]'::jsonb);
+$$;
+
+create or replace function private.rally_sync_players_internal(p_rally_session_id uuid, p_open_play_id uuid)
+returns integer
+language plpgsql volatile security definer set search_path = ''
+as $$
+declare
+  v_added integer := 0;
+  v_club uuid;
+  v_season text := private.current_season_key(now());
+begin
+  select rs.club_id into v_club from public.open_play_rally_sessions rs where rs.id = p_rally_session_id;
+
+  with inserted as (
+    insert into public.open_play_rally_players (
+      club_id, rally_session_id, registration_id, member_id, user_id,
+      display_name, public_display_name, photo_path, skill_rating, is_active
+    )
+    select
+      r.club_id,
+      p_rally_session_id,
+      r.id,
+      r.member_id,
+      coalesce(r.user_id, m.user_id),
+      coalesce(m.full_name, p.full_name, r.guest_name, 'Walk-in guest'),
+      private.public_roster_display_name(
+        coalesce(m.full_name, p.full_name, r.guest_name),
+        p.nickname,
+        p.open_play_roster_visibility
+      ),
+      case when coalesce(p.open_play_roster_visibility, 'display_name') = 'hidden' then null else p.photo_path end,
+      coalesce(sr.rating, 1200),
+      true
+    from public.open_play_registrations r
+    left join public.members m on m.club_id = r.club_id and m.id = r.member_id
+    left join public.profiles p on p.id = coalesce(r.user_id, m.user_id)
+    left join public.player_season_ratings sr on sr.user_id = coalesce(r.user_id, m.user_id) and sr.season_key = v_season
+    where r.club_id is not distinct from v_club
+      and r.open_play_id = p_open_play_id
+      and r.status = 'confirmed'
+      and not exists (
+        select 1 from public.open_play_rally_players rp
+        where rp.rally_session_id = p_rally_session_id and rp.registration_id = r.id
+      )
+    returning id
+  )
+  select count(*)::integer into v_added from inserted;
+
+  return v_added;
+end;
+$$;
+
+create or replace function private.rally_payload(p_open_play_id uuid, p_public boolean default false)
+returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_op public.open_plays;
+  v_club jsonb;
+  v_rs public.open_play_rally_sessions;
+  v_courts jsonb := '[]'::jsonb;
+  v_open_play_court_ids uuid[] := array[]::uuid[];
+  v_players jsonb;
+  v_matches jsonb;
+begin
+  select * into v_op from public.open_plays op where op.id = p_open_play_id;
+  if not found then
+    return null;
+  end if;
+
+  if v_op.club_id is not null then
+    select jsonb_build_object('id', c.id, 'slug', c.slug, 'name', c.name)
+    into v_club from public.clubs c where c.id = v_op.club_id;
+  else
+    v_club := jsonb_build_object('id', '', 'slug', '', 'name', 'Community Open Play');
+  end if;
+
+  select * into v_rs from public.open_play_rally_sessions rs where rs.open_play_id = v_op.id;
+
+  if v_op.club_id is not null then
+    if to_regclass('public.open_play_courts') is not null then
+      execute
+        'select coalesce(array_agg(opc.court_id order by opc.position asc, opc.created_at asc), array[]::uuid[])
+         from public.open_play_courts opc
+         where opc.open_play_id = $1 and opc.club_id = $2'
+        into v_open_play_court_ids
+        using v_op.id, v_op.club_id;
+    end if;
+    if coalesce(array_length(v_open_play_court_ids, 1), 0) = 0 and v_op.court_id is not null then
+      v_open_play_court_ids := array[v_op.court_id];
+    end if;
+
+    select coalesce((
+      select jsonb_agg(jsonb_build_object('id', ct.id, 'name', ct.name, 'status', ct.status::text) order by ct.name asc)
+      from public.courts ct
+      where ct.club_id = v_op.club_id
+        and (v_op.venue_id is null or ct.venue_id = v_op.venue_id)
+        and ct.status <> 'maintenance'::public.court_status
+    ), '[]'::jsonb) into v_courts;
+  end if;
+
+  if v_rs.id is null then
+    return jsonb_build_object(
+      'club', v_club,
+      'open_play_id', v_op.id,
+      'open_play_title', v_op.title,
+      'start_at', v_op.start_at,
+      'end_at', v_op.end_at,
+      'session', null,
+      'open_play_court_ids', to_jsonb(v_open_play_court_ids),
+      'available_courts', v_courts,
+      'players', '[]'::jsonb,
+      'matches', '[]'::jsonb
+    );
+  end if;
+
+  select coalesce((
+    select jsonb_agg(
+      jsonb_build_object(
+        'id', rp.id,
+        'rally_session_id', rp.rally_session_id,
+        'registration_id', case when p_public then null else rp.registration_id end,
+        'member_id', case when p_public then null else rp.member_id end,
+        'user_id', case when p_public then null else rp.user_id end,
+        'display_name', case when p_public then rp.public_display_name else rp.display_name end,
+        'public_display_name', rp.public_display_name,
+        'photo_path', rp.photo_path,
+        'skill_rating', case when p_public then null else rp.skill_rating end,
+        'is_active', rp.is_active,
+        'games_played', rp.games_played,
+        'wins', rp.wins,
+        'losses', rp.losses,
+        'points_for', rp.points_for,
+        'points_against', rp.points_against,
+        'score_diff', rp.points_for - rp.points_against,
+        'point_ratio', private.point_ratio_value(rp.points_for, rp.points_against),
+        'win_streak', rp.win_streak,
+        'last_played_round', rp.last_played_round
+      )
+      order by
+        rp.wins desc,
+        (rp.points_for - rp.points_against) desc,
+        private.point_ratio_sort_key(rp.points_for, rp.points_against) desc,
+        rp.points_for desc,
+        rp.games_played asc,
+        rp.display_name asc
+    )
+    from public.open_play_rally_players rp
+    where rp.rally_session_id = v_rs.id
+  ), '[]'::jsonb) into v_players;
+
+  select coalesce((
+    select jsonb_agg(
+      jsonb_build_object(
+        'id', m.id,
+        'rally_session_id', m.rally_session_id,
+        'round_number', m.round_number,
+        'court_id', m.court_id,
+        'court_name', m.court_name,
+        'status', m.status,
+        'team_a_player_ids', to_jsonb(m.team_a_player_ids),
+        'team_b_player_ids', to_jsonb(m.team_b_player_ids),
+        'score_a', m.score_a,
+        'score_b', m.score_b,
+        'winner_side', m.winner_side,
+        'started_at', m.started_at,
+        'completed_at', m.completed_at,
+        'live_scoring_mode', m.live_scoring_mode,
+        'live_win_by_two', m.live_win_by_two,
+        'live_score_a', m.live_score_a,
+        'live_score_b', m.live_score_b,
+        'live_serving_side', m.live_serving_side,
+        'live_server_number', m.live_server_number,
+        'live_history_count', jsonb_array_length(coalesce(m.live_history, '[]'::jsonb)),
+        'live_started_at', m.live_started_at,
+        'live_updated_at', m.live_updated_at,
+        'target_points', m.target_points,
+        'team_size', m.team_size,
+        'ended_early', m.ended_early
+      )
+      order by case when m.status = 'playing' then 0 else 1 end, m.started_at desc, m.id desc
+    )
+    from public.open_play_rally_matches m
+    where m.rally_session_id = v_rs.id
+      and (not p_public or m.status <> 'voided')
+  ), '[]'::jsonb) into v_matches;
+
+  return jsonb_build_object(
+    'club', v_club,
+    'open_play_id', v_op.id,
+    'open_play_title', v_op.title,
+    'start_at', v_op.start_at,
+    'end_at', v_op.end_at,
+    'session', jsonb_build_object(
+      'id', v_rs.id,
+      'club_id', v_rs.club_id,
+      'open_play_id', v_rs.open_play_id,
+      'mode', v_rs.mode,
+      'team_size', v_rs.team_size,
+      'scoring_mode', v_rs.scoring_mode,
+      'scoring_target', v_rs.scoring_target,
+      'win_by_two', v_rs.win_by_two,
+      'kotc_streak_cap', v_rs.kotc_streak_cap,
+      'skill_balanced', v_rs.skill_balanced,
+      'court_count', v_rs.court_count,
+      'court_ids', to_jsonb(v_rs.court_ids),
+      'status', v_rs.status,
+      'counts_for_rating', v_rs.counts_for_rating,
+      'started_at', v_rs.started_at,
+      'ended_at', v_rs.ended_at
+    ),
+    'open_play_court_ids', to_jsonb(v_open_play_court_ids),
+    'available_courts', v_courts,
+    'players', v_players,
+    'matches', v_matches
+  );
+end;
+$$;
+
+create or replace function public.list_public_open_plays(
+  p_city text default null,
+  p_skill_level text default null,
+  p_date_from date default null,
+  p_date_to date default null,
+  p_max_fee numeric default null,
+  p_open_only boolean default false,
+  p_club_slug text default null,
+  p_limit integer default 60
+)
+returns jsonb
+language sql stable security definer set search_path = ''
+as $function$
+  with params as (
+    select
+      nullif(lower(btrim(coalesce(p_city, ''))), '') as city_filter,
+      nullif(lower(btrim(coalesce(p_skill_level, ''))), '') as skill_filter,
+      p_date_from as date_from,
+      p_date_to as date_to,
+      case when p_max_fee is not null and p_max_fee >= 0 then p_max_fee else null end as max_fee,
+      coalesce(p_open_only, false) as open_only,
+      nullif(lower(btrim(coalesce(p_club_slug, ''))), '') as club_slug,
+      greatest(1, least(coalesce(p_limit, 60), 120)) as row_limit
+  ),
+  candidates as (
+    select
+      op,
+      c.id as club_id,
+      c.slug as club_slug,
+      c.name as club_name,
+      cl.path as club_logo_path,
+      v.id as venue_row_id,
+      v.name as venue_name,
+      v.address as venue_address,
+      hv.id as hosted_venue_row_id,
+      hv.name as hosted_venue_name,
+      hv.address as hosted_venue_address,
+      hv.latitude as hosted_venue_latitude,
+      hv.longitude as hosted_venue_longitude,
+      coalesce(v.city, a.city, hv.city, op.custom_place_city) as resolved_city,
+      v.latitude as venue_latitude,
+      v.longitude as venue_longitude,
+      ct.id as court_row_id,
+      ct.name as court_name,
+      private.public_roster_display_name(hp.full_name, hp.nickname, 'display_name') as host_display_name,
+      private.open_play_confirmed_count(op.id) as confirmed_count,
+      private.open_play_occupied_count(op.id) as occupied_count,
+      (select count(*)::integer
+       from public.open_play_registrations r
+       where r.open_play_id = op.id and r.status = 'waitlisted') as waitlist_count,
+      (coalesce(op.fee, 0) + case when op.host_user_id is not null then 0 else coalesce(op.platform_fee_php, 0) end) as total_fee,
+      (op.is_published
+        and op.status in ('open'::public.open_play_status, 'full'::public.open_play_status)
+        and now() < op.start_at
+        and (op.signup_deadline is null or now() <= op.signup_deadline)) as signup_open
+    from public.open_plays op
+    left join public.clubs c on c.id = op.club_id and c.is_active
+    left join public.club_accounts a on a.club_id = c.id and a.status = 'active'
+    left join public.club_logos cl on cl.club_id = c.id
+    left join public.venues v on v.club_id = op.club_id and v.id = op.venue_id
+    left join public.venues hv on hv.id = op.hosted_venue_id
+    left join public.profiles hp on hp.id = op.host_user_id
+    left join public.courts ct on ct.club_id = op.club_id and ct.id = op.court_id
+    cross join params p
+    where op.is_published
+      and not op.hidden_by_platform
+      and (
+        (op.club_id is not null and c.id is not null and a.club_id is not null)
+        or (op.host_user_id is not null and (op.hosted_venue_id is null or op.venue_approval_status = 'approved'))
+      )
+      and op.status in ('open'::public.open_play_status, 'full'::public.open_play_status)
+      and op.end_at >= now()
+      and (p.city_filter is null or lower(btrim(coalesce(v.city, a.city, hv.city, op.custom_place_city, ''))) = p.city_filter)
+      and (
+        p.skill_filter is null
+        or (
+          p.skill_filter = 'all'
+          and coalesce(array_length(op.skill_levels, 1), 0) = 0
+          and op.skill_level = 'all'::public.skill_level
+        )
+        or (
+          p.skill_filter <> 'all'
+          and (
+            p.skill_filter = any(op.skill_levels)
+            or (coalesce(array_length(op.skill_levels, 1), 0) = 0 and lower(op.skill_level::text) = p.skill_filter)
+          )
+        )
+      )
+      and (p.date_from is null or (op.start_at at time zone 'Asia/Manila')::date >= p.date_from)
+      and (p.date_to is null or (op.start_at at time zone 'Asia/Manila')::date <= p.date_to)
+      and (p.max_fee is null or (coalesce(op.fee, 0) + case when op.host_user_id is not null then 0 else coalesce(op.platform_fee_php, 0) end) <= p.max_fee)
+      and (p.club_slug is null or (c.slug is not null and lower(c.slug) = p.club_slug))
+  ),
+  filtered as (
+    select cand.*
+    from candidates cand
+    cross join params p
+    where (not p.open_only or (cand.signup_open and cand.occupied_count < (cand.op).capacity))
+    order by (cand.op).start_at asc, (cand.op).id asc
+    limit (select row_limit from params)
+  )
+  select coalesce((
+    select jsonb_agg(
+      jsonb_build_object(
+        'club', case
+          when (f.op).club_id is not null then jsonb_build_object(
+            'id', f.club_id,
+            'slug', f.club_slug,
+            'name', f.club_name,
+            'logo_path', f.club_logo_path
+          )
+          else jsonb_build_object(
+            'id', '',
+            'slug', '',
+            'name', 'Community Open Play',
+            'logo_path', null
+          )
+        end,
+        'venue', case
+          when f.venue_row_id is not null then jsonb_build_object(
+            'id', f.venue_row_id,
+            'name', f.venue_name,
+            'address', f.venue_address,
+            'city', f.resolved_city,
+            'latitude', f.venue_latitude,
+            'longitude', f.venue_longitude
+          )
+          when f.hosted_venue_row_id is not null then jsonb_build_object(
+            'id', f.hosted_venue_row_id,
+            'name', f.hosted_venue_name,
+            'address', f.hosted_venue_address,
+            'city', f.resolved_city,
+            'latitude', f.hosted_venue_latitude,
+            'longitude', f.hosted_venue_longitude
+          )
+          when (f.op).custom_place_name is not null then jsonb_build_object(
+            'id', (f.op).id,
+            'name', (f.op).custom_place_name,
+            'address', (f.op).custom_place_address,
+            'city', f.resolved_city,
+            'latitude', (f.op).custom_place_lat,
+            'longitude', (f.op).custom_place_lng
+          )
+          when f.resolved_city is not null and f.club_id is not null then jsonb_build_object(
+            'id', f.club_id,
+            'name', f.club_name,
+            'address', null,
+            'city', f.resolved_city,
+            'latitude', null,
+            'longitude', null
+          )
+          else null
+        end,
+        'session', jsonb_build_object(
+          'id', (f.op).id,
+          'club_id', (f.op).club_id,
+          'club_slug', f.club_slug,
+          'venue_id', (f.op).venue_id,
+          'hosted_venue_id', (f.op).hosted_venue_id,
+          'venue_approval_status', (f.op).venue_approval_status,
+          'custom_place_name', (f.op).custom_place_name,
+          'custom_place_address', (f.op).custom_place_address,
+          'custom_place_city', (f.op).custom_place_city,
+          'accepts_cash', (f.op).accepts_cash,
+          'is_player_hosted', ((f.op).host_user_id is not null),
+          'host_display_name', case when (f.op).host_user_id is not null then coalesce(f.host_display_name, 'Community host') else null end,
+          'title', (f.op).title,
+          'court_id', (f.op).court_id,
+          'court_ids', to_jsonb(private.open_play_court_ids((f.op).id)),
+          'courts', private.open_play_courts_json((f.op).id),
+          'court', case
+            when f.court_row_id is not null then jsonb_build_object('id', f.court_row_id, 'name', f.court_name)
+            else null
+          end,
+          'start_at', (f.op).start_at,
+          'end_at', (f.op).end_at,
+          'capacity', (f.op).capacity,
+          'fee', (f.op).fee,
+          'platform_fee_php', case when (f.op).host_user_id is not null then 0 else (f.op).platform_fee_php end,
+          'total_fee', f.total_fee,
+          'skill_level', (f.op).skill_level,
+          'skill_levels', (f.op).skill_levels,
+          'skill_level_other', (f.op).skill_level_other,
+          'status', case
+            when (f.op).status = 'open'::public.open_play_status and f.occupied_count >= (f.op).capacity then 'full'
+            else (f.op).status::text
+          end,
+          'notes', (f.op).notes,
+          'is_published', (f.op).is_published,
+          'signup_deadline', (f.op).signup_deadline,
+          'eligibility', (f.op).eligibility,
+          'waitlist_offer_minutes', (f.op).waitlist_offer_minutes,
+          'signup_open', f.signup_open,
+          'confirmed_seats', f.confirmed_count,
+          'occupied_seats', f.occupied_count,
+          'seats_taken', f.occupied_count,
+          'spots_left', greatest((f.op).capacity - f.occupied_count, 0),
+          'waitlist_count', f.waitlist_count,
+          'created_at', (f.op).created_at
+        ),
+        'roster_preview', private.open_play_public_roster_json((f.op).id, 6)
+      )
+      order by (f.op).start_at asc, (f.op).id asc
+    )
+    from filtered f
+  ), '[]'::jsonb);
+$function$;
+
+-- ---------------------------------------------------------------------------
 -- 8. Ownership & grants
 -- ---------------------------------------------------------------------------
 
@@ -1494,6 +2047,22 @@ alter function private.host_has_venue_booking_on_date(uuid, uuid, timestamptz) o
 alter function private.can_manage_open_play_session(uuid, uuid, uuid) owner to postgres;
 alter function private.can_participate_open_play_chat(uuid, uuid, uuid) owner to postgres;
 alter function private.enforce_player_hosted_rally_unrated() owner to postgres;
+alter function private.open_play_public_roster_json(uuid, integer) owner to postgres;
+alter function private.rally_sync_players_internal(uuid, uuid) owner to postgres;
+alter function private.rally_payload(uuid, boolean) owner to postgres;
+
+revoke all on function private.require_confirmed_email() from public, anon, authenticated, service_role;
+revoke all on function private.host_active_open_play_count(uuid) from public, anon, authenticated, service_role;
+revoke all on function private.normalize_place_name(text) from public, anon, authenticated, service_role;
+revoke all on function private.find_matching_brinely_place_name(text) from public, anon, authenticated, service_role;
+revoke all on function private.find_host_covering_booking(uuid, uuid, timestamptz, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function private.host_has_venue_booking_on_date(uuid, uuid, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function private.can_manage_open_play_session(uuid, uuid, uuid) from public, anon, authenticated, service_role;
+revoke all on function private.can_participate_open_play_chat(uuid, uuid, uuid) from public, anon, authenticated, service_role;
+revoke all on function private.enforce_player_hosted_rally_unrated() from public, anon, authenticated, service_role;
+revoke all on function private.open_play_public_roster_json(uuid, integer) from public, anon, authenticated, service_role;
+revoke all on function private.rally_sync_players_internal(uuid, uuid) from public, anon, authenticated, service_role;
+revoke all on function private.rally_payload(uuid, boolean) from public, anon, authenticated, service_role;
 
 alter function public.list_my_player_payment_methods() owner to postgres;
 alter function public.save_my_player_payment_method(jsonb) owner to postgres;
@@ -1509,21 +2078,23 @@ alter function public.platform_list_player_hosted_open_plays() owner to postgres
 alter function public.public_rally_watch_by_id(uuid) owner to postgres;
 alter function public.club_list_hosted_venue_requests(uuid) owner to postgres;
 alter function public.club_decide_hosted_venue_request(uuid, text, text, boolean) owner to postgres;
+alter function public.list_public_open_plays(text, text, date, date, numeric, boolean, text, integer) owner to postgres;
 
-revoke all on function public.list_my_player_payment_methods() from public, anon;
-revoke all on function public.save_my_player_payment_method(jsonb) from public, anon;
-revoke all on function public.delete_my_player_payment_method(uuid) from public, anon;
-revoke all on function public.list_my_host_bookable_venues(text, timestamptz, timestamptz) from public, anon;
-revoke all on function public.save_player_hosted_open_play(jsonb) from public, anon;
-revoke all on function public.join_player_hosted_open_play(uuid) from public, anon;
-revoke all on function public.set_player_hosted_open_play_manager_by_email(uuid, text, boolean) from public, anon;
-revoke all on function public.platform_set_open_play_hidden(uuid, boolean, text) from public, anon;
-revoke all on function public.list_my_hosted_open_plays() from public, anon;
-revoke all on function public.platform_list_player_hosted_open_plays() from public, anon;
-revoke all on function public.club_list_hosted_venue_requests(uuid) from public, anon;
-revoke all on function public.club_decide_hosted_venue_request(uuid, text, text, boolean) from public, anon;
-revoke all on function public.player_hosted_open_play_detail(uuid) from public;
-revoke all on function public.public_rally_watch_by_id(uuid) from public;
+revoke all on function public.list_my_player_payment_methods() from public, anon, service_role;
+revoke all on function public.save_my_player_payment_method(jsonb) from public, anon, service_role;
+revoke all on function public.delete_my_player_payment_method(uuid) from public, anon, service_role;
+revoke all on function public.list_my_host_bookable_venues(text, timestamptz, timestamptz) from public, anon, service_role;
+revoke all on function public.save_player_hosted_open_play(jsonb) from public, anon, service_role;
+revoke all on function public.join_player_hosted_open_play(uuid) from public, anon, service_role;
+revoke all on function public.set_player_hosted_open_play_manager_by_email(uuid, text, boolean) from public, anon, service_role;
+revoke all on function public.platform_set_open_play_hidden(uuid, boolean, text) from public, anon, service_role;
+revoke all on function public.list_my_hosted_open_plays() from public, anon, service_role;
+revoke all on function public.platform_list_player_hosted_open_plays() from public, anon, service_role;
+revoke all on function public.club_list_hosted_venue_requests(uuid) from public, anon, service_role;
+revoke all on function public.club_decide_hosted_venue_request(uuid, text, text, boolean) from public, anon, service_role;
+revoke all on function public.player_hosted_open_play_detail(uuid) from public, service_role;
+revoke all on function public.public_rally_watch_by_id(uuid) from public, service_role;
+revoke all on function public.list_public_open_plays(text, text, date, date, numeric, boolean, text, integer) from public, service_role;
 
 grant execute on function public.list_my_player_payment_methods() to authenticated;
 grant execute on function public.save_my_player_payment_method(jsonb) to authenticated;
@@ -1539,3 +2110,4 @@ grant execute on function public.club_list_hosted_venue_requests(uuid) to authen
 grant execute on function public.club_decide_hosted_venue_request(uuid, text, text, boolean) to authenticated;
 grant execute on function public.player_hosted_open_play_detail(uuid) to anon, authenticated;
 grant execute on function public.public_rally_watch_by_id(uuid) to anon, authenticated;
+grant execute on function public.list_public_open_plays(text, text, date, date, numeric, boolean, text, integer) to anon, authenticated;

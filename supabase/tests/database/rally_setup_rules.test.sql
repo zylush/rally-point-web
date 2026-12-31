@@ -1,11 +1,15 @@
 begin;
-select plan(7);
+select plan(9);
 
 insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data, aud, role)
-values ('11111111-0000-0000-0000-000000000001', 'rs-admin@example.com', '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated');
+values
+  ('11111111-0000-0000-0000-000000000001', 'rs-admin@example.com', '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'),
+  ('11111111-0000-0000-0000-000000000002', 'rs-member@example.com', '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated');
 
 insert into public.profiles (id, email, full_name, role)
-values ('11111111-0000-0000-0000-000000000001', 'rs-admin@example.com', 'RS Admin', 'admin');
+values
+  ('11111111-0000-0000-0000-000000000001', 'rs-admin@example.com', 'RS Admin', 'admin'),
+  ('11111111-0000-0000-0000-000000000002', 'rs-member@example.com', 'RS Member', 'member');
 
 insert into public.clubs (id, slug, name, is_active)
 values ('22222222-0000-0000-0000-000000000001', 'rs-club', 'Rally Setup Club', true);
@@ -15,6 +19,9 @@ values ('22222222-0000-0000-0000-000000000001', 'active');
 
 insert into public.club_staff_roles (club_id, user_id, role, is_active)
 values ('22222222-0000-0000-0000-000000000001', '11111111-0000-0000-0000-000000000001', 'admin', true);
+
+insert into public.members (club_id, user_id, member_code, full_name, status)
+values ('22222222-0000-0000-0000-000000000001', '11111111-0000-0000-0000-000000000002', 'BR-RS01', 'RS Member', 'active');
 
 insert into public.venues (id, club_id, slug, name, timezone, open_hour, close_hour, is_active)
 values ('33333333-0000-0000-0000-000000000001', '22222222-0000-0000-0000-000000000001', 'main', 'Main Venue', 'Asia/Manila', 6, 22, true);
@@ -76,6 +83,35 @@ select is(
   11,
   'running match keeps target_points = 11 after session setup changes to 7'
 );
+
+-- 3b. Plain club member is denied access to Rally setup and scoring RPCs
+select set_config('request.jwt.claims', json_build_object('sub', '11111111-0000-0000-0000-000000000002', 'role', 'authenticated')::text, true);
+select set_config('request.headers', json_build_object('x-club-id', '22222222-0000-0000-0000-000000000001')::text, true);
+
+select throws_ok(
+  $$
+  select public.rally_start_or_update(
+    '44444444-0000-0000-0000-000000000001',
+    jsonb_build_object('scoring_target', 11)
+  )
+  $$,
+  '42501',
+  null,
+  'denies plain club member from updating Rally setup'
+);
+
+select throws_ok(
+  format(
+    $$select public.rally_record_score(%L::uuid, 11, 5, false)$$,
+    (:'m1'::jsonb) -> 'matches' -> 0 ->> 'id'
+  ),
+  '42501',
+  null,
+  'denies plain club member from recording Rally match scores'
+);
+
+select set_config('request.jwt.claims', json_build_object('sub', '11111111-0000-0000-0000-000000000001', 'role', 'authenticated')::text, true);
+select set_config('request.headers', json_build_object('x-club-id', '22222222-0000-0000-0000-000000000001')::text, true);
 
 -- 4. 11-10 fails on running Win by 2 game without p_ended_early
 select throws_ok(

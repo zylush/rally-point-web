@@ -6,7 +6,10 @@ function buildHashUrl(hashPath: string): string {
   return `${origin}${pathname}#${clean}`
 }
 
-export function openPlayShareUrl(clubSlug: string, openPlayId: string): string {
+export function openPlayShareUrl(clubSlug: string | null | undefined, openPlayId: string): string {
+  if (!clubSlug) {
+    return buildHashUrl(`/open-play/${encodeURIComponent(openPlayId)}`)
+  }
   return buildHashUrl(`/clubs/${encodeURIComponent(clubSlug)}/open-play/${encodeURIComponent(openPlayId)}`)
 }
 

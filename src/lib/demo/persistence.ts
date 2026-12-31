@@ -129,7 +129,11 @@ export function normalizeStored(
   const clubForMember = (memberId?: string | null) => (memberId ? membersWithOwnership.find((member) => member.id === memberId)?.club_id : undefined)
   const sessions = db.sessions.map((session) => ({ ...session, club_id: session.club_id ?? clubForCourt(session.court_id) ?? DEMO_CLUB_ID, venue_id: session.venue_id ?? venueForCourt(session.court_id) }))
   const bookings = db.bookings.map((booking) => ({ ...booking, club_id: booking.club_id ?? clubForCourt(booking.court_id) ?? DEMO_CLUB_ID, venue_id: booking.venue_id ?? venueForCourt(booking.court_id) }))
-  const openPlays = db.openPlays.map((openPlay) => ({ ...openPlay, club_id: openPlay.club_id ?? clubForCourt(openPlay.court_id) ?? DEMO_CLUB_ID, venue_id: openPlay.venue_id ?? venueForCourt(openPlay.court_id) }))
+  const openPlays = db.openPlays.map((openPlay) =>
+    openPlay.host_user_id
+      ? { ...openPlay, club_id: null, venue_id: openPlay.venue_id ?? null }
+      : { ...openPlay, club_id: openPlay.club_id ?? clubForCourt(openPlay.court_id) ?? DEMO_CLUB_ID, venue_id: openPlay.venue_id ?? venueForCourt(openPlay.court_id) },
+  )
   const openPlaySignups = db.openPlaySignups.map((signup) => {
     const openPlay = openPlays.find((row) => row.id === signup.open_play_id)
     return { ...signup, club_id: signup.club_id ?? openPlay?.club_id ?? DEMO_CLUB_ID, venue_id: signup.venue_id ?? openPlay?.venue_id ?? DEMO_VENUE_ID }

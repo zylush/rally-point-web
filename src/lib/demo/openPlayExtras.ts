@@ -26,8 +26,21 @@ function isActiveClubParticipant(db: DemoDB, userId: string, clubId: string): bo
     || db.members.some((m) => m.club_id === clubId && m.user_id === userId && m.status !== 'suspended')
 }
 
-export function canManageOpenPlayInDemo(db: DemoDB, userId: string | null, clubId: string, openPlayId: string, venueId?: string | null): boolean {
+export function canManageOpenPlayInDemo(
+  db: DemoDB,
+  userId: string | null,
+  clubId: string | null | undefined,
+  openPlayId: string,
+  venueId?: string | null,
+): boolean {
   if (!userId) return false
+  const op = db.openPlays.find((x) => x.id === openPlayId)
+  if (op?.host_user_id) {
+    // Strict isolation: player-hosted events are managed ONLY by host or assigned co-host managers.
+    if (op.host_user_id === userId) return true
+    return (db.openPlayManagers ?? []).some((m) => m.open_play_id === openPlayId && m.user_id === userId)
+  }
+  if (!clubId) return false
   if (isPlatformSuperadmin(db, userId)) return true
   if (
     isActiveClubParticipant(db, userId, clubId)
@@ -44,9 +57,23 @@ export function canManageOpenPlayInDemo(db: DemoDB, userId: string | null, clubI
   return false
 }
 
-function canChatInDemo(db: DemoDB, userId: string | null, clubId: string, openPlayId: string, venueId?: string | null): boolean {
+function canChatInDemo(
+  db: DemoDB,
+  userId: string | null,
+  clubId: string | null | undefined,
+  openPlayId: string,
+  venueId?: string | null,
+): boolean {
   if (!userId) return false
   if (canManageOpenPlayInDemo(db, userId, clubId, openPlayId, venueId)) return true
+  if (
+    (db.openPlayRegistrations ?? []).some(
+      (r) => r.open_play_id === openPlayId && r.user_id === userId && r.status === 'confirmed',
+    )
+  ) {
+    return true
+  }
+  if (!clubId) return false
   const memberIds = new Set(db.members.filter((m) => m.club_id === clubId && m.user_id === userId).map((m) => m.id))
   if ((db.openPlayRegistrations ?? []).some((r) => r.club_id === clubId && r.open_play_id === openPlayId && r.member_id && memberIds.has(r.member_id) && r.status === 'confirmed')) {
     return true
@@ -58,12 +85,12 @@ export const openPlayExtrasOperations = {
   listOpenPlayManagers(openPlayId: string): OpenPlayManager[] {
     const db = load()
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to view managers for this session')
     }
     return (db.openPlayManagers ?? [])
-      .filter((m) => m.club_id === op.club_id && m.open_play_id === op.id)
+      .filter((m) => m.open_play_id === op.id)
       .map((m) => {
         const p = db.profiles.find((x) => x.id === m.user_id)
         return {
@@ -86,12 +113,25 @@ export const openPlayExtrasOperations = {
     const actor = db.sessionUserId
     if (!actor) throw new Error('Please sign in')
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
+    db.openPlayManagers ??= []
+
+    if (op.host_user_id) {
+      if (actor !== op.host_user_id) {
+        throw new Error('Only the event host can manage co-hosts')
+      }
+      if (!enabled) {
+        db.openPlayManagers = db.openPlayManagers.filter((m) => !(m.open_play_id === op.id && m.user_id === userId))
+        save(db)
+      }
+      return db.openPlayManagers.filter((m) => m.open_play_id === op.id)
+    }
+
+    if (!op.club_id) throw new Error('Open play session not found')
     const isSuper = isPlatformSuperadmin(db, actor)
     if (!isSuper && (activeClubId(db) !== op.club_id || clubRoleFor(db, actor, op.club_id) !== 'admin')) {
       throw new Error('Only club admins can assign session managers')
     }
-    db.openPlayManagers ??= []
 
     if (enabled) {
       if (isPlatformSuperadmin(db, userId)) {
@@ -138,7 +178,7 @@ export const openPlayExtrasOperations = {
     if (!userId) return []
     const cutoff = Date.now() - 24 * 3600000
     const assignments = (db.openPlayManagers ?? []).filter(
-      (m) => m.user_id === userId && isActiveClubParticipant(db, userId, m.club_id),
+      (m) => m.user_id === userId && m.club_id != null && isActiveClubParticipant(db, userId, m.club_id),
     )
     return assignments
       .map((a) => {
@@ -189,21 +229,22 @@ export const openPlayExtrasOperations = {
   listOpenPlayMessages(openPlayId: string, limit = 100): OpenPlayChatSnapshot {
     const db = load()
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canChatInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('Join this session to view the group chat')
     }
     const canModerate = canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)
     const rows = (db.openPlayMessages ?? [])
-      .filter((m) => m.club_id === op.club_id && m.open_play_id === op.id)
+      .filter((m) => m.open_play_id === op.id)
       .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))
       .slice(0, Math.max(1, Math.min(limit, 300)))
       .reverse()
 
     const messages: OpenPlayMessage[] = rows.map((m) => {
       const p = db.profiles.find((x) => x.id === m.sender_user_id)
-      const isHost = (db.openPlayManagers ?? []).some((om) => om.open_play_id === op.id && om.user_id === m.sender_user_id)
-        || db.clubRoles.some((r) => r.club_id === op.club_id && r.user_id === m.sender_user_id && r.is_active)
+      const isHost = op.host_user_id === m.sender_user_id
+        || (db.openPlayManagers ?? []).some((om) => om.open_play_id === op.id && om.user_id === m.sender_user_id)
+        || (Boolean(op.club_id) && db.clubRoles.some((r) => r.club_id === op.club_id && r.user_id === m.sender_user_id && r.is_active))
       const hide = !canModerate && (p?.open_play_roster_visibility ?? 'display_name') === 'hidden'
       const isMine = m.sender_user_id === db.sessionUserId
       return {
@@ -230,7 +271,7 @@ export const openPlayExtrasOperations = {
     const userId = db.sessionUserId
     if (!userId) throw new Error('Please sign in to send messages')
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canChatInDemo(db, userId, op.club_id, op.id, op.venue_id)) {
       throw new Error('Only confirmed players and hosts can post in this chat')
     }
@@ -240,7 +281,7 @@ export const openPlayExtrasOperations = {
     const clean = tidyName(body)
     if (!clean || clean.length > 500) throw new Error('Message must be 1 to 500 characters')
     db.openPlayMessages ??= []
-    const sessionMsgs = db.openPlayMessages.filter((m) => m.club_id === op.club_id && m.open_play_id === op.id)
+    const sessionMsgs = db.openPlayMessages.filter((m) => m.open_play_id === op.id)
     if (sessionMsgs.length >= 300) throw new Error('This session chat has reached its 300-message limit')
     const minuteAgo = Date.now() - 60000
     const recentCount = sessionMsgs.filter((m) => m.sender_user_id === userId && +new Date(m.created_at) >= minuteAgo).length
@@ -248,7 +289,7 @@ export const openPlayExtrasOperations = {
     const id = uid('opm')
     db.openPlayMessages.push({
       id,
-      club_id: op.club_id,
+      club_id: op.club_id ?? null,
       open_play_id: op.id,
       sender_user_id: userId,
       sender_name: '',
@@ -271,7 +312,7 @@ export const openPlayExtrasOperations = {
     const msg = (db.openPlayMessages ?? []).find((m) => m.id === messageId)
     if (!msg) throw new Error('Message not found')
     const op = db.openPlays.find((x) => x.id === msg.open_play_id)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     const canMod = canManageOpenPlayInDemo(db, userId, op.club_id, op.id, op.venue_id)
     if (!canMod && !(action === 'delete' && msg.sender_user_id === userId)) {
       throw new Error('Only hosts or session managers can moderate messages')

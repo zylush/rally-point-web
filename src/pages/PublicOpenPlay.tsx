@@ -28,6 +28,7 @@ import { directionsUrl, placeLine } from '../lib/maps'
 import { memberPhotoUrl } from '../lib/photos'
 import { openPlayShareUrl } from '../lib/shareLink'
 import LoginPage from './LoginPage'
+import { PlayerHostedOpenPlayView } from './PlayerHostedOpenPlayView'
 import type { PublicOpenPlayDetail } from '../types'
 import { fmtDateTime, fmtDateTimeRange, formatOpenPlaySkillLevels, peso, timeLeftLabel } from '../types'
 
@@ -67,12 +68,14 @@ export function PublicOpenPlayPage() {
   const expiredRefreshKeyRef = useRef<string | null>(null)
 
   const load = useCallback(async (quiet = false) => {
-    if (!slug || !openPlayId) return
+    if (!openPlayId) return
     const req = ++latestReq.current
     if (!quiet) setLoading(true)
     setError(null)
     try {
-      const result = await api.publicOpenPlay(slug, openPlayId)
+      const result = slug
+        ? await api.publicOpenPlay(slug, openPlayId)
+        : await api.playerHostedOpenPlayDetail(openPlayId)
       if (req !== latestReq.current) return
       setDetail(result)
       if (result?.payment_methods?.length) {
@@ -259,6 +262,10 @@ export function PublicOpenPlayPage() {
         </section>
       </PublicFrame>
     )
+  }
+
+  if (!slug || detail.is_player_hosted) {
+    return <PlayerHostedOpenPlayView detail={detail} onReload={() => load(true)} />
   }
 
   const { club, venue, session, my_registration: myReg, payment_methods: paymentMethods, roster = [] } = detail

@@ -1138,12 +1138,85 @@ export function quoteEventFees(eventFee: number, platformFee = 0): EventFeeBreak
   }
 }
 
+export const MAX_ACTIVE_HOSTED_OPEN_PLAYS = 3
+
+export type VenueApprovalStatus = 'not_required' | 'approved' | 'pending' | 'declined'
+
+export type PlayerPaymentProvider = 'gcash' | 'maya' | 'bank' | 'other'
+
+export interface PlayerPaymentMethod {
+  id: string
+  user_id: string
+  label: string
+  provider: PlayerPaymentProvider
+  account_name: string
+  account_number: string
+  instructions?: string | null
+  qr_url?: string | null
+  is_active: boolean
+  created_at: string
+  updated_at?: string
+}
+
+export interface PlayerPaymentMethodInput {
+  id?: string | null
+  label: string
+  provider: PlayerPaymentProvider
+  account_name: string
+  account_number: string
+  instructions?: string | null
+  qr_data_url?: string | null
+  clear_qr?: boolean
+}
+
+export interface HostBookableVenueOption {
+  venue_id: string
+  venue_name: string
+  club_id: string
+  club_name: string
+  club_slug: string
+  address?: string | null
+  city?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  has_booking?: boolean
+  booking_id?: string | null
+  booking_start_at?: string | null
+  booking_end_at?: string | null
+}
+
+export interface SavePlayerHostedOpenPlayInput {
+  id?: string | null
+  title: string
+  start_at: string
+  end_at: string
+  repeat_weeks?: number
+  capacity: number
+  skill_levels: OpenPlaySkillLevelOption[]
+  skill_level_other?: string | null
+  fee: number
+  accepts_cash: boolean
+  host_payment_method_ids: string[]
+  notes?: string | null
+  place_mode: 'brinely' | 'other'
+  hosted_venue_id?: string | null
+  custom_place_name?: string | null
+  custom_place_address?: string | null
+  custom_place_city?: string | null
+  custom_place_lat?: number | null
+  custom_place_lng?: number | null
+  waitlist_offer_minutes?: number
+  signup_deadline?: string | null
+  is_published?: boolean
+}
+
 export interface OpenPlayRegistration {
   id: string
-  club_id: string
+  club_id?: string | null
   venue_id?: string | null
   open_play_id: string
   member_id: string | null
+  user_id?: string | null
   guest_name?: string | null
   is_walk_in?: boolean
   is_over_capacity?: boolean
@@ -1158,6 +1231,7 @@ export interface OpenPlayRegistration {
   hold_expires_at?: string | null
   offer_expires_at?: string | null
   payment_method_id?: string | null
+  host_payment_method_id?: string | null
   payment_reference?: string | null
   payment_proof_path?: string | null
   payment_proof_url?: string | null
@@ -1176,9 +1250,29 @@ export interface OpenPlayRegistration {
 
 export interface OpenPlaySession {
   id: string
-  club_id?: string
-  club_slug?: string
-  venue_id?: string
+  club_id?: string | null
+  club_slug?: string | null
+  venue_id?: string | null
+  host_user_id?: string | null
+  host_display_name?: string | null
+  is_player_hosted?: boolean
+  hosted_venue_id?: string | null
+  venue_approval_status?: VenueApprovalStatus
+  venue_approved_by_booking_id?: string | null
+  venue_approval_reason?: string | null
+  venue_approval_decided_at?: string | null
+  venue_approval_decided_by?: string | null
+  venue_name?: string | null
+  custom_place_name?: string | null
+  custom_place_address?: string | null
+  custom_place_city?: string | null
+  custom_place_lat?: number | null
+  custom_place_lng?: number | null
+  accepts_cash?: boolean
+  host_payment_method_ids?: string[]
+  hidden_by_platform?: boolean
+  hidden_reason?: string | null
+  hidden_at?: string | null
   title: string
   court_id?: string | null
   /** Every court reserved for this session (multi-court open play). court_id is the first one. */
@@ -1247,7 +1341,7 @@ export interface CreateOpenPlaySeriesResult {
 }
 
 export interface OpenPlayManager {
-  club_id: string
+  club_id?: string | null
   open_play_id: string
   user_id: string
   full_name: string
@@ -1289,7 +1383,7 @@ export const RALLY_MAX_COURT_COUNT = 24
 
 export interface RallySession {
   id: string
-  club_id: string
+  club_id?: string | null
   open_play_id: string
   mode: RallyMode
   team_size: 1 | 2
@@ -1376,6 +1470,7 @@ export interface RallySnapshot {
   club: PublicClub
   open_play_id: string
   open_play_title: string
+  is_player_hosted?: boolean
   start_at: string
   end_at: string
   session: RallySession | null
@@ -1491,6 +1586,8 @@ export interface PublicOpenPlayListing {
   venue: PublicOpenPlayVenue | null
   session: OpenPlaySession
   roster_preview: PublicOpenPlayRosterPlayer[]
+  is_player_hosted?: boolean
+  host_display_name?: string | null
 }
 
 export interface PublicOpenPlayFilter {
@@ -1512,6 +1609,15 @@ export interface PublicOpenPlayDetail {
   my_registration: OpenPlayRegistration | null
   payment_methods: CheckoutPaymentMethod[]
   roster?: PublicOpenPlayRosterPlayer[]
+  public_waitlist?: PublicOpenPlayRosterPlayer[]
+  can_manage?: boolean
+  is_host_owner?: boolean
+  host_display_name?: string | null
+  is_player_hosted?: boolean
+  accepts_cash?: boolean
+  hidden_by_platform?: boolean
+  hidden_reason?: string | null
+  registrations?: OpenPlayRegistration[]
 }
 
 export interface SaveOpenPlayInput {

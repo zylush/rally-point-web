@@ -159,6 +159,7 @@ export function MemberAccount() {
             </section>
 
             <nav className="card divide-y divide-line" aria-label="More for you">
+              <AccountRow to="/host/open-play/new" icon={<Flame size={20} />} title="Host open play" detail="Create a community game — no club needed" />
               <AccountRow to="/member/leaderboard" icon={<Trophy size={20} />} title="Leaderboard" detail="Club rankings and results" />
               <AccountRow to="/member/tournaments" icon={<Shuffle size={20} />} title="Tournaments" detail="Brackets and results" />
               <AccountRow to="/member/notifications" icon={<Bell size={20} />} title="Notifications" detail="Bookings and reminders" badge={unread || undefined} />

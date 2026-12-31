@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { CalendarDays, MapPin, Search, Users } from 'lucide-react'
+import { CalendarDays, MapPin, Plus, Search, Users } from 'lucide-react'
 import { FiltersButton } from '../components/FiltersButton'
 import { MemberAvatar } from '../components/MemberIdentity'
 import { PublicFrame } from '../components/PublicFrame'
@@ -230,6 +230,13 @@ export function OpenPlayDirectoryPage() {
       title="Open play near you"
       subtitle="Drop-in pickleball sessions across clubs. Browse without an account."
     >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-body text-muted">Want to organize a game at your court or park?</p>
+        <Link to="/host/open-play/new" className="btn-primary min-h-12">
+          <Plus size={16} aria-hidden /> Host open play
+        </Link>
+      </div>
+
       <div role="search" aria-label="Search open play sessions" className="space-y-3">
         <div className="filter-bar flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="min-w-0 flex-1 sm:basis-64">
@@ -410,7 +417,9 @@ export function OpenPlayDirectoryPage() {
             const isFull = spotsLeft <= 0
             const signupOpen = Boolean(s.signup_open)
             const totalFee = Number(s.total_fee ?? Number(s.fee ?? 0) + Number(s.platform_fee_php ?? 0))
-            const detailTo = `/clubs/${item.club.slug}/open-play/${s.id}`
+            const detailTo = item.is_player_hosted || !item.club.slug
+              ? `/open-play/${s.id}`
+              : `/clubs/${item.club.slug}/open-play/${s.id}`
             const place = [item.venue?.name, item.venue?.city].filter(Boolean).join(' · ')
             return (
               <li key={s.id} className="enter-rise card p-4 flex flex-col justify-between gap-3" style={stagger(index)}>
@@ -435,6 +444,9 @@ export function OpenPlayDirectoryPage() {
                     <span className="pill bg-slate-100 text-ink">
                       {formatOpenPlaySkillLevels(s)}
                     </span>
+                    {item.is_player_hosted ? (
+                      <span className="pill pill-brand">Community hosted</span>
+                    ) : null}
                     {s.eligibility === 'members_only' ? (
                       <span className="pill bg-slate-100 text-ink">Members only</span>
                     ) : null}

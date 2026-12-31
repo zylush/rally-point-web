@@ -83,18 +83,22 @@ function recomputeRallyStandings(db: DemoDB, rallySessionId: string) {
   }
 }
 
-function syncRosterInternal(db: DemoDB, rallySessionId: string, openPlayId: string, clubId: string) {
+function syncRosterInternal(db: DemoDB, rallySessionId: string, openPlayId: string, clubId: string | null | undefined) {
   db.rallyPlayers ??= []
   const existingRegIds = new Set(
     db.rallyPlayers.filter((p) => p.rally_session_id === rallySessionId && p.registration_id).map((p) => p.registration_id!),
   )
-  const confirmed = (db.openPlayRegistrations ?? []).filter((r) => r.club_id === clubId && r.open_play_id === openPlayId && r.status === 'confirmed')
+  const confirmed = (db.openPlayRegistrations ?? []).filter((r) => (clubId ? r.club_id === clubId : !r.club_id) && r.open_play_id === openPlayId && r.status === 'confirmed')
   for (const r of confirmed) {
     if (existingRegIds.has(r.id)) continue
     const member = r.member_id ? db.members.find((m) => m.id === r.member_id) : undefined
-    const profile = member?.user_id ? db.profiles.find((p) => p.id === member.user_id) : undefined
+    const profile = member?.user_id
+      ? db.profiles.find((p) => p.id === member.user_id)
+      : r.user_id
+        ? db.profiles.find((p) => p.id === r.user_id)
+        : undefined
     const vis = profile?.open_play_roster_visibility ?? 'display_name'
-    const fullName = member?.full_name ?? r.guest_name ?? 'Walk-in guest'
+    const fullName = profile?.full_name ?? member?.full_name ?? r.guest_name ?? 'Walk-in guest'
     const ratingRow = profile
       ? (db.playerSeasonRatings ?? []).find((sr) => sr.user_id === profile.id)
       : undefined
@@ -103,7 +107,7 @@ function syncRosterInternal(db: DemoDB, rallySessionId: string, openPlayId: stri
       rally_session_id: rallySessionId,
       registration_id: r.id,
       member_id: r.member_id,
-      user_id: member?.user_id ?? null,
+      user_id: member?.user_id ?? r.user_id ?? null,
       display_name: fullName,
       public_display_name: publicName(fullName, profile?.nickname, vis),
       photo_path: vis === 'hidden' ? null : (profile?.photo_path ?? null),
@@ -180,14 +184,18 @@ function applyMatchScoreAndRatings(
 
 function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallySnapshot | null {
   const op = db.openPlays.find((x) => x.id === openPlayId)
-  if (!op || !op.club_id) return null
-  const club = db.clubs.find((c) => c.id === op.club_id)
-  if (!club) return null
+  if (!op) return null
+  const isPlayerHosted = Boolean(op.host_user_id)
+  const club = op.club_id ? db.clubs.find((c) => c.id === op.club_id) : undefined
+  if (!isPlayerHosted && !club) return null
+  const hostedVenue = op.hosted_venue_id ? db.venues.find((v) => v.id === op.hosted_venue_id) : undefined
   const session = (db.rallySessions ?? []).find((s) => s.open_play_id === op.id) ?? null
-  const courts = db.courts
-    .filter((c) => c.club_id === op.club_id && (!op.venue_id || c.venue_id === op.venue_id) && c.status !== 'maintenance')
-    .map((c) => ({ id: c.id, name: c.name, status: c.status }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const courts = !isPlayerHosted && club
+    ? db.courts
+        .filter((c) => c.club_id === op.club_id && (!op.venue_id || c.venue_id === op.venue_id) && c.status !== 'maintenance')
+        .map((c) => ({ id: c.id, name: c.name, status: c.status }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    : []
 
   const players = session
     ? (db.rallyPlayers ?? [])
@@ -216,13 +224,16 @@ function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallyS
     : []
 
   return {
-    club: { id: club.id, slug: club.slug, name: club.name, logo_url: db.clubLogos?.[club.id] ?? null },
+    club: isPlayerHosted
+      ? { id: '', slug: '', name: op.custom_place_name || hostedVenue?.name || 'Community Open Play', logo_url: null }
+      : { id: club!.id, slug: club!.slug, name: club!.name, logo_url: db.clubLogos?.[club!.id] ?? null },
     open_play_id: op.id,
     open_play_title: op.title,
+    is_player_hosted: isPlayerHosted,
     start_at: op.start_at,
     end_at: op.end_at,
     session,
-    open_play_court_ids: openPlayCourtIds(op),
+    open_play_court_ids: isPlayerHosted ? [] : openPlayCourtIds(op),
     available_courts: courts,
     players,
     matches,
@@ -233,7 +244,7 @@ export const rallyOperations = {
   getRallyState(openPlayId: string): RallySnapshot {
     const db = load()
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to run Rally for this session')
     }
@@ -243,10 +254,11 @@ export const rallyOperations = {
   startOrUpdateRally(openPlayId: string, config: RallyConfigInput): RallySnapshot {
     const db = load()
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to run Rally for this session')
     }
+    const countsForRating = op.host_user_id ? false : config.counts_for_rating
     const scoringTarget = Math.round(Number(config.scoring_target))
     if (!Number.isFinite(scoringTarget) || scoringTarget < RALLY_MIN_TARGET_POINTS || scoringTarget > RALLY_MAX_TARGET_POINTS) {
       throw new Error(`Points to win must be between ${RALLY_MIN_TARGET_POINTS} and ${RALLY_MAX_TARGET_POINTS}`)
@@ -277,7 +289,7 @@ export const rallyOperations = {
         court_count: courtCount,
         court_ids: config.court_ids,
         status: 'live',
-        counts_for_rating: config.counts_for_rating,
+        counts_for_rating: countsForRating,
         started_at: todayISO(),
         ended_at: null,
       }
@@ -292,7 +304,7 @@ export const rallyOperations = {
       rs.skill_balanced = config.skill_balanced
       rs.court_count = courtCount
       rs.court_ids = config.court_ids
-      rs.counts_for_rating = config.counts_for_rating
+      rs.counts_for_rating = countsForRating
       if (rs.status === 'completed') rs.status = 'live'
     }
     syncRosterInternal(db, rs.id, op.id, op.club_id)
@@ -303,7 +315,7 @@ export const rallyOperations = {
   syncRallyRoster(openPlayId: string): RallySnapshot {
     const db = load()
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to run Rally for this session')
     }
@@ -320,7 +332,7 @@ export const rallyOperations = {
     if (!rp) throw new Error('Player not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === rp.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to run Rally for this session')
     }
     rp.is_active = isActive
@@ -331,7 +343,7 @@ export const rallyOperations = {
   createRallyMatches(openPlayId: string, drafts: CreateRallyMatchDraft[]): RallySnapshot {
     const db = load()
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to run Rally for this session')
     }
@@ -399,7 +411,7 @@ export const rallyOperations = {
     if (!m) throw new Error('Match not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to score Rally matches')
     }
     if (m.status === 'voided') {
@@ -416,7 +428,7 @@ export const rallyOperations = {
     if (!m) throw new Error('Match not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to score Rally matches')
     }
     if (m.status !== 'playing') {
@@ -454,7 +466,7 @@ export const rallyOperations = {
     if (!m) throw new Error('Match not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to score Rally matches')
     }
     if (m.status !== 'playing' || !m.live_started_at) {
@@ -538,7 +550,7 @@ export const rallyOperations = {
     if (!m) throw new Error('Match not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to score Rally matches')
     }
     if (m.status !== 'playing' || !m.live_started_at) {
@@ -563,7 +575,7 @@ export const rallyOperations = {
     if (!m) throw new Error('Match not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to score Rally matches')
     }
     if (m.status !== 'playing') {
@@ -585,7 +597,7 @@ export const rallyOperations = {
     if (!m) throw new Error('Match not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to score Rally matches')
     }
     if (m.status !== 'playing' || !m.live_started_at) {
@@ -605,7 +617,7 @@ export const rallyOperations = {
     if (!m) throw new Error('Match not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to void Rally matches')
     }
     m.status = 'voided'
@@ -617,7 +629,7 @@ export const rallyOperations = {
   endRallySession(openPlayId: string): RallySnapshot {
     const db = load()
     const op = db.openPlays.find((x) => x.id === openPlayId)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
     if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to end this Rally session')
     }
@@ -630,8 +642,21 @@ export const rallyOperations = {
     return buildPayload(db, op.id, false)!
   },
 
-  publicRallyWatch(clubSlug: string, openPlayId: string): RallySnapshot | null {
+  publicRallyWatch(clubSlug: string | null | undefined, openPlayId: string): RallySnapshot | null {
     const db = load()
+    if (!clubSlug) {
+      const op = db.openPlays.find(
+        (x) =>
+          x.id === openPlayId
+          && Boolean(x.host_user_id)
+          && (x.is_published ?? true)
+          && !x.hidden_by_platform
+          && x.status !== 'cancelled'
+          && (!x.hosted_venue_id || (x.venue_approval_status ?? 'approved') === 'approved'),
+      )
+      if (!op) return null
+      return buildPayload(db, op.id, true)
+    }
     const club = activeClubBySlug(db, clubSlug)
     if (!club) return null
     const op = db.openPlays.find((x) => x.club_id === club.id && x.id === openPlayId && (x.is_published ?? true) && x.status !== 'cancelled')

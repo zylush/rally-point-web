@@ -543,8 +543,99 @@ export const openPlayOperations = {
     const listings: PublicOpenPlayListing[] = []
     for (const op of db.openPlays) {
       if ((op.is_published ?? true) === false) continue
+      if (op.hidden_by_platform) continue
       if (op.status !== 'open' && op.status !== 'full') continue
       if (new Date(op.end_at).getTime() < nowMs) continue
+
+      if (op.host_user_id) {
+        if (clubSlug) continue
+        if (op.hosted_venue_id && (op.venue_approval_status ?? 'approved') !== 'approved') continue
+        if (skillFilter && !openPlayMatchesSkillFilter(op, skillFilter)) continue
+        const startYmd = manilaTodayYmd(new Date(op.start_at))
+        if (dateFrom && startYmd < dateFrom) continue
+        if (dateTo && startYmd > dateTo) continue
+        const totalFee = Math.max(0, Number(op.fee ?? 0))
+        if (maxFee != null && totalFee > maxFee) continue
+        const venueRow = op.hosted_venue_id ? db.venues.find((v) => v.id === op.hosted_venue_id) : undefined
+        const resolvedCity = venueRow?.city ?? op.custom_place_city ?? null
+        if (cityFilter && (resolvedCity ?? '').trim().toLowerCase() !== cityFilter) continue
+        const regs = ensureOpRegs(db).filter((r) => r.open_play_id === op.id)
+        const confirmed = regs.filter((r) => r.status === 'confirmed').length
+        const occupied = regs.filter((r) => isOccupying(r, nowMs)).length
+        const signupOpen = (op.is_published ?? true)
+          && (op.status === 'open' || op.status === 'full')
+          && nowMs < new Date(op.start_at).getTime()
+          && (!op.signup_deadline || nowMs <= new Date(op.signup_deadline).getTime())
+        if (openOnly && (!signupOpen || occupied >= op.capacity)) continue
+        const waitlistCount = regs.filter((r) => r.status === 'waitlisted').length
+        const hostProfile = db.profiles.find((p) => p.id === op.host_user_id)
+        const hostName = hostProfile
+          ? (tidyName(hostProfile.nickname) || (hostProfile.full_name.split(' ')[0] + (hostProfile.full_name.split(' ').length > 1 ? ` ${hostProfile.full_name.split(' ').pop()![0]}.` : '')))
+          : 'Community host'
+        const rosterPreview: PublicOpenPlayRosterPlayer[] = regs
+          .filter((r) => r.status === 'confirmed')
+          .slice(0, 6)
+          .map((r) => {
+            const p = r.user_id ? db.profiles.find((x) => x.id === r.user_id) : undefined
+            const vis = p?.open_play_roster_visibility ?? 'display_name'
+            const full = p?.full_name ?? r.guest_name ?? 'Player'
+            const parts = tidyName(full).split(' ')
+            const disp = vis === 'hidden'
+              ? 'Anonymous player'
+              : (tidyName(p?.nickname) || (parts.length <= 1 ? parts[0] : `${parts[0]} ${parts[parts.length - 1][0]}.`))
+            return {
+              id: r.id,
+              display_name: disp,
+              photo_path: vis === 'hidden' ? null : (p?.photo_path ?? null),
+              photo_url: vis === 'hidden' ? null : (p?.photo_path ?? null),
+              is_anonymous: vis === 'hidden',
+              joined_at: r.confirmed_at ?? r.created_at,
+            }
+          })
+        listings.push({
+          club: { id: '', slug: '', name: `Hosted by ${hostName}`, logo_url: null },
+          venue: venueRow
+            ? {
+                id: venueRow.id,
+                name: venueRow.name,
+                address: venueRow.address ?? null,
+                city: resolvedCity,
+                latitude: venueRow.latitude ?? null,
+                longitude: venueRow.longitude ?? null,
+              }
+            : {
+                id: op.id,
+                name: op.custom_place_name ?? 'Open floor',
+                address: op.custom_place_address ?? null,
+                city: op.custom_place_city ?? null,
+                latitude: op.custom_place_lat ?? null,
+                longitude: op.custom_place_lng ?? null,
+              },
+          session: {
+            ...op,
+            club_id: null,
+            club_slug: null,
+            is_player_hosted: true,
+            host_display_name: hostName,
+            platform_fee_php: 0,
+            total_fee: totalFee,
+            skill_levels: resolveOpenPlaySkillLevels(op),
+            skill_level_other: op.skill_level_other ?? null,
+            status: op.status === 'open' && occupied >= op.capacity ? 'full' : op.status,
+            signup_open: signupOpen,
+            confirmed_seats: confirmed,
+            occupied_seats: occupied,
+            seats_taken: occupied,
+            spots_left: Math.max(op.capacity - occupied, 0),
+            waitlist_count: waitlistCount,
+          },
+          roster_preview: rosterPreview,
+          is_player_hosted: true,
+          host_display_name: hostName,
+        })
+        continue
+      }
+
       const club = db.clubs.find((c) => c.id === op.club_id && c.is_active)
       const acct = club ? db.clubAccounts.find((a) => a.club_id === club.id && a.status === 'active') : undefined
       if (!club || !acct) continue
@@ -929,11 +1020,15 @@ export const openPlayOperations = {
     const regs = ensureOpRegs(db)
     const reg = regs.find((r) => r.id === registrationId)
     if (!reg) throw new Error('Registration not found')
-    const op = db.openPlays.find((x) => x.id === reg.open_play_id && x.club_id === reg.club_id)
+    const op = db.openPlays.find((x) => x.id === reg.open_play_id)
     if (!op) throw new Error('Open play session not found')
-    const member = db.members.find((m) => m.club_id === reg.club_id && m.user_id === userId)
-    if (!member || member.id !== reg.member_id) throw new Error('Only the player who holds this place can submit payment')
-    if (member.status === 'suspended') throw new Error('Your account at this club is on hold. Ask the desk.')
+    if (op.host_user_id) {
+      if (reg.user_id !== userId) throw new Error('Only the player who holds this place can submit payment')
+    } else {
+      const member = db.members.find((m) => m.club_id === reg.club_id && m.user_id === userId)
+      if (!member || member.id !== reg.member_id) throw new Error('Only the player who holds this place can submit payment')
+      if (member.status === 'suspended') throw new Error('Your account at this club is on hold. Ask the desk.')
+    }
     if (reg.status === 'awaiting_confirmation') throw new Error('You already sent a payment reference for this session')
     if (reg.status !== 'holding') throw new Error('This registration is not waiting for payment')
     const nowMs = Date.now()
@@ -942,13 +1037,20 @@ export const openPlayOperations = {
       save(db)
       throw new Error('Your 15 minutes to pay ran out, so your place was released.')
     }
-    if (regs.some((r) => r.club_id === reg.club_id && r.id !== reg.id && r.payment_reference?.toUpperCase() === cleanRef.toUpperCase() && (r.status === 'awaiting_confirmation' || r.status === 'confirmed'))) {
+    if (
+      !op.host_user_id
+      && regs.some((r) => r.club_id === reg.club_id && r.id !== reg.id && r.payment_reference?.toUpperCase() === cleanRef.toUpperCase() && (r.status === 'awaiting_confirmation' || r.status === 'confirmed'))
+    ) {
       throw new Error('That payment reference was already used. Check the number from your payment app.')
     }
     const startMs = new Date(op.start_at).getTime()
     const confirmByMs = startMs > nowMs ? Math.min(nowMs + 72 * 3600000, startMs) : nowMs + 72 * 3600000
     reg.status = 'awaiting_confirmation'
-    reg.payment_method_id = paymentMethodId ?? null
+    if (op.host_user_id) {
+      reg.host_payment_method_id = paymentMethodId ?? null
+    } else {
+      reg.payment_method_id = paymentMethodId ?? null
+    }
     reg.payment_reference = cleanRef
     reg.payment_proof_path = paymentProofPath ?? null
     reg.payment_submitted_at = new Date(nowMs).toISOString()
@@ -962,8 +1064,27 @@ export const openPlayOperations = {
     const db = load()
     const userId = db.sessionUserId
     if (!userId || isPlatformSuperadmin(db, userId)) throw new Error('Please sign in as a player')
-    const op = db.openPlays.find((x) => x.id === openPlayId && x.club_id)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    const op = db.openPlays.find((x) => x.id === openPlayId)
+    if (!op) throw new Error('Open play session not found')
+    if (op.host_user_id) {
+      const reg = ensureOpRegs(db).find((r) => r.open_play_id === op.id && r.user_id === userId && ACTIVE_OP_STATUSES.has(r.status))
+      if (!reg) throw new Error('No active registration found for this session')
+      if (reg.status === 'awaiting_confirmation') {
+        throw new Error('Your payment was already sent and is waiting for the host to confirm.')
+      }
+      const nowMs = Date.now()
+      if (reg.status === 'confirmed' && nowMs >= new Date(op.start_at).getTime()) {
+        throw new Error('Cannot leave after the session has started')
+      }
+      reg.status = 'cancelled'
+      reg.waitlist_position = null
+      reg.hold_expires_at = null
+      reg.offer_expires_at = null
+      reg.updated_at = new Date(nowMs).toISOString()
+      save(db)
+      return { ...reg }
+    }
+    if (!op.club_id) throw new Error('Open play session not found')
     const member = db.members.find((m) => m.club_id === op.club_id && m.user_id === userId)
     if (!member) throw new Error('Registration not found')
     const reg = ensureOpRegs(db).find((r) => r.open_play_id === op.id && r.member_id === member.id && ACTIVE_OP_STATUSES.has(r.status))
@@ -990,6 +1111,49 @@ export const openPlayOperations = {
     if (!userId) throw new Error('Please sign in')
     const reg = ensureOpRegs(db).find((r) => r.id === registrationId)
     if (!reg) throw new Error('Registration not found')
+    const op = db.openPlays.find((x) => x.id === reg.open_play_id)
+    if (!op) throw new Error('Open play session not found')
+    if (op.host_user_id) {
+      const isHost = op.host_user_id === userId
+      const mgr = (db.openPlayManagers ?? []).find((m) => m.open_play_id === op.id && m.user_id === userId && m.can_confirm_payments)
+      if (!isHost && !mgr) {
+        throw new Error('Only the event host can decide payments')
+      }
+      if (reg.user_id === userId) {
+        throw new Error('Another manager must decide your own registration')
+      }
+      const nowMs = Date.now()
+      const cleanReason = reason?.trim() || ''
+      if (decision === 'reject' && (!cleanReason || cleanReason.length > 200)) {
+        throw new Error('Enter a short reason (1 to 200 characters)')
+      }
+      if (decision === 'confirm') {
+        if (op.status === 'cancelled') throw new Error('Cannot confirm a registration for a cancelled session')
+        if (reg.status !== 'awaiting_confirmation' && reg.status !== 'holding') {
+          throw new Error('This registration is not waiting for payment confirmation')
+        }
+        reg.status = 'confirmed'
+        reg.confirmed_at = new Date(nowMs).toISOString()
+        reg.hold_expires_at = null
+        reg.offer_expires_at = null
+        reg.waitlist_position = null
+        reg.decision_reason = null
+        reg.updated_at = new Date(nowMs).toISOString()
+      } else {
+        if (reg.status === 'rejected' || reg.status === 'cancelled' || reg.status === 'expired') {
+          throw new Error('Registration is already closed')
+        }
+        reg.status = 'rejected'
+        reg.decision_reason = cleanReason
+        reg.hold_expires_at = null
+        reg.offer_expires_at = null
+        reg.waitlist_position = null
+        reg.updated_at = new Date(nowMs).toISOString()
+      }
+      save(db)
+      return { ...reg }
+    }
+    if (!reg.club_id) throw new Error('Open play session not found')
     const isSuper = isPlatformSuperadmin(db, userId)
     const role = clubRoleFor(db, userId, reg.club_id)
     if (!isSuper && role !== 'admin' && role !== 'staff') {
@@ -1005,8 +1169,6 @@ export const openPlayOperations = {
     if (ownMember && ownMember.id === reg.member_id) {
       throw new Error('Another staff member or an admin must decide your own registration')
     }
-    const op = db.openPlays.find((x) => x.id === reg.open_play_id && x.club_id === reg.club_id)
-    if (!op) throw new Error('Open play session not found')
     const nowMs = Date.now()
     sweepOpenPlay(db, op, nowMs)
     const cleanReason = reason?.trim() || ''
@@ -1200,10 +1362,11 @@ export const openPlayOperations = {
     const db = load()
     const clubId = activeClubId(db)
     const op = db.openPlays.find((x) => x.id === openPlayId && x.club_id === clubId)
-    if (!op) throw new Error('Session not found')
+    if (!op || !op.club_id) throw new Error('Session not found')
+    const opClubId = op.club_id
     if (op.status === 'cancelled' || op.status === 'completed') throw new Error('Session closed')
     const member = db.members.find((m) => m.id === memberId)
-    if (member && member.club_id !== op.club_id) throw new Error('Member belongs to another club')
+    if (member && member.club_id !== opClubId) throw new Error('Member belongs to another club')
     const existing = db.openPlaySignups.find(
       (s) => s.open_play_id === openPlayId && s.member_id === memberId && s.status !== 'cancelled',
     )
@@ -1212,8 +1375,8 @@ export const openPlayOperations = {
     const status = joined >= op.capacity ? 'waitlist' : 'joined'
     const row: OpenPlaySignup = {
       id: uid('ops'),
-      club_id: op.club_id,
-      venue_id: op.venue_id,
+      club_id: opClubId,
+      venue_id: op.venue_id ?? undefined,
       open_play_id: openPlayId,
       member_id: memberId,
       status,
@@ -1223,7 +1386,7 @@ export const openPlayOperations = {
     if (status === 'joined' && op.fee > 0) {
       db.transactions.unshift({
         id: uid('tx'),
-        club_id: op.club_id,
+        club_id: opClubId,
         venue_id: op.venue_id ?? null,
         verification_status: 'unverified',
         member_id: memberId,
@@ -1236,7 +1399,7 @@ export const openPlayOperations = {
     }
     db.notifications.unshift({
       id: uid('n'),
-      club_id: op.club_id,
+      club_id: opClubId,
       venue_id: op.venue_id ?? null,
       user_id: userId,
       title: status === 'joined' ? 'Open play joined' : 'Waitlisted',
@@ -1251,7 +1414,7 @@ export const openPlayOperations = {
       const fire = new Date(new Date(op.start_at).getTime() - 60 * 60000)
       db.reminders.push({
         id: uid('rm'),
-        club_id: op.club_id,
+        club_id: opClubId,
         venue_id: op.venue_id ?? null,
         user_id: userId,
         kind: 'open_play_reminder',
@@ -1318,7 +1481,49 @@ export const openPlayOperations = {
     const userId = db.sessionUserId
     if (!userId) throw new Error('Please sign in')
     const op = db.openPlays.find((x) => x.id === input.open_play_id)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
+    if (op.host_user_id) {
+      const isHost = op.host_user_id === userId
+      const isMgr = (db.openPlayManagers ?? []).some((m) => m.open_play_id === op.id && m.user_id === userId)
+      if (!isHost && !isMgr) throw new Error('You do not have permission to manage this session')
+      if (op.status === 'cancelled' || op.status === 'completed') {
+        throw new Error('Cannot add walk-ins to a closed or cancelled session')
+      }
+      const guestName = input.guest_name ? tidyName(input.guest_name) : ''
+      if (!guestName) throw new Error('Enter the walk-in guest name')
+      const nowMs = Date.now()
+      const regs = ensureOpRegs(db)
+      const occupied = regs.filter((r) => r.open_play_id === op.id && isOccupying(r, nowMs)).length
+      const isOver = occupied >= op.capacity
+      if (isOver && !input.allow_over_capacity) {
+        throw new Error('Session is full. Turn on "Seat past capacity" to add a walk-in.')
+      }
+      const amount = input.payment_method === 'comped'
+        ? 0
+        : Math.round(Math.max(0, Number(input.amount ?? op.fee ?? 0)) * 100) / 100
+      const reg: OpenPlayRegistration = {
+        id: uid('opr'),
+        club_id: null,
+        venue_id: null,
+        open_play_id: op.id,
+        member_id: null,
+        guest_name: guestName,
+        is_walk_in: true,
+        is_over_capacity: isOver,
+        door_payment_method: input.payment_method,
+        checked_in_at: new Date(nowMs).toISOString(),
+        status: 'confirmed',
+        fee_amount: amount,
+        platform_fee_php: 0,
+        confirmed_at: new Date(nowMs).toISOString(),
+        created_at: new Date(nowMs).toISOString(),
+        updated_at: new Date(nowMs).toISOString(),
+      }
+      regs.push(reg)
+      save(db)
+      return { ...reg, member_name: guestName, member_code: 'Guest' }
+    }
+    if (!op.club_id) throw new Error('Open play session not found')
     const isSuper = isPlatformSuperadmin(db, userId)
     const role = clubRoleFor(db, userId, op.club_id)
     const isMgr = (db.openPlayManagers ?? []).some((m) => m.club_id === op.club_id && m.open_play_id === op.id && m.user_id === userId)
@@ -1406,7 +1611,19 @@ export const openPlayOperations = {
     const reg = ensureOpRegs(db).find((r) => r.id === registrationId)
     if (!reg) throw new Error('Registration not found')
     const op = db.openPlays.find((x) => x.id === reg.open_play_id)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
+    if (op.host_user_id) {
+      const isHost = op.host_user_id === userId
+      const isMgr = (db.openPlayManagers ?? []).some((m) => m.open_play_id === op.id && m.user_id === userId)
+      if (!isHost && !isMgr) throw new Error('You do not have permission to manage this session')
+      if (reg.status !== 'confirmed') throw new Error('Only confirmed players can be checked in')
+      reg.checked_in_at = checkedIn ? todayISO() : null
+      reg.updated_at = todayISO()
+      save(db)
+      const p = reg.user_id ? db.profiles.find((row) => row.id === reg.user_id) : undefined
+      return { ...reg, member_name: p?.full_name ?? reg.guest_name ?? 'Walk-in guest', member_code: reg.guest_name ? 'Guest' : '' }
+    }
+    if (!op.club_id) throw new Error('Open play session not found')
     const isSuper = isPlatformSuperadmin(db, userId)
     const role = clubRoleFor(db, userId, op.club_id)
     const isMgr = (db.openPlayManagers ?? []).some((m) => m.club_id === op.club_id && m.open_play_id === op.id && m.user_id === userId)
@@ -1427,7 +1644,23 @@ export const openPlayOperations = {
     const reg = ensureOpRegs(db).find((r) => r.id === registrationId)
     if (!reg) throw new Error('Registration not found')
     const op = db.openPlays.find((x) => x.id === reg.open_play_id)
-    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!op) throw new Error('Open play session not found')
+    if (op.host_user_id) {
+      const isHost = op.host_user_id === userId
+      const isMgr = (db.openPlayManagers ?? []).some((m) => m.open_play_id === op.id && m.user_id === userId)
+      if (!isHost && !isMgr) throw new Error('You do not have permission to manage this session')
+      reg.status = 'cancelled'
+      reg.decision_reason = reason?.trim() || 'Removed by host'
+      reg.waitlist_position = null
+      reg.hold_expires_at = null
+      reg.offer_expires_at = null
+      reg.checked_in_at = null
+      reg.updated_at = todayISO()
+      save(db)
+      const p = reg.user_id ? db.profiles.find((row) => row.id === reg.user_id) : undefined
+      return { ...reg, member_name: p?.full_name ?? reg.guest_name ?? 'Walk-in guest', member_code: reg.guest_name ? 'Guest' : '' }
+    }
+    if (!op.club_id) throw new Error('Open play session not found')
     const isSuper = isPlatformSuperadmin(db, userId)
     const role = clubRoleFor(db, userId, op.club_id)
     const isMgr = (db.openPlayManagers ?? []).some((m) => m.club_id === op.club_id && m.open_play_id === op.id && m.user_id === userId)
@@ -1582,7 +1815,7 @@ export const openPlayOperations = {
     reg.refunded_at = todayISO()
     reg.updated_at = todayISO()
     if (isSuper) {
-      audit(db, userId, 'open_play.refund_marked', reg.club_id, { registration_id: reg.id, open_play_id: reg.open_play_id })
+      audit(db, userId, 'open_play.refund_marked', reg.club_id ?? null, { registration_id: reg.id, open_play_id: reg.open_play_id })
     }
     save(db)
     return { ...reg }
@@ -1592,27 +1825,40 @@ export const openPlayOperations = {
     const db = load()
     const userId = db.sessionUserId
     if (!userId) throw new Error('Please sign in')
-    const isSuper = isPlatformSuperadmin(db, userId)
-    const clubId = clubIdOverride ?? activeClubId(db)
-    const op = db.openPlays.find((x) => x.id === openPlayId && (isSuper ? (!clubIdOverride || x.club_id === clubIdOverride) : x.club_id === clubId))
-    if (!op || !op.club_id) throw new Error('Open play session not found')
-    if (!isSuper && clubRoleFor(db, userId, op.club_id) !== 'admin') {
-      throw new Error('Club admin access required')
-    }
-    if (op.status === 'cancelled') {
+    const op = db.openPlays.find((x) => x.id === openPlayId)
+    if (op?.host_user_id) {
+      if (op.host_user_id !== userId) {
+        throw new Error('Only the event host can cancel this session')
+      }
+      if (op.status === 'cancelled') return { id: op.id, status: 'cancelled' }
+      op.status = 'cancelled'
+      op.is_published = false
+      op.cancelled_at = todayISO()
+      save(db)
       return { id: op.id, status: 'cancelled' }
     }
-    if ((op.status !== 'open' && op.status !== 'full') || new Date(op.end_at).getTime() <= Date.now()) {
+    const isSuper = isPlatformSuperadmin(db, userId)
+    const clubId = clubIdOverride ?? activeClubId(db)
+    const clubOp = db.openPlays.find((x) => x.id === openPlayId && (isSuper ? (!clubIdOverride || x.club_id === clubIdOverride) : x.club_id === clubId))
+    if (!clubOp || !clubOp.club_id) throw new Error('Open play session not found')
+    if (!isSuper && clubRoleFor(db, userId, clubOp.club_id) !== 'admin') {
+      throw new Error('Club admin access required')
+    }
+    const targetOp = clubOp
+    if (targetOp.status === 'cancelled') {
+      return { id: targetOp.id, status: 'cancelled' }
+    }
+    if ((targetOp.status !== 'open' && targetOp.status !== 'full') || new Date(targetOp.end_at).getTime() <= Date.now()) {
       throw new Error('This session has already ended, so it cannot be cancelled')
     }
-    op.status = 'cancelled'
-    op.is_published = false
-    op.cancelled_at = todayISO()
+    targetOp.status = 'cancelled'
+    targetOp.is_published = false
+    targetOp.cancelled_at = todayISO()
     const notifiedUsers = new Set<string>()
     for (const r of ensureOpRegs(db)) {
-      if (r.open_play_id !== op.id || r.club_id !== op.club_id) continue
+      if (r.open_play_id !== targetOp.id || r.club_id !== targetOp.club_id) continue
       if (['confirmed', 'awaiting_confirmation', 'holding', 'offered', 'waitlisted'].includes(r.status)) {
-        const member = r.member_id ? db.members.find((m) => m.club_id === op.club_id && m.id === r.member_id) : undefined
+        const member = r.member_id ? db.members.find((m) => m.club_id === targetOp.club_id && m.id === r.member_id) : undefined
         const paid = (r.status === 'awaiting_confirmation' || r.status === 'confirmed')
           && Boolean(r.payment_submitted_at || r.payment_reference)
           && Number(r.fee_amount ?? 0) + Number(r.platform_fee_php ?? 0) > 0
@@ -1623,10 +1869,10 @@ export const openPlayOperations = {
         if (member?.user_id && !notifiedUsers.has(member.user_id)) {
           notifiedUsers.add(member.user_id)
           notifyMember(
-            db, op.club_id, op.venue_id, member.id, 'Open play cancelled',
+            db, targetOp.club_id!, targetOp.venue_id ?? undefined, member.id, 'Open play cancelled',
             paid
-              ? `${op.title} has been cancelled by the club. Your payment is flagged for a manual refund.`
-              : `${op.title} has been cancelled by the club.`,
+              ? `${targetOp.title} has been cancelled by the club. Your payment is flagged for a manual refund.`
+              : `${targetOp.title} has been cancelled by the club.`,
           )
         }
       }
@@ -1640,15 +1886,37 @@ export const openPlayOperations = {
       }
     }
     if (isSuper) {
-      audit(db, userId, 'open_play.cancel', op.club_id, { open_play_id: op.id, title: op.title })
+      audit(db, userId, 'open_play.cancel', targetOp.club_id ?? null, { open_play_id: targetOp.id, title: targetOp.title })
     }
     save(db)
-    return { id: op.id, status: 'cancelled' }
+    return { id: targetOp.id, status: 'cancelled' }
   },
   deleteOpenPlay(openPlayId: string, clubIdOverride?: string): { id: string; deleted: true } {
     const db = load()
     const userId = db.sessionUserId
     if (!userId) throw new Error('Please sign in')
+    const hostedIdx = db.openPlays.findIndex((x) => x.id === openPlayId && Boolean(x.host_user_id))
+    if (hostedIdx >= 0) {
+      const hostedOp = db.openPlays[hostedIdx]
+      if (hostedOp.host_user_id !== userId) {
+        throw new Error('Only the event host can delete this session')
+      }
+      const hasRegs = ensureOpRegs(db).some((r) => r.open_play_id === hostedOp.id)
+      const rallyIds = new Set((db.rallySessions ?? []).filter((rs) => rs.open_play_id === hostedOp.id).map((rs) => rs.id))
+      const hasRallyMatches = rallyIds.size > 0 && (db.rallyMatches ?? []).some((rm) => rallyIds.has(rm.rally_session_id))
+      if (hasRegs || hasRallyMatches) {
+        throw new Error('This session already has player registrations or game history. Cancel it instead.')
+      }
+      db.openPlays.splice(hostedIdx, 1)
+      if (rallyIds.size > 0) {
+        db.rallySessions = (db.rallySessions ?? []).filter((rs) => !rallyIds.has(rs.id))
+        db.rallyPlayers = (db.rallyPlayers ?? []).filter((rp) => !rallyIds.has(rp.rally_session_id))
+      }
+      db.openPlayManagers = (db.openPlayManagers ?? []).filter((m) => m.open_play_id !== hostedOp.id)
+      db.openPlayMessages = (db.openPlayMessages ?? []).filter((m) => m.open_play_id !== hostedOp.id)
+      save(db)
+      return { id: hostedOp.id, deleted: true }
+    }
     const isSuper = isPlatformSuperadmin(db, userId)
     const clubId = clubIdOverride ?? activeClubId(db)
     const idx = db.openPlays.findIndex((x) => x.id === openPlayId && (isSuper ? (!clubIdOverride || x.club_id === clubIdOverride) : x.club_id === clubId))

@@ -1,6 +1,6 @@
 import type { DemoFeeBill, DemoFeePayment, DemoFeeProof, DemoFeeReminder } from './platformFees'
 import type { PlatformFeePayTo, PlatformFeeQr } from '../../types'
-import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, EventEligibility, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlayManager, OpenPlayMessage, OpenPlayRegistration, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, PlayerBadge, PlayerSeasonRating, Profile, RallyMatch, RallyPlayer, RallySession, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
+import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, EventEligibility, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlayManager, OpenPlayMessage, OpenPlayRegistration, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, PlayerBadge, PlayerPaymentMethod, PlayerSeasonRating, Profile, RallyMatch, RallyPlayer, RallySession, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
 
 /** Platform role, granted by trusted provisioning only. */
 export interface DemoPlatformRole {
@@ -81,9 +81,10 @@ export interface DemoDB {
   openPlaySignups: OpenPlaySignup[]
   /** Optional so browser data saved before open play share links existed still loads. */
   openPlayRegistrations?: OpenPlayRegistration[]
-  openPlaySeries?: Array<{ id: string; club_id: string; title: string; session_count: number; created_at: string }>
+  openPlaySeries?: Array<{ id: string; club_id: string | null; host_user_id?: string | null; title: string; session_count: number; created_at: string }>
   openPlayManagers?: OpenPlayManager[]
-  openPlayMessages?: Array<OpenPlayMessage & { club_id: string; deleted_at?: string | null }>
+  openPlayMessages?: Array<OpenPlayMessage & { club_id: string | null; deleted_at?: string | null }>
+  playerPaymentMethods?: PlayerPaymentMethod[]
   rallySessions?: RallySession[]
   rallyPlayers?: RallyPlayer[]
   rallyMatches?: DemoRallyMatch[]

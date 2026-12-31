@@ -122,6 +122,11 @@ function SessionDetails({ op, hideWaitlist = false }: { op: OpenPlaySession; hid
         {op.is_published === false ? (
           <span className="pill pill-muted">Draft</span>
         ) : null}
+        {op.venue_approval_status === 'pending' ? (
+          <span className="pill pill-warn">Pending club approval</span>
+        ) : op.venue_approval_status === 'declined' ? (
+          <span className="pill pill-warn">Venue declined</span>
+        ) : null}
         {op.status !== 'open' ? (
           <span className={`pill ${op.status === 'cancelled' ? 'pill-warn' : 'pill-muted'}`}>{friendlyStatus(op.status)}</span>
         ) : null}
@@ -201,9 +206,14 @@ export function MemberOpenPlay() {
       const hosting = typeof api.listMyManagedOpenPlays === 'function'
         ? await api.listMyManagedOpenPlays().catch(() => [])
         : []
+      const ownHosted = typeof api.listMyHostedOpenPlays === 'function'
+        ? await api.listMyHostedOpenPlays().catch(() => [])
+        : []
+      const mergedMap = new Map<string, OpenPlaySession>()
+      for (const item of [...ownHosted, ...hosting]) mergedMap.set(item.id, item)
       if (!isLatest()) return
       setList(ops)
-      setManaged(hosting)
+      setManaged(Array.from(mergedMap.values()).sort((a, b) => +new Date(a.start_at) - +new Date(b.start_at)))
       setLoadFailed(false)
     } catch {
       if (isLatest()) setLoadFailed(true)
@@ -222,6 +232,11 @@ export function MemberOpenPlay() {
     <AppShell role="member">
       <AppHeader title="Open play" subtitle="Join a drop-in game — no private court needed" right={<SignOutButton />} />
       <main className="safe-bottom px-4 pt-4 space-y-3">
+        <div className="flex flex-wrap justify-end">
+          <Link to="/host/open-play/new" className="btn-primary min-h-12">
+            <Plus size={16} aria-hidden /> Host open play
+          </Link>
+        </div>
         {managed.length > 0 ? (
           <section className="space-y-2" aria-labelledby="hosting-sessions-heading">
             <h2 id="hosting-sessions-heading" className="text-subtitle font-bold text-ink px-1">
@@ -231,6 +246,17 @@ export function MemberOpenPlay() {
               <div key={op.id} className="card p-4 space-y-3">
                 <SessionDetails op={op} />
                 <div className="flex flex-wrap gap-2">
+                  <Link
+                    to={op.is_player_hosted || !op.club_slug ? `/open-play/${op.id}` : `/clubs/${op.club_slug}/open-play/${op.id}`}
+                    className="btn-secondary min-h-12"
+                  >
+                    Open page
+                  </Link>
+                  {op.is_player_hosted && op.host_user_id === userId ? (
+                    <Link to={`/host/open-play/${op.id}/edit`} className="btn-secondary min-h-12">
+                      <Edit3 size={16} aria-hidden /> Edit
+                    </Link>
+                  ) : null}
                   <button type="button" className="btn-secondary min-h-12" onClick={() => setDoorSessionId(op.id)}>
                     <DoorOpen size={16} aria-hidden /> Door &amp; walk-ins
                   </button>
@@ -320,6 +346,10 @@ export function OpenPlayManage({
 }) {
   const { user, activeClub } = useAuth()
   const [list, setList] = useState<OpenPlaySession[]>([])
+  const [venueRequests, setVenueRequests] = useState<OpenPlaySession[]>([])
+  const [busyVenueReqId, setBusyVenueReqId] = useState<string | null>(null)
+  const [decliningVenueReqId, setDecliningVenueReqId] = useState<string | null>(null)
+  const [declineVenueReason, setDeclineVenueReason] = useState('')
   const [courts, setCourts] = useState<Court[]>([])
   const [venues, setVenues] = useState<Venue[]>([])
   const [venueId, setVenueId] = useState('')
@@ -397,8 +427,13 @@ export function OpenPlayManage({
         ])
       }
       if (!isLatest()) return
+      const nextVenueRequests = canManageForm && typeof api.listClubHostedVenueRequests === 'function'
+        ? await api.listClubHostedVenueRequests(resolvedVenueId || undefined, platformClubId).catch(() => [])
+        : []
+      if (!isLatest()) return
       setVenues(accessibleVenues)
       setList(ops)
+      setVenueRequests(nextVenueRequests)
       setCourts(c)
       setSelectedCourtIds((current) => (current.length > 0 ? current : c[0]?.id ? [c[0].id] : []))
       setLoadFailed(false)
@@ -407,7 +442,7 @@ export function OpenPlayManage({
     } finally {
       if (isLatest()) setLoading(false)
     }
-  }, [platformClubId, role, user?.id, venueId])
+  }, [canManageForm, platformClubId, role, user?.id, venueId])
 
   useEffect(() => {
     void reload()
@@ -667,6 +702,28 @@ export function OpenPlayManage({
       setMsg(err instanceof Error ? err.message : 'Could not delete session')
     } finally {
       setBusyOpId(null)
+      setTimeout(() => setMsg(null), 4000)
+    }
+  }
+
+  async function decideVenueRequest(openPlayId: string, decision: 'approve' | 'decline', applyToSeries = false) {
+    setBusyVenueReqId(openPlayId)
+    try {
+      await api.decideClubHostedVenueRequest(
+        openPlayId,
+        decision,
+        decision === 'decline' ? (declineVenueReason.trim() || 'Declined by the club') : null,
+        applyToSeries,
+        platformClubSlug ?? activeClub?.slug,
+      )
+      setDecliningVenueReqId(null)
+      setDeclineVenueReason('')
+      setMsg(decision === 'approve' ? 'Venue request approved' : 'Venue request declined')
+      await reload(true)
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not update venue request')
+    } finally {
+      setBusyVenueReqId(null)
       setTimeout(() => setMsg(null), 4000)
     }
   }
@@ -965,6 +1022,113 @@ export function OpenPlayManage({
             {editingId ? 'Save changes' : repeatWeekly ? `Publish ${repeatWeeks} weekly sessions` : isPublished ? 'Publish session' : 'Save draft'}
           </button>
         </form>
+      ) : null}
+
+      {canManageForm && venueRequests.length > 0 ? (
+        <section className="card p-4 space-y-3" aria-labelledby="venue-requests-heading">
+          <div>
+            <h2 id="venue-requests-heading" className="text-subtitle font-bold text-ink">
+              Community venue requests ({venueRequests.filter((r) => r.venue_approval_status === 'pending').length} pending)
+            </h2>
+            <p className="text-body text-muted">
+              Approving lets players see and join a community-hosted event at your venue. It does not reserve a court.
+            </p>
+          </div>
+          <ul className="space-y-3">
+            {venueRequests.map((req) => {
+              const isPending = req.venue_approval_status === 'pending'
+              const isBusy = busyVenueReqId === req.id
+              return (
+                <li key={req.id} className="rounded-xl border border-line bg-slate-50/70 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-body font-bold text-ink">{req.title}</p>
+                        <span className={`pill ${isPending ? 'pill-warn' : 'pill-muted'}`}>
+                          {isPending ? 'Pending' : 'Declined'}
+                        </span>
+                      </div>
+                      <p className="text-caption text-muted">
+                        Host: {req.host_display_name ?? 'Player'} · {req.venue_name ?? 'Venue'}
+                      </p>
+                      <p className="text-caption text-ink">
+                        {fmtDateTimeRange(req.start_at, req.end_at)} (PH) · {req.capacity} players ·{' '}
+                        {Number(req.fee ?? 0) > 0 ? peso(Number(req.fee)) : 'Free'}
+                      </p>
+                      {req.venue_approval_reason ? (
+                        <p className="text-caption text-muted">Reason: {req.venue_approval_reason}</p>
+                      ) : null}
+                    </div>
+                    <Link to={`/open-play/${req.id}`} className="btn-secondary min-h-12">
+                      View event
+                    </Link>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void decideVenueRequest(req.id, 'approve', false)}
+                      className="btn-primary min-h-12"
+                    >
+                      <CheckCircle2 size={16} aria-hidden /> Approve venue
+                    </button>
+                    {req.series_id && isPending ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void decideVenueRequest(req.id, 'approve', true)}
+                        className="btn-secondary min-h-12"
+                      >
+                        Approve all in series
+                      </button>
+                    ) : null}
+                    {isPending ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setDecliningVenueReqId((curr) => (curr === req.id ? null : req.id))}
+                        className="btn-compact btn-compact-danger min-h-12"
+                      >
+                        <XCircle size={16} aria-hidden /> Decline
+                      </button>
+                    ) : null}
+                  </div>
+                  {decliningVenueReqId === req.id ? (
+                    <div className="space-y-2 pt-1">
+                      <input
+                        className="input min-h-12"
+                        aria-label="Reason for declining venue request"
+                        placeholder="Optional reason for declining (e.g. court not booked)"
+                        value={declineVenueReason}
+                        onChange={(e) => setDeclineVenueReason(e.target.value)}
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void decideVenueRequest(req.id, 'decline', false)}
+                          className="btn-compact btn-compact-danger min-h-12"
+                        >
+                          Confirm decline
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDecliningVenueReqId(null)
+                            setDeclineVenueReason('')
+                          }}
+                          className="btn-secondary min-h-12"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
       ) : null}
 
       {loading ? (

@@ -1127,6 +1127,53 @@ export const openPlayRankingRelease = Object.freeze({
     dryRun: 'rally_staging_backup_20261227_open_play_ranking_r1_dryrun' }),
 })
 
+// Staging at 81 migrations: the ranking release, then PR #100 (open play on several courts, manual refund flags), which
+// was applied directly as 20270102093124 on 2027-01-02, outside the release runner. This release adds the review fixes.
+// The apply refuses it until the owner's approval of its manifest SHA-256 is recorded.
+const directCourtsMigration = '20270102093124'
+export const openPlayCourtsMigrations = Object.freeze(['20270102100000_open_play_multi_court_fixes.sql'])
+
+// The save function gains a version that takes a court list, so the two postflights that name it need copies.
+const courtsCopies = Object.freeze({
+  'open_play_ranking_postflight.sql': 'open_play_ranking_courts_postflight.sql',
+  'analytics_addons_events_levels_postflight.sql': 'analytics_addons_events_courts_postflight.sql',
+})
+const withCourtsCopy = file => courtsCopies[file] ?? file
+
+export const openPlayCourtsRelease = Object.freeze({
+  id: 'open-play-court-fixes-20270102',
+  title: 'Open play on several courts: refund flags and table access fixes',
+  baseVersions: Object.freeze([...openPlayRankingRelease.baseVersions,
+    ...openPlayRankingMigrations.map(name => name.slice(0, 14)), directCourtsMigration].sort()),
+  migrations: openPlayCourtsMigrations,
+  // The SQL that runs and the code that runs it. Approval pins all of these bytes.
+  files: Object.freeze([...openPlayCourtsMigrations.map(name => `supabase/migrations/${name}`),
+    'supabase/verification/open_play_courts_postflight.sql',
+    'supabase/verification/open_play_ranking_courts_state_check.sql',
+    ...openPlayRankingRelease.files.filter(path => path.startsWith('supabase/verification/') || path.startsWith('scripts/'))
+      .map(path => path.startsWith('supabase/verification/')
+        ? `supabase/verification/${withCourtsCopy(path.slice('supabase/verification/'.length))}` : path)]),
+  integrityCheck: openPlayRankingRelease.integrityCheck,
+  stateCheck: Object.freeze({ file: 'open_play_ranking_courts_state_check.sql', kind: 'openPlayRanking' }),
+  postChecks: Object.freeze([
+    Object.freeze({ file: 'open_play_courts_postflight.sql', kind: 'openPlayCourts', ignore: Object.freeze([]) }),
+    // Earlier postflights count 22 to 80 migrations; this release brings staging to 82.
+    Object.freeze({ file: 'open_play_ranking_courts_postflight.sql', kind: 'openPlayRanking',
+      ignore: Object.freeze(['ledger_has_open_play_ranking']) }),
+    ...openPlayRankingRelease.postChecks.slice(1)
+      .map(check => Object.freeze({ ...check, file: withCourtsCopy(check.file) })),
+  ]),
+  isolation: Object.freeze({ file: 'two_club_isolation_service_fee.sql', plan: 55 }),
+  dirs: Object.freeze({
+    capture: 'docs/release-private/staging-backup-20270102-open-play-court-fixes-r1',
+    restore: 'docs/release-private/staging-backup-restore-20270102-open-play-court-fixes-r1',
+    dryRun: 'docs/release-private/open-play-court-fixes-staging-dryrun-20270102-r1',
+    apply: 'docs/release-private/open-play-court-fixes-staging-apply-20270102-r1',
+  }),
+  databases: Object.freeze({ restore: 'rally_staging_backup_20270102_open_play_court_fixes_r1_restore',
+    dryRun: 'rally_staging_backup_20270102_open_play_court_fixes_r1_dryrun' }),
+})
+
 export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRelease,
   [advisorFollowupRelease.id]: advisorFollowupRelease, [courtMarketplaceRelease.id]: courtMarketplaceRelease,
   [courtPhotosRelease.id]: courtPhotosRelease, [clubProfileRelease.id]: clubProfileRelease,
@@ -1146,7 +1193,8 @@ export const releases = Object.freeze({ [advisorFixesRelease.id]: advisorFixesRe
   [tournamentEventsRelease.id]: tournamentEventsRelease,
   [analyticsAddonsEventsRelease.id]: analyticsAddonsEventsRelease,
   [openPlayUpgradesRelease.id]: openPlayUpgradesRelease,
-  [openPlayRankingRelease.id]: openPlayRankingRelease })
+  [openPlayRankingRelease.id]: openPlayRankingRelease,
+  [openPlayCourtsRelease.id]: openPlayCourtsRelease })
 
 export function getRelease(id) {
   assert.ok(Object.hasOwn(releases, id ?? ''), `Unknown release: ${id}. Known: ${Object.keys(releases).join(', ')}`)

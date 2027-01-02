@@ -784,11 +784,11 @@ export function ScheduleBoard({
               <details className="schedule-earlier">
                 <summary>Earlier today ({over.length})</summary>
                 <div className="space-y-2 pt-2">
-                  {over.map((b) => <ListEntry key={b.id} block={b} />)}
+                  {over.map((b) => <ListEntry key={`${b.id}:${b.court_id}`} block={b} />)}
                 </div>
               </details>
             ) : null}
-            {ahead.map((b) => <ListEntry key={b.id} block={b} />)}
+            {ahead.map((b) => <ListEntry key={`${b.id}:${b.court_id}`} block={b} />)}
             {!tv && ahead.length === 0 ? (
               <p className="text-body text-slate-600 card p-4">{over.length ? 'Nothing else scheduled today.' : 'Nothing scheduled.'}</p>
             ) : null}

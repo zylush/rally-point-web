@@ -2015,10 +2015,27 @@ export interface TournamentPoolStandings {
   standings: TournamentTeamStanding[]
 }
 
+export interface TournamentCategorySummary {
+  id: string
+  club_id: string
+  event_id: string
+  name: string
+  description?: string | null
+  sort_order: number
+  created_at: string
+  updated_at?: string
+  division_count: number
+  total_players: number
+  divisions: TournamentSummary[]
+}
+
 export interface TournamentSummary {
   id: string
   club_id: string
   event_id?: string | null
+  category_id?: string | null
+  category_name?: string | null
+  category_order?: number | null
   division_label?: string | null
   division_order?: number
   venue_id?: string | null
@@ -2063,6 +2080,7 @@ export interface TournamentSummary {
   active_matches: number
   completed_matches: number
   total_matches: number
+  has_match_results?: boolean
   champion_label?: string | null
 }
 
@@ -2077,8 +2095,10 @@ export interface TournamentEventSummary {
   status: TournamentStatus
   created_at: string
   updated_at?: string
+  category_count?: number
   division_count: number
   total_players: number
+  categories?: TournamentCategorySummary[]
   divisions?: TournamentSummary[]
 }
 
@@ -2101,6 +2121,7 @@ export interface PublicTournamentEventSummary extends TournamentEventSummary {
 export interface TournamentEventDetail {
   club: PublicClub | null
   event: TournamentEventSummary
+  categories?: TournamentCategorySummary[]
   divisions: TournamentSummary[]
   can_manage?: boolean
 }
@@ -2147,6 +2168,10 @@ export interface CreateTournamentInput {
 }
 
 export interface CreateTournamentEventDivisionInput {
+  category_id?: string | null
+  category_name?: string | null
+  category_description?: string | null
+  category_order?: number | null
   division_label: string
   format: TournamentFormat
   team_size: 1 | 2
@@ -2232,6 +2257,41 @@ export interface UpdateTournamentEventInput {
 
 export interface AddEventDivisionInput extends CreateTournamentEventDivisionInput {
   event_id: string
+}
+
+export interface CreateEventCategoryInput {
+  event_id: string
+  name: string
+  description?: string | null
+  sort_order?: number | null
+}
+
+export interface UpdateEventCategoryInput {
+  category_id: string
+  name?: string | null
+  description?: string | null
+  sort_order?: number | null
+}
+
+export interface UpdateEventDivisionInput {
+  tournament_id: string
+  category_id?: string | null
+  division_label?: string | null
+  format?: TournamentFormat | null
+  team_size?: 1 | 2 | null
+  team_mode?: TournamentTeamMode | null
+  match_format?: TournamentMatchFormat | null
+  pool_count?: number | null
+  qualifiers_per_pool?: number | null
+  has_third_place?: boolean | null
+  swiss_rounds?: number | null
+  kotc_win_streak_cap?: number | null
+  division_order?: number | null
+}
+
+export interface ResetTournamentBracketInput {
+  tournament_id: string
+  reason: string
 }
 
 export interface UpsertTournamentTeamInput {

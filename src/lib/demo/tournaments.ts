@@ -2,8 +2,13 @@ import type {
   AddEventDivisionInput,
   CheckoutPaymentMethod,
   Club,
+  CreateEventCategoryInput,
   CreateTournamentEventDivisionInput,
   CreateTournamentEventInput,
+  ResetTournamentBracketInput,
+  TournamentCategorySummary,
+  UpdateEventCategoryInput,
+  UpdateEventDivisionInput,
   CreateTournamentInput,
   LeaderboardEntry,
   LeaderboardPlayerSummary,
@@ -63,6 +68,7 @@ import type {
   DemoDB,
   DemoLiveMatchSnapshot,
   DemoTournament,
+  DemoTournamentCategory,
   DemoTournamentEntry,
   DemoTournamentEvent,
   DemoTournamentMatch,
@@ -1011,10 +1017,19 @@ function buildSummary(db: DemoDB, tournament: DemoTournament): TournamentSummary
     (r) => r.club_id === tournament.club_id && r.tournament_id === tournament.id,
   )
 
+  const category = tournament.category_id
+    ? (db.clubTournamentCategories ?? []).find(
+        (c) => c.club_id === tournament.club_id && c.event_id === tournament.event_id && c.id === tournament.category_id,
+      )
+    : undefined
+
   return {
     id: tournament.id,
     club_id: tournament.club_id,
     event_id: tournament.event_id ?? null,
+    category_id: tournament.category_id ?? null,
+    category_name: category?.name ?? null,
+    category_order: category?.sort_order ?? null,
     division_label: tournament.division_label ?? null,
     division_order: tournament.division_order ?? 1,
     venue_id: tournament.venue_id,
@@ -1059,8 +1074,152 @@ function buildSummary(db: DemoDB, tournament: DemoTournament): TournamentSummary
     active_matches: matches.filter((m) => m.status === 'ready' || m.status === 'playing').length,
     completed_matches: matches.filter((m) => m.status === 'completed').length,
     total_matches: matches.filter((m) => m.status !== 'bye' && m.status !== 'voided').length,
+    has_match_results: matches.some((m) => m.status === 'playing' || m.status === 'completed'),
     champion_label: championLabel,
   }
+}
+
+
+function ensureEventCategoriesMigrated(db: DemoDB) {
+  db.clubTournamentCategories = db.clubTournamentCategories ?? []
+  db.clubTournamentAuditEvents = db.clubTournamentAuditEvents ?? []
+  for (const ev of db.clubTournamentEvents ?? []) {
+    let cats = db.clubTournamentCategories.filter((c) => c.club_id === ev.club_id && c.event_id === ev.id)
+    if (cats.length === 0) {
+      const defCat: DemoTournamentCategory = {
+        id: uid('tcat'),
+        club_id: ev.club_id,
+        event_id: ev.id,
+        name: 'General',
+        description: null,
+        sort_order: 1,
+        created_by: ev.created_by ?? null,
+        created_at: ev.created_at,
+        updated_at: ev.updated_at,
+      }
+      db.clubTournamentCategories.push(defCat)
+      cats = [defCat]
+    }
+    const defaultCat = cats.slice().sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at))[0]
+    for (const t of db.clubTournaments ?? []) {
+      if (t.club_id === ev.club_id && t.event_id === ev.id && !t.category_id) {
+        t.category_id = defaultCat.id
+      }
+    }
+  }
+}
+
+function ensureDemoCategory(
+  db: DemoDB,
+  clubId: string,
+  eventId: string,
+  rawName?: string | null,
+  rawDescription?: string | null,
+  sortOrder?: number | null,
+): DemoTournamentCategory {
+  db.clubTournamentCategories = db.clubTournamentCategories ?? []
+  const name = tidyText(rawName) || 'General'
+  if (name.length > 80) throw new Error('Category name must be 1 to 80 characters')
+  const description = tidyText(rawDescription) || null
+  if (description && description.length > 200) throw new Error('Category description is limited to 200 characters')
+  const existing = db.clubTournamentCategories.find(
+    (c) => c.club_id === clubId && c.event_id === eventId && c.name.toLowerCase() === name.toLowerCase(),
+  )
+  if (existing) return existing
+  const maxOrder = db.clubTournamentCategories
+    .filter((c) => c.club_id === clubId && c.event_id === eventId)
+    .reduce((m, c) => Math.max(m, c.sort_order), 0)
+  const now = todayISO()
+  const cat: DemoTournamentCategory = {
+    id: uid('tcat'),
+    club_id: clubId,
+    event_id: eventId,
+    name,
+    description,
+    sort_order: sortOrder && sortOrder >= 1 ? sortOrder : maxOrder + 1,
+    created_by: db.sessionUserId,
+    created_at: now,
+    updated_at: now,
+  }
+  db.clubTournamentCategories.push(cat)
+  return cat
+}
+
+function tournamentHasMatchResultsInDb(db: DemoDB, clubId: string, tournamentId: string): boolean {
+  return (db.clubTournamentMatches ?? []).some(
+    (m) => m.club_id === clubId && m.tournament_id === tournamentId && (m.status === 'playing' || m.status === 'completed'),
+  )
+}
+
+function recordDemoTournamentAudit(
+  db: DemoDB,
+  clubId: string,
+  eventId: string | null,
+  tournamentId: string | null,
+  action: string,
+  reason: string | null,
+  metadata: Record<string, unknown> = {},
+) {
+  db.clubTournamentAuditEvents = db.clubTournamentAuditEvents ?? []
+  db.clubTournamentAuditEvents.push({
+    id: uid('taudit'),
+    club_id: clubId,
+    event_id: eventId,
+    tournament_id: tournamentId,
+    action,
+    reason: tidyText(reason) || null,
+    actor_user_id: db.sessionUserId,
+    metadata,
+    created_at: todayISO(),
+  })
+  auditIfSuperadmin(db, `tournament.${action}`, clubId, {
+    ...(eventId ? { event_id: eventId } : {}),
+    ...(tournamentId ? { tournament_id: tournamentId } : {}),
+    ...(reason ? { reason } : {}),
+    ...metadata,
+  })
+}
+
+function buildEventCategories(
+  db: DemoDB,
+  event: DemoTournamentEvent,
+  opts: { includeCancelled: boolean; publishedOnly?: boolean },
+): TournamentCategorySummary[] {
+  ensureEventCategoriesMigrated(db)
+  const cats = (db.clubTournamentCategories ?? [])
+    .filter((c) => c.club_id === event.club_id && c.event_id === event.id)
+    .slice()
+    .sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+
+  return cats
+    .map((cat) => {
+      const divs = (db.clubTournaments ?? [])
+        .filter((t) =>
+          t.club_id === event.club_id
+          && t.event_id === event.id
+          && t.category_id === cat.id
+          && (opts.includeCancelled || t.status !== 'cancelled')
+          && (!opts.publishedOnly || (t.is_published ?? true)),
+        )
+        .slice()
+        .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+        .map((t) => buildSummary(db, t))
+
+      return {
+        id: cat.id,
+        club_id: cat.club_id,
+        event_id: cat.event_id,
+        name: cat.name,
+        description: cat.description ?? null,
+        sort_order: cat.sort_order,
+        created_at: cat.created_at,
+        updated_at: cat.updated_at,
+        division_count: divs.length,
+        total_players: divs.reduce((sum, d) => sum + d.player_count, 0),
+        divisions: divs,
+      }
+    })
+    .filter((cat) => !opts.publishedOnly || cat.divisions.length > 0)
 }
 
 function buildEventSummary(
@@ -1069,6 +1228,7 @@ function buildEventSummary(
   { publishedOnly = false }: { publishedOnly?: boolean } = {},
 ): TournamentEventSummary {
   ensureTournamentEntriesMigrated(db)
+  ensureEventCategoriesMigrated(db)
   const venue = event.venue_id
     ? db.venues.find((v) => v.id === event.venue_id && v.club_id === event.club_id)
     : undefined
@@ -1091,6 +1251,9 @@ function buildEventSummary(
     status: event.status,
     created_at: event.created_at,
     updated_at: event.updated_at,
+    category_count: publishedOnly
+      ? new Set(divisions.map((d) => d.category_id).filter(Boolean)).size
+      : (db.clubTournamentCategories ?? []).filter((c) => c.club_id === event.club_id && c.event_id === event.id).length,
     division_count: divisions.length,
     total_players: totalPlayers,
   }
@@ -2444,20 +2607,13 @@ function buildEventDetail(
   event: DemoTournamentEvent,
   opts: { includeCancelled: boolean; canManage: boolean; publishedOnly?: boolean },
 ): TournamentEventDetail {
-  const divisions = (db.clubTournaments ?? [])
-    .filter((t) =>
-      t.club_id === club.id
-      && t.event_id === event.id
-      && (opts.includeCancelled || t.status !== 'cancelled')
-      && (!opts.publishedOnly || (t.is_published ?? true)),
-    )
-    .slice()
-    .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-    .map((t) => buildSummary(db, t))
+  const categories = buildEventCategories(db, event, opts)
+  const divisions = categories.flatMap((c) => c.divisions)
 
   return {
     club: { id: club.id, slug: club.slug, name: club.name },
     event: buildEventSummary(db, event, opts),
+    categories,
     divisions,
     can_manage: opts.canManage,
   }
@@ -2853,18 +3009,19 @@ export const tournamentOperations = {
         || b.event.created_at.localeCompare(a.event.created_at),
       )
       .slice(0, max)
-      .map(({ event, club }) => ({
-        ...buildEventSummary(db, event, { publishedOnly: true }),
-        divisions: (db.clubTournaments ?? [])
-          .filter((t) => t.club_id === club.id && t.event_id === event.id && t.status !== 'cancelled' && (t.is_published ?? true))
-          .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1))
-          .map((t) => buildSummary(db, t)),
-        club: {
-          slug: club.slug,
-          name: club.name,
-          city: db.clubAccounts.find((row) => row.club_id === club.id)?.city ?? null,
-        },
-      }))
+      .map(({ event, club }) => {
+        const categories = buildEventCategories(db, event, { includeCancelled: false, publishedOnly: true })
+        return {
+          ...buildEventSummary(db, event, { publishedOnly: true }),
+          categories,
+          divisions: categories.flatMap((c) => c.divisions),
+          club: {
+            slug: club.slug,
+            name: club.name,
+            city: db.clubAccounts.find((row) => row.club_id === club.id)?.city ?? null,
+          },
+        }
+      })
   },
 
   listPublicClubTournamentEvents(slug: string, limit = 20): TournamentEventSummary[] | null {
@@ -2884,13 +3041,14 @@ export const tournamentOperations = {
         || b.created_at.localeCompare(a.created_at),
       )
       .slice(0, max)
-      .map((event) => ({
-        ...buildEventSummary(db, event, { publishedOnly: true }),
-        divisions: (db.clubTournaments ?? [])
-          .filter((t) => t.club_id === club.id && t.event_id === event.id && t.status !== 'cancelled' && (t.is_published ?? true))
-          .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1))
-          .map((t) => buildSummary(db, t)),
-      }))
+      .map((event) => {
+        const categories = buildEventCategories(db, event, { includeCancelled: false, publishedOnly: true })
+        return {
+          ...buildEventSummary(db, event, { publishedOnly: true }),
+          categories,
+          divisions: categories.flatMap((c) => c.divisions),
+        }
+      })
   },
 
   publicTournamentEvent(slug: string, eventId: string): TournamentEventDetail | null {
@@ -2944,13 +3102,14 @@ export const tournamentOperations = {
         || b.created_at.localeCompare(a.created_at),
       )
       .slice(0, max)
-      .map((event) => ({
-        ...buildEventSummary(db, event),
-        divisions: (db.clubTournaments ?? [])
-          .filter((t) => t.club_id === club.id && t.event_id === event.id && (isAdminView || t.status !== 'cancelled'))
-          .sort((a, b) => (a.division_order ?? 1) - (b.division_order ?? 1))
-          .map((t) => buildSummary(db, t)),
-      }))
+      .map((event) => {
+        const categories = buildEventCategories(db, event, { includeCancelled: isAdminView, publishedOnly: false })
+        return {
+          ...buildEventSummary(db, event),
+          categories,
+          divisions: categories.flatMap((c) => c.divisions),
+        }
+      })
   },
 
   clubTournamentEvent(eventId: string): TournamentEventDetail {
@@ -3048,8 +3207,8 @@ export const tournamentOperations = {
     if (venueId && !db.venues.some((v) => v.id === venueId && v.club_id === club.id)) {
       throw new Error('Venue not found in this club')
     }
-    if (!Array.isArray(input.divisions) || input.divisions.length < 1 || input.divisions.length > 20) {
-      throw new Error('Add between 1 and 20 divisions to create an event')
+    if (!Array.isArray(input.divisions) || input.divisions.length < 1 || input.divisions.length > 30) {
+      throw new Error('Add between 1 and 30 divisions to create an event')
     }
 
     ensureTournamentEntriesMigrated(db)
@@ -3094,14 +3253,19 @@ export const tournamentOperations = {
       if (div.max_entries != null && (div.max_entries < 2 || div.max_entries > 64)) {
         throw new Error('Division cap must be between 2 and 64')
       }
+      const cat = ensureDemoCategory(db, club.id, event.id, div.category_name, div.category_description, div.category_order)
+      const displayTitle = cat.name.toLowerCase() !== 'general'
+        ? `${title} — ${cat.name} · ${label}`.slice(0, 120)
+        : `${title} — ${label}`.slice(0, 120)
       db.clubTournaments!.push({
         id: uid('tour'),
         club_id: club.id,
         event_id: event.id,
+        category_id: cat.id,
         division_label: label,
         division_order: idx + 1,
         venue_id: venueId,
-        title: `${title} — ${label}`.slice(0, 120),
+        title: displayTitle,
         format: div.format,
         team_size: div.team_size,
         team_mode: div.team_mode ?? 'fixed',
@@ -3179,18 +3343,37 @@ export const tournamentOperations = {
       swiss_rounds: input.swiss_rounds,
       kotc_win_streak_cap: input.kotc_win_streak_cap,
     })
+    ensureEventCategoriesMigrated(db)
+    let category: DemoTournamentCategory | undefined
+    if (input.category_id) {
+      category = (db.clubTournamentCategories ?? []).find(
+        (c) => c.id === input.category_id && c.event_id === event.id && c.club_id === club.id,
+      )
+      if (!category) throw new Error('Tournament category not found in this event')
+    } else if (input.category_name) {
+      category = ensureDemoCategory(db, club.id, event.id, input.category_name, input.category_description, input.category_order)
+    } else {
+      category = (db.clubTournamentCategories ?? [])
+        .filter((c) => c.club_id === club.id && c.event_id === event.id)
+        .sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at))[0]
+        ?? ensureDemoCategory(db, club.id, event.id, 'General')
+    }
     const nextOrder = (db.clubTournaments ?? [])
-      .filter((t) => t.club_id === club.id && t.event_id === event.id)
+      .filter((t) => t.club_id === club.id && t.event_id === event.id && t.category_id === category!.id)
       .reduce((max, t) => Math.max(max, t.division_order ?? 1), 0) + 1
     const now = todayISO()
+    const displayTitle = category.name.toLowerCase() !== 'general'
+      ? `${event.title} — ${category.name} · ${label}`.slice(0, 120)
+      : `${event.title} — ${label}`.slice(0, 120)
     const tournament: DemoTournament = {
       id: uid('tour'),
       club_id: club.id,
       event_id: event.id,
+      category_id: category.id,
       division_label: label,
       division_order: nextOrder,
       venue_id: event.venue_id,
-      title: `${event.title} — ${label}`.slice(0, 120),
+      title: displayTitle,
       format: input.format,
       team_size: input.team_size,
       team_mode: input.team_mode ?? 'fixed',
@@ -3213,6 +3396,260 @@ export const tournamentOperations = {
     refreshEventStatusInDb(db, club.id, event.id)
     auditIfSuperadmin(db, 'tournament.division_add', club.id, { event_id: event.id, tournament_id: tournament.id, label })
     save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  createEventCategory(input: CreateEventCategoryInput): TournamentEventDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    const event = (db.clubTournamentEvents ?? []).find((e) => e.id === input.event_id && e.club_id === club.id)
+    if (!event) throw new Error('Tournament event not found')
+    if (event.status === 'cancelled') throw new Error('Cannot add categories to a cancelled event')
+    const name = tidyText(input.name)
+    if (!name || name.length > 80) throw new Error('Category name must be 1 to 80 characters')
+    const description = tidyText(input.description) || null
+    if (description && description.length > 200) throw new Error('Category description is limited to 200 characters')
+    db.clubTournamentCategories = db.clubTournamentCategories ?? []
+    if (db.clubTournamentCategories.some(
+      (c) => c.club_id === club.id && c.event_id === event.id && c.name.toLowerCase() === name.toLowerCase(),
+    )) {
+      throw new Error('A category with that name already exists in this event')
+    }
+    const cat = ensureDemoCategory(db, club.id, event.id, name, description, input.sort_order)
+    recordDemoTournamentAudit(db, club.id, event.id, null, 'category_created', null, { category_id: cat.id, name: cat.name })
+    save(db)
+    return buildEventDetail(db, club, event, { includeCancelled: true, canManage: true })
+  },
+
+  updateEventCategory(input: UpdateEventCategoryInput): TournamentEventDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    ensureEventCategoriesMigrated(db)
+    const cat = (db.clubTournamentCategories ?? []).find((c) => c.id === input.category_id && c.club_id === club.id)
+    if (!cat) throw new Error('Tournament category not found')
+    const event = (db.clubTournamentEvents ?? []).find((e) => e.id === cat.event_id && e.club_id === club.id)
+    if (!event) throw new Error('Tournament event not found')
+    const name = input.name == null ? cat.name : tidyText(input.name)
+    if (!name || name.length > 80) throw new Error('Category name must be 1 to 80 characters')
+    if ((db.clubTournamentCategories ?? []).some(
+      (c) => c.club_id === club.id && c.event_id === cat.event_id && c.id !== cat.id && c.name.toLowerCase() === name.toLowerCase(),
+    )) {
+      throw new Error('A category with that name already exists in this event')
+    }
+    const description = input.description === undefined ? (cat.description ?? null) : (tidyText(input.description) || null)
+    if (description && description.length > 200) throw new Error('Category description is limited to 200 characters')
+    const sortOrder = input.sort_order ?? cat.sort_order
+    if (sortOrder < 1) throw new Error('Category sort order must be at least 1')
+    cat.name = name
+    cat.description = description
+    cat.sort_order = sortOrder
+    cat.updated_at = todayISO()
+    recordDemoTournamentAudit(db, club.id, event.id, null, 'category_updated', null, { category_id: cat.id, name, sort_order: sortOrder })
+    save(db)
+    return buildEventDetail(db, club, event, { includeCancelled: true, canManage: true })
+  },
+
+  deleteEventCategory(categoryId: string): TournamentEventDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    ensureEventCategoriesMigrated(db)
+    const cat = (db.clubTournamentCategories ?? []).find((c) => c.id === categoryId && c.club_id === club.id)
+    if (!cat) throw new Error('Tournament category not found')
+    const event = (db.clubTournamentEvents ?? []).find((e) => e.id === cat.event_id && e.club_id === club.id)
+    if (!event) throw new Error('Tournament event not found')
+    const hasDivisions = (db.clubTournaments ?? []).some(
+      (t) => t.club_id === club.id && t.event_id === event.id && t.category_id === cat.id,
+    )
+    if (hasDivisions) throw new Error('Move or remove all divisions in this category before deleting it')
+    recordDemoTournamentAudit(db, club.id, event.id, null, 'category_deleted', null, { category_id: cat.id, name: cat.name })
+    db.clubTournamentCategories = (db.clubTournamentCategories ?? []).filter((c) => c.id !== cat.id)
+    save(db)
+    return buildEventDetail(db, club, event, { includeCancelled: true, canManage: true })
+  },
+
+  updateEventDivision(input: UpdateEventDivisionInput): TournamentDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    ensureEventCategoriesMigrated(db)
+    const tournament = (db.clubTournaments ?? []).find((t) => t.id === input.tournament_id && t.club_id === club.id)
+    if (!tournament) throw new Error('Tournament division not found')
+    if (tournament.status === 'cancelled') throw new Error('Cannot edit a cancelled division')
+
+    let targetCat = tournament.category_id
+      ? (db.clubTournamentCategories ?? []).find((c) => c.id === tournament.category_id && c.club_id === club.id)
+      : undefined
+    if (input.category_id != null) {
+      if (!tournament.event_id) throw new Error('Standalone tournaments cannot be assigned to an event category')
+      targetCat = (db.clubTournamentCategories ?? []).find(
+        (c) => c.id === input.category_id && c.event_id === tournament.event_id && c.club_id === club.id,
+      )
+      if (!targetCat) throw new Error('Target category not found in this event')
+    }
+
+    const nextLabel = input.division_label == null ? (tournament.division_label ?? null) : tidyText(input.division_label)
+    if (input.division_label != null && (!nextLabel || nextLabel.length > 80)) {
+      throw new Error('Division name must be 1 to 80 characters')
+    }
+    const nextFormat = input.format ?? tournament.format
+    const nextTeamSize = input.team_size ?? tournament.team_size
+    const nextTeamMode = input.team_mode ?? tournament.team_mode ?? 'fixed'
+    const nextMatchFormat = input.match_format ?? tournament.match_format ?? 'single_game'
+    const nextPools = input.pool_count === undefined ? (tournament.pool_count ?? null) : input.pool_count
+    const nextQuals = input.qualifiers_per_pool === undefined ? (tournament.qualifiers_per_pool ?? null) : input.qualifiers_per_pool
+    const nextThird = input.has_third_place ?? Boolean(tournament.has_third_place)
+    const nextSwiss = input.swiss_rounds === undefined ? (tournament.swiss_rounds ?? null) : input.swiss_rounds
+    const nextKotc = input.kotc_win_streak_cap === undefined ? (tournament.kotc_win_streak_cap ?? null) : input.kotc_win_streak_cap
+    const nextOrder = input.division_order ?? (tournament.division_order ?? 1)
+    if (nextOrder < 1) throw new Error('Division order must be at least 1')
+
+    validateDivisionFields({
+      format: nextFormat,
+      team_size: nextTeamSize,
+      team_mode: nextTeamMode,
+      match_format: nextMatchFormat,
+      pool_count: nextPools,
+      qualifiers_per_pool: nextQuals,
+      swiss_rounds: nextSwiss,
+      kotc_win_streak_cap: nextKotc,
+    })
+
+    const structureChanged =
+      nextFormat !== tournament.format
+      || nextTeamSize !== tournament.team_size
+      || nextTeamMode !== (tournament.team_mode ?? 'random_pairs')
+      || nextMatchFormat !== (tournament.match_format ?? 'single_game')
+      || nextPools !== (tournament.pool_count ?? null)
+      || nextQuals !== (tournament.qualifiers_per_pool ?? null)
+      || nextThird !== Boolean(tournament.has_third_place)
+      || nextSwiss !== (tournament.swiss_rounds ?? null)
+      || nextKotc !== (tournament.kotc_win_streak_cap ?? null)
+
+    if (structureChanged && (tournament.status !== 'setup' || tournamentHasMatchResultsInDb(db, club.id, tournament.id))) {
+      throw new Error('Cannot edit bracket structure once matches have started or have results. Reset the bracket with a reason first.')
+    }
+
+    const event = tournament.event_id
+      ? (db.clubTournamentEvents ?? []).find((e) => e.id === tournament.event_id && e.club_id === club.id)
+      : undefined
+
+    tournament.category_id = targetCat?.id ?? tournament.category_id ?? null
+    tournament.division_label = nextLabel
+    tournament.division_order = nextOrder
+    if (event && nextLabel) {
+      tournament.title = targetCat && targetCat.name.toLowerCase() !== 'general'
+        ? `${event.title} — ${targetCat.name} · ${nextLabel}`.slice(0, 120)
+        : `${event.title} — ${nextLabel}`.slice(0, 120)
+    }
+    tournament.format = nextFormat
+    tournament.team_size = nextTeamSize
+    tournament.team_mode = nextTeamMode
+    tournament.match_format = nextMatchFormat
+    tournament.pool_count = nextPools
+    tournament.qualifiers_per_pool = nextQuals
+    tournament.has_third_place = nextThird
+    tournament.swiss_rounds = nextSwiss
+    tournament.kotc_win_streak_cap = nextKotc
+
+    recordDemoTournamentAudit(db, club.id, tournament.event_id ?? null, tournament.id, 'structure_updated', null, {
+      category_id: tournament.category_id,
+      division_label: nextLabel,
+      format: nextFormat,
+      structure_changed: structureChanged,
+    })
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  deleteEventDivision(tournamentId: string): TournamentEventDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
+    if (!tournament) throw new Error('Tournament division not found')
+    if (!tournament.event_id) throw new Error('Only event divisions can be removed with this action')
+    if (tournament.status !== 'setup' || tournamentHasMatchResultsInDb(db, club.id, tournament.id)) {
+      throw new Error('Cannot delete a division once matches have started or have results. Reset the bracket first.')
+    }
+    const hasActiveRegs = (db.clubTournamentRegistrations ?? []).some(
+      (r) => r.club_id === club.id && r.tournament_id === tournament.id
+        && ['confirmed', 'awaiting_confirmation', 'pending_payment', 'offered'].includes(r.status),
+    )
+    if (hasActiveRegs) throw new Error('Cannot delete a division that has active player registrations')
+    const event = (db.clubTournamentEvents ?? []).find((e) => e.id === tournament.event_id && e.club_id === club.id)
+    if (!event) throw new Error('Tournament event not found')
+    recordDemoTournamentAudit(db, club.id, event.id, null, 'division_deleted', null, {
+      deleted_tournament_id: tournament.id,
+      division_label: tournament.division_label,
+      category_id: tournament.category_id,
+    })
+    db.clubTournaments = (db.clubTournaments ?? []).filter((t) => t.id !== tournament.id)
+    refreshEventStatusInDb(db, club.id, event.id)
+    save(db)
+    return buildEventDetail(db, club, event, { includeCancelled: true, canManage: true })
+  },
+
+  resetTournamentBracket(input: ResetTournamentBracketInput): TournamentDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    const reason = tidyText(input.reason)
+    if (!reason || reason.length < 3 || reason.length > 300) {
+      throw new Error('Provide a reset reason (3 to 300 characters) for the audit log')
+    }
+    const tournament = (db.clubTournaments ?? []).find((t) => t.id === input.tournament_id && t.club_id === club.id)
+    if (!tournament) throw new Error('Tournament not found')
+    if (tournament.status === 'cancelled') throw new Error('Cannot reset a cancelled tournament')
+
+    const existingMatches = (db.clubTournamentMatches ?? []).filter(
+      (m) => m.club_id === club.id && m.tournament_id === tournament.id,
+    )
+    recordDemoTournamentAudit(db, club.id, tournament.event_id ?? null, tournament.id, 'bracket_reset', reason, {
+      previous_status: tournament.status,
+      cleared_completed_matches: existingMatches.filter((m) => m.status === 'completed').length,
+      cleared_total_matches: existingMatches.filter((m) => m.status !== 'voided').length,
+    })
+
+    db.clubTournamentMatches = (db.clubTournamentMatches ?? []).filter(
+      (m) => !(m.club_id === club.id && m.tournament_id === tournament.id),
+    )
+    for (const team of db.clubTournamentTeams ?? []) {
+      if (team.club_id === club.id && team.tournament_id === tournament.id) {
+        team.pool_label = null
+      }
+    }
+    tournament.status = 'setup'
+    tournament.started_at = null
+    tournament.completed_at = null
+    if (tournament.event_id) {
+      refreshEventStatusInDb(db, club.id, tournament.event_id)
+    }
+    save(db)
+    return buildAuthenticatedDetail(db, club, tournament)
+  },
+
+  advanceTournamentStage(tournamentId: string): TournamentDetail {
+    const db = load()
+    const club = requireClubAdmin(db)
+    const tournament = (db.clubTournaments ?? []).find((t) => t.id === tournamentId && t.club_id === club.id)
+    if (!tournament) throw new Error('Tournament not found')
+    if (tournament.status === 'completed') return buildAuthenticatedDetail(db, club, tournament)
+    if (tournament.status !== 'live') throw new Error('Start the tournament before advancing stages')
+
+    const matches = (db.clubTournamentMatches ?? []).filter(
+      (m) => m.club_id === club.id && m.tournament_id === tournament.id && m.status !== 'voided',
+    )
+    if (tournament.format === 'pools_knockout') {
+      if (matches.some((m) => m.stage === 'main' || m.stage === 'third_place')) {
+        return buildAuthenticatedDetail(db, club, tournament)
+      }
+      return tournamentOperations.advancePoolsToKnockout(tournamentId)
+    }
+    if (tournament.format === 'swiss') {
+      const curRound = matches.reduce((max, m) => Math.max(max, m.round_number), 0)
+      const maxRounds = tournament.swiss_rounds ?? 3
+      if (curRound >= maxRounds) {
+        return buildAuthenticatedDetail(db, club, tournament)
+      }
+      return tournamentOperations.generateNextSwissRound(tournamentId)
+    }
     return buildAuthenticatedDetail(db, club, tournament)
   },
 

@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Lock,
   Maximize2,
   Pause,
   Play,
@@ -79,6 +80,8 @@ export function TournamentAdminControls({
   const [guestName, setGuestName] = useState('')
   const [manageEntriesOpen, setManageEntriesOpen] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetReason, setResetReason] = useState('')
 
   const [teamEntry1Id, setTeamEntry1Id] = useState('')
   const [teamEntry2Id, setTeamEntry2Id] = useState('')
@@ -1178,7 +1181,7 @@ export function TournamentAdminControls({
             Live scores TV
           </Link>
 
-          {canAdvancePools && typeof api.advancePoolsToKnockout === 'function' ? (
+          {canAdvancePools && (typeof api.advanceTournamentStage === 'function' || typeof api.advancePoolsToKnockout === 'function') ? (
             <button
               type="button"
               disabled={Boolean(actionBusy)}
@@ -1186,7 +1189,10 @@ export function TournamentAdminControls({
               onClick={() =>
                 void runAdminAction(
                   'advance-pools',
-                  () => api.advancePoolsToKnockout(tournament.id, clubSlug),
+                  () =>
+                    typeof api.advanceTournamentStage === 'function'
+                      ? api.advanceTournamentStage(tournament.id, clubSlug)
+                      : api.advancePoolsToKnockout(tournament.id, clubSlug),
                   'Knockout bracket generated!',
                 )
               }
@@ -1197,7 +1203,7 @@ export function TournamentAdminControls({
             </button>
           ) : null}
 
-          {swissProgress.canDrawNext && typeof api.generateNextSwissRound === 'function' ? (
+          {swissProgress.canDrawNext && (typeof api.advanceTournamentStage === 'function' || typeof api.generateNextSwissRound === 'function') ? (
             <button
               type="button"
               disabled={Boolean(actionBusy)}
@@ -1205,7 +1211,10 @@ export function TournamentAdminControls({
               onClick={() =>
                 void runAdminAction(
                   'swiss-next',
-                  () => api.generateNextSwissRound(tournament.id, clubSlug),
+                  () =>
+                    typeof api.advanceTournamentStage === 'function'
+                      ? api.advanceTournamentStage(tournament.id, clubSlug)
+                      : api.generateNextSwissRound(tournament.id, clubSlug),
                   'Next Swiss round ready.',
                 )
               }
@@ -1235,6 +1244,92 @@ export function TournamentAdminControls({
             </button>
           ) : null}
         </div>
+
+
+        {(tournament.status === 'live' || tournament.status === 'completed') && typeof api.resetTournamentBracket === 'function' ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-body font-semibold text-amber-950">
+                <Lock size={15} aria-hidden />
+                <span>Bracket structure is locked while matches are active or scored</span>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(actionBusy)}
+                onClick={() => {
+                  setResetOpen((prev) => !prev)
+                  setResetReason('')
+                  setActionError(null)
+                }}
+                className="btn-secondary min-h-10 px-3 py-1.5 text-caption"
+              >
+                <RefreshCw size={14} aria-hidden />
+                {resetOpen ? 'Close reset' : 'Reset bracket (audited)'}
+              </button>
+            </div>
+            {resetOpen ? (
+              <div className="space-y-2 pt-1">
+                <p className="text-caption text-amber-900">
+                  Resetting clears all matches and returns this division to Setup so you can adjust the format or pools.
+                  All players, teams, seeds, and registrations are preserved. An audit entry is recorded with your reason.
+                </p>
+                <div>
+                  <label className="label" htmlFor="bracket-reset-reason">Reset reason (required for audit log)</label>
+                  <input
+                    id="bracket-reset-reason"
+                    type="text"
+                    className="input"
+                    maxLength={300}
+                    placeholder="e.g. Wrong pool count selected before play began"
+                    value={resetReason}
+                    onChange={(e) => setResetReason(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(actionBusy) || resetReason.trim().length < 3}
+                    aria-busy={actionBusy === 'reset-bracket'}
+                    onClick={() => {
+                      const cleanReason = resetReason.trim()
+                      if (cleanReason.length < 3) {
+                        setActionError('Enter a reset reason (at least 3 characters).')
+                        return
+                      }
+                      void runAdminAction(
+                        'reset-bracket',
+                        async () => {
+                          const updated = await api.resetTournamentBracket(
+                            { tournament_id: tournament.id, reason: cleanReason },
+                            clubSlug,
+                          )
+                          setResetOpen(false)
+                          setResetReason('')
+                          return updated
+                        },
+                        'Bracket reset to setup (audited). Players and teams were preserved.',
+                      )
+                    }}
+                    className="btn-primary"
+                  >
+                    Confirm audited bracket reset
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(actionBusy)}
+                    onClick={() => {
+                      setResetOpen(false)
+                      setResetReason('')
+                    }}
+                    className="btn-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {queueLike && availableLatePlayers.length > 0 ? (
           <div className="flex gap-2 items-center pt-1">

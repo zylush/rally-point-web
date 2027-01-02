@@ -128,6 +128,8 @@ export interface DemoDB {
   leaderboardScorers?: DemoLeaderboardScorer[]
   /** Phase 2 tournaments, events, and live draws (mirrors public.club_tournament*). */
   clubTournamentEvents?: DemoTournamentEvent[]
+  clubTournamentCategories?: DemoTournamentCategory[]
+  clubTournamentAuditEvents?: DemoTournamentAuditEvent[]
   clubTournaments?: DemoTournament[]
   clubTournamentPlayers?: DemoTournamentPlayer[]
   clubTournamentEntries?: DemoTournamentEntry[]
@@ -205,10 +207,35 @@ export interface DemoTournamentEvent {
 }
 
 /** A club tournament, division, or queue mixer as stored in the demo store. */
+export interface DemoTournamentCategory {
+  id: string
+  club_id: string
+  event_id: string
+  name: string
+  description?: string | null
+  sort_order: number
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface DemoTournamentAuditEvent {
+  id: string
+  club_id: string
+  event_id: string | null
+  tournament_id: string | null
+  action: string
+  reason: string | null
+  actor_user_id: string | null
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
 export interface DemoTournament {
   id: string
   club_id: string
   event_id?: string | null
+  category_id?: string | null
   division_label?: string | null
   division_order?: number
   venue_id: string | null

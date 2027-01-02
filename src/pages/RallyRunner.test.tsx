@@ -685,4 +685,131 @@ describe('Phase 4 Rally runner & public Watch board', () => {
     expect(await screen.findByText('Court 1')).toBeInTheDocument()
     expect(screen.getByText('Court 2')).toBeInTheDocument()
   })
+
+  it('syncs Door Desk and Rally attendance, excludes Offline players, and supports mid-session add/edit/remove/swap', async () => {
+    const user = userEvent.setup()
+    demoStore.login('admin@brinely.info', 'admin123')
+    const start = new Date(Date.now() + 86400000).toISOString()
+    const end = new Date(Date.now() + 86400000 + 2 * 3600000).toISOString()
+    const op = demoStore.saveOpenPlay({
+      title: 'Attendance & Swap Night',
+      start_at: start,
+      end_at: end,
+      capacity: 12,
+      fee: 150,
+      skill_level: 'all',
+    })
+
+    // Add 2 paid/checked-in walk-ins and 1 unchecked-in (late) player via Door Desk
+    const regAna = demoStore.addOpenPlayWalkIn({ open_play_id: op.id, guest_name: 'Ana Paid', payment_method: 'cash', amount: 150 })
+    demoStore.addOpenPlayWalkIn({ open_play_id: op.id, guest_name: 'Ben Ready', payment_method: 'comped' })
+    const regCara = demoStore.addOpenPlayWalkIn({ open_play_id: op.id, guest_name: 'Cara Late', payment_method: 'comped' })
+    // Mark Cara unchecked-in at the door before Rally starts
+    demoStore.toggleOpenPlayCheckIn(regCara.id, false)
+
+    const started = demoStore.startOrUpdateRally(op.id, {
+      mode: 'fair_rotation',
+      team_size: 1,
+      scoring_mode: 'rally',
+      scoring_target: 11,
+      win_by_two: false,
+      kotc_streak_cap: 3,
+      skill_balanced: false,
+      counts_for_rating: false,
+      court_count: 2,
+      court_ids: [],
+    })
+
+    const ana = started.players.find((p) => p.display_name === 'Ana Paid')!
+    const ben = started.players.find((p) => p.display_name === 'Ben Ready')!
+    const cara = started.players.find((p) => p.display_name === 'Cara Late')!
+
+    expect(ana.attendance_status).toBe('checked_in')
+    expect(ana.has_paid).toBe(true)
+    expect(cara.attendance_status).toBe('offline')
+    expect(cara.is_active).toBe(false)
+
+    // Guardrail: Offline player cannot be placed in a new game
+    expect(() =>
+      demoStore.createRallyMatches(op.id, [
+        { court_name: 'Court 1', team_a_player_ids: [ana.id], team_b_player_ids: [cara.id] },
+      ]),
+    ).toThrow(/Offline or removed players cannot be placed in a new game/i)
+
+    // Start Court 1: Ana vs Ben
+    const withMatch = demoStore.createRallyMatches(op.id, [
+      { court_name: 'Court 1', team_a_player_ids: [ana.id], team_b_player_ids: [ben.id] },
+    ])
+    const match1 = withMatch.matches[0]
+
+    // Door Desk check-in for Cara auto-syncs into Rally
+    demoStore.toggleOpenPlayCheckIn(regCara.id, true)
+    const afterDoorCheckIn = demoStore.getRallyState(op.id)
+    expect(afterDoorCheckIn.players.find((p) => p.id === cara.id)?.attendance_status).toBe('checked_in')
+
+    // Guardrail: Cannot double-book Ana (already playing on Court 1)
+    expect(() =>
+      demoStore.createRallyMatches(op.id, [
+        { court_name: 'Court 2', team_a_player_ids: [ana.id], team_b_player_ids: [cara.id] },
+      ]),
+    ).toThrow(/already in an active game/i)
+
+    // Render RallyRunnerPage and exercise mid-session UI:
+    // 1) Swap Ana out for Cara (marking Ana Offline)
+    render(
+      <MemoryRouter initialEntries={[`/open-play/${op.id}/rally`]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/open-play/:openPlayId/rally" element={<RallyRunnerPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Players & attendance/i)).toBeInTheDocument()
+    // No "Resting" status exists
+    expect(screen.queryByText('Resting')).not.toBeInTheDocument()
+
+    // Swap player on Court 1
+    await user.click(screen.getByRole('button', { name: /Swap/i }))
+    await user.selectOptions(screen.getByLabelText('Player going out'), ana.id)
+    await user.selectOptions(screen.getByLabelText('Replacement player'), cara.id)
+    await user.click(screen.getByLabelText(/Also mark outgoing player Offline/i))
+    await user.click(screen.getByRole('button', { name: 'Confirm swap' }))
+
+    expect(await screen.findByText(/Player swapped in the active game/i)).toBeInTheDocument()
+    // Door Desk reflects Ana is now unchecked-in!
+    const doorRegsAfterSwap = demoStore.listOpenPlays(true).find((s) => s.id === op.id)?.registrations ?? []
+    expect(doorRegsAfterSwap.find((r) => r.id === regAna.id)?.checked_in_at).toBeNull()
+
+    // 2) Add a new player mid-session via UI
+    await user.click(screen.getByRole('button', { name: /Add player/i }))
+    await user.type(screen.getByLabelText('Guest name'), 'Dan Mid')
+    await user.click(screen.getByRole('button', { name: 'Save player' }))
+    expect(await screen.findByText(/Player added and checked in/i)).toBeInTheDocument()
+    expect(screen.getAllByText('Dan Mid').length).toBeGreaterThan(0)
+
+    // 3) Edit guest name mid-session
+    await user.click(screen.getByRole('button', { name: 'Edit Dan Mid' }))
+    const editInput = screen.getByLabelText('Edit name for Dan Mid')
+    await user.clear(editInput)
+    await user.type(editInput, 'Dan Updated')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/Player name updated/i)).toBeInTheDocument()
+    expect((demoStore.listOpenPlays(true).find((s) => s.id === op.id)?.registrations ?? []).some((r) => r.guest_name === 'Dan Updated')).toBe(true)
+
+    // 4) Remove paid player Ana -> shows manual refund warning, removes from roster
+    await user.click(screen.getByRole('button', { name: 'Remove Ana Paid' }))
+    expect(await screen.findByText(/will not issue an automatic refund/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Confirm remove' }))
+    expect(await screen.findByText(/handle any refund manually at the desk/i)).toBeInTheDocument()
+
+    // Finish match1 (Cara vs Ben) and verify standings stay after removing Cara
+    demoStore.recordRallyScore(match1.id, 11, 4)
+    const afterRemoveCara = demoStore.removeRallyPlayer(cara.id, 'Left early')
+    const caraAfter = afterRemoveCara.players.find((p) => p.id === cara.id)!
+    expect(caraAfter.attendance_status).toBe('removed')
+    expect(caraAfter.wins).toBe(1)
+    expect((afterRemoveCara.audit_log ?? []).length).toBeGreaterThanOrEqual(4)
+  })
 })

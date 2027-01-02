@@ -1,6 +1,6 @@
 import type { DemoFeeBill, DemoFeePayment, DemoFeeProof, DemoFeeReminder } from './platformFees'
 import type { PlatformFeePayTo, PlatformFeeQr } from '../../types'
-import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, EventEligibility, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlayManager, OpenPlayMessage, OpenPlayRegistration, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, PlayerBadge, PlayerSeasonRating, Profile, RallyMatch, RallyPlayer, RallySession, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
+import type { Booking, CheckIn, Club, ClubAccount, ClubAddon, ClubCoach, CoachBookingRequest, CoachBookingSlot, CoachRequestMessage, ClubGalleryPhoto, ClubPaymentMethod, ClubProfileFields, ClubStaffRole, Court, CourtSession, EventEligibility, LiveScoringMode, LiveTargetPoints, MatchFormat, MatchSide, Member, MembershipRequestStatus, MembershipType, Notification, OpenPlayManager, OpenPlayMessage, OpenPlayRegistration, OpenPlaySession, OpenPlaySignup, OwnerCallRequest, PlayerBadge, PlayerSeasonRating, Profile, RallyAuditEntry, RallyMatch, RallyPlayer, RallySession, Reminder, StaffVenueGrant, SupportInquiry, TournamentFeeMode, TournamentFormat, TournamentMatchFormat, TournamentMatchStage, TournamentMatchStatus, TournamentRegistrationStatus, TournamentSetScore, TournamentStatus, TournamentTeamMode, Transaction, Venue, WalkIn } from '../../types'
 
 /** Platform role, granted by trusted provisioning only. */
 export interface DemoPlatformRole {
@@ -87,6 +87,7 @@ export interface DemoDB {
   rallySessions?: RallySession[]
   rallyPlayers?: RallyPlayer[]
   rallyMatches?: DemoRallyMatch[]
+  rallyAuditLog?: Array<RallyAuditEntry & { rally_session_id: string }>
   playerSeasonRatings?: PlayerSeasonRating[]
   playerBadges?: Array<PlayerBadge & { user_id: string }>
   reminders: Reminder[]

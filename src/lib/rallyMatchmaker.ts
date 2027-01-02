@@ -12,6 +12,10 @@ interface GenerateInput {
 
 const rating = (player: RallyPlayer) => player.skill_rating ?? 1200
 
+function isPlayerCheckedIn(player: RallyPlayer): boolean {
+  return player.attendance_status ? player.attendance_status === 'checked_in' : player.is_active
+}
+
 function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`
 }
@@ -123,7 +127,7 @@ export function generateNextRallyMatches({
   const playerMap = new Map(players.map((p) => [p.id, p]))
   const activePool = () =>
     players
-      .filter((p) => p.is_active && !busyPlayers.has(p.id))
+      .filter((p) => isPlayerCheckedIn(p) && !busyPlayers.has(p.id))
       .sort((a, b) =>
         a.games_played - b.games_played
         || a.last_played_round - b.last_played_round
@@ -145,7 +149,7 @@ export function generateNextRallyMatches({
         const winnerIds = lastOnCourt.winner_side === 'a' ? lastOnCourt.team_a_player_ids : lastOnCourt.team_b_player_ids
         const winners = winnerIds.map((id) => playerMap.get(id)).filter((p): p is RallyPlayer => Boolean(p))
         const winnersCanStay = winners.length === teamSize
-          && winners.every((p) => p.is_active && !busyPlayers.has(p.id) && p.win_streak < kotcStreakCap)
+          && winners.every((p) => isPlayerCheckedIn(p) && !busyPlayers.has(p.id) && p.win_streak < kotcStreakCap)
 
         if (winnersCanStay) {
           winners.forEach((p) => busyPlayers.add(p.id))

@@ -50,6 +50,7 @@ import type {
   AddOpenPlayWalkInInput,
   CreateOpenPlaySeriesInput,
   CreateOpenPlaySeriesResult,
+  AddRallyPlayerInput,
   CreateRallyMatchDraft,
   OpenPlayChatSnapshot,
   OpenPlayManager,
@@ -2711,6 +2712,22 @@ export const api = {
       return snap
     },
 
+    async setRallyPlayerAttendance(rallyPlayerId: string, status: 'checked_in' | 'offline'): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.setRallyPlayerAttendance(rallyPlayerId, status))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_set_player_attendance', {
+        p_rally_player_id: rallyPlayerId,
+        p_status: status,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
     async toggleRallyPlayer(rallyPlayerId: string, isActive: boolean): Promise<RallySnapshot> {
       if (isDemoMode) {
         const snap = normalizeRallySnapshot(demoStore.toggleRallyPlayer(rallyPlayerId, isActive))
@@ -2720,6 +2737,77 @@ export const api = {
       const { data, error } = await supabase!.rpc('rally_toggle_player', {
         p_rally_player_id: rallyPlayerId,
         p_is_active: isActive,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async addRallyPlayer(openPlayId: string, input: AddRallyPlayerInput): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.addRallyPlayer(openPlayId, input))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_add_player', {
+        p_open_play_id: openPlayId,
+        p_input: input,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async editRallyPlayer(rallyPlayerId: string, displayName: string): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.editRallyPlayer(rallyPlayerId, displayName))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_edit_player', {
+        p_rally_player_id: rallyPlayerId,
+        p_display_name: displayName,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async removeRallyPlayer(rallyPlayerId: string, reason?: string | null): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.removeRallyPlayer(rallyPlayerId, reason))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_remove_player', {
+        p_rally_player_id: rallyPlayerId,
+        p_reason: reason ?? null,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async swapRallyMatchPlayer(
+      matchId: string,
+      outPlayerId: string,
+      inPlayerId: string,
+      markOutOffline = false,
+    ): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.swapRallyMatchPlayer(matchId, outPlayerId, inPlayerId, markOutOffline))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_swap_match_player', {
+        p_match_id: matchId,
+        p_out_player_id: outPlayerId,
+        p_in_player_id: inPlayerId,
+        p_mark_out_offline: markOutOffline,
       })
       if (error) throw error
       const snap = normalizeRallySnapshot(data as RallySnapshot)

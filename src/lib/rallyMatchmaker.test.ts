@@ -187,4 +187,47 @@ describe('rallyMatchmaker', () => {
     expect(kotcDrafts[0].court_name).toBe('Court 2')
     expect(kotcDrafts[0].court_id).toBe('')
   })
+
+  it('never pairs offline or removed players, including KOTC winners who checked out', () => {
+    const players: RallyPlayer[] = [
+      { ...makePlayer('p1', 'Winner Out', { wins: 1, win_streak: 1 }), is_active: false, attendance_status: 'offline' },
+      { ...makePlayer('p2', 'Winner In', { wins: 1, win_streak: 1 }), is_active: true, attendance_status: 'checked_in' },
+      { ...makePlayer('p3', 'Removed Player'), is_active: false, attendance_status: 'removed' },
+      { ...makePlayer('p4', 'Ready 1'), is_active: true, attendance_status: 'checked_in' },
+      { ...makePlayer('p5', 'Ready 2'), is_active: true, attendance_status: 'checked_in' },
+      { ...makePlayer('p6', 'Ready 3'), is_active: true, attendance_status: 'checked_in' },
+    ]
+    const completed: RallyMatch[] = [
+      {
+        id: 'm1',
+        rally_session_id: 'rs-1',
+        round_number: 1,
+        court_id: 'c1',
+        court_name: 'Court 1',
+        status: 'completed',
+        team_a_player_ids: ['p1', 'p2'],
+        team_b_player_ids: ['p4', 'p5'],
+        score_a: 11,
+        score_b: 7,
+        winner_side: 'a',
+        started_at: '2026-12-23T01:00:00Z',
+        completed_at: '2026-12-23T01:15:00Z',
+      },
+    ]
+
+    const drafts = generateNextRallyMatches({
+      mode: 'king_of_the_court',
+      teamSize: 2,
+      courts: [{ id: 'c1', name: 'Court 1', status: 'available' }],
+      players,
+      matches: completed,
+      kotcStreakCap: 3,
+    })
+
+    expect(drafts).toHaveLength(1)
+    const picked = [...drafts[0].team_a_player_ids, ...drafts[0].team_b_player_ids]
+    expect(picked).not.toContain('p1')
+    expect(picked).not.toContain('p3')
+    expect(new Set(picked)).toEqual(new Set(['p2', 'p4', 'p5', 'p6']))
+  })
 })

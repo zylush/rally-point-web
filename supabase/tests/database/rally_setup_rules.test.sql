@@ -29,10 +29,10 @@ values ('33333333-0000-0000-0000-000000000001', '22222222-0000-0000-0000-0000000
 insert into public.open_plays (id, club_id, venue_id, title, start_at, end_at, capacity, fee, skill_level, status, is_published)
 values ('44444444-0000-0000-0000-000000000001', '22222222-0000-0000-0000-000000000001', '33333333-0000-0000-0000-000000000001', 'Setup Night', now() + interval '1 day', now() + interval '1 day 2 hours', 8, 0, 'all', 'open', true);
 
-insert into public.open_play_registrations (club_id, venue_id, open_play_id, guest_name, status, is_walk_in, fee_amount, platform_fee_php)
+insert into public.open_play_registrations (club_id, venue_id, open_play_id, guest_name, status, is_walk_in, fee_amount, platform_fee_php, checked_in_at)
 values
-  ('22222222-0000-0000-0000-000000000001', '33333333-0000-0000-0000-000000000001', '44444444-0000-0000-0000-000000000001', 'Alice One', 'confirmed', true, 0, 0),
-  ('22222222-0000-0000-0000-000000000001', '33333333-0000-0000-0000-000000000001', '44444444-0000-0000-0000-000000000001', 'Bob Two', 'confirmed', true, 0, 0);
+  ('22222222-0000-0000-0000-000000000001', '33333333-0000-0000-0000-000000000001', '44444444-0000-0000-0000-000000000001', 'Alice One', 'confirmed', true, 0, 0, now()),
+  ('22222222-0000-0000-0000-000000000001', '33333333-0000-0000-0000-000000000001', '44444444-0000-0000-0000-000000000001', 'Bob Two', 'confirmed', true, 0, 0, now());
 
 set local role authenticated;
 select set_config('request.jwt.claims', json_build_object('sub', '11111111-0000-0000-0000-000000000001', 'role', 'authenticated')::text, true);

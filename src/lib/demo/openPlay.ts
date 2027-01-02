@@ -62,6 +62,7 @@ import { isSlotFree, todayISO, uid } from './common'
 import { nextMemberCode } from './member'
 import type { DemoDB } from './model'
 import { load, save } from './persistence'
+import { syncRallyFromRegistrationInDemo } from './rally'
 import { audit, findClub, requirePlatform } from './platform'
 import { publicClubProfileFor } from './clubProfile'
 
@@ -979,8 +980,10 @@ export const openPlayOperations = {
     reg.waitlist_position = null
     reg.hold_expires_at = null
     reg.offer_expires_at = null
+    reg.checked_in_at = null
     reg.updated_at = new Date(nowMs).toISOString()
     sweepOpenPlay(db, op, nowMs)
+    syncRallyFromRegistrationInDemo(db, op.id, op.club_id)
     save(db)
     return sanitizeRegForPlayer(reg)
   },
@@ -1392,6 +1395,7 @@ export const openPlayOperations = {
       updated_at: new Date(nowMs).toISOString(),
     }
     regs.push(reg)
+    syncRallyFromRegistrationInDemo(db, op.id, op.club_id)
     save(db)
     return {
       ...reg,
@@ -1416,6 +1420,7 @@ export const openPlayOperations = {
     if (reg.status !== 'confirmed') throw new Error('Only confirmed players can be checked in')
     reg.checked_in_at = checkedIn ? todayISO() : null
     reg.updated_at = todayISO()
+    syncRallyFromRegistrationInDemo(db, op.id, op.club_id)
     save(db)
     const m = reg.member_id ? db.members.find((row) => row.id === reg.member_id) : undefined
     return { ...reg, member_name: m?.full_name ?? reg.guest_name ?? 'Walk-in guest', member_code: m?.member_code ?? 'Guest' }
@@ -1442,6 +1447,7 @@ export const openPlayOperations = {
     reg.checked_in_at = null
     reg.updated_at = todayISO()
     sweepOpenPlay(db, op)
+    syncRallyFromRegistrationInDemo(db, op.id, op.club_id)
     save(db)
     const m = reg.member_id ? db.members.find((row) => row.id === reg.member_id) : undefined
     return { ...reg, member_name: m?.full_name ?? reg.guest_name ?? 'Walk-in guest', member_code: m?.member_code ?? 'Guest' }

@@ -1,7 +1,11 @@
 import type {
+  AddRallyPlayerInput,
   CreateRallyMatchDraft,
   LiveScoringMode,
   MatchSide,
+  OpenPlayRegistration,
+  RallyAttendanceStatus,
+  RallyAuditAction,
   RallyConfigInput,
   RallyLivePointAction,
   RallyMatch,
@@ -83,44 +87,162 @@ function recomputeRallyStandings(db: DemoDB, rallySessionId: string) {
   }
 }
 
-function syncRosterInternal(db: DemoDB, rallySessionId: string, openPlayId: string, clubId: string) {
-  db.rallyPlayers ??= []
-  const existingRegIds = new Set(
-    db.rallyPlayers.filter((p) => p.rally_session_id === rallySessionId && p.registration_id).map((p) => p.registration_id!),
+function registrationHasPaid(r?: OpenPlayRegistration): boolean {
+  if (!r) return false
+  const fee = Number(r.fee_amount ?? 0)
+  if (fee <= 0) return false
+  return Boolean(
+    r.transaction_id
+    || r.payment_submitted_at
+    || (r.is_walk_in && r.door_payment_method && r.door_payment_method !== 'comped'),
   )
-  const confirmed = (db.openPlayRegistrations ?? []).filter((r) => r.club_id === clubId && r.open_play_id === openPlayId && r.status === 'confirmed')
-  for (const r of confirmed) {
-    if (existingRegIds.has(r.id)) continue
+}
+
+function isPlayerInActiveMatch(db: DemoDB, rallySessionId: string, rallyPlayerId: string): boolean {
+  return (db.rallyMatches ?? []).some(
+    (m) =>
+      m.rally_session_id === rallySessionId
+      && m.status === 'playing'
+      && (m.team_a_player_ids.includes(rallyPlayerId) || m.team_b_player_ids.includes(rallyPlayerId)),
+  )
+}
+
+function logRallyAudit(
+  db: DemoDB,
+  rallySessionId: string,
+  action: RallyAuditAction,
+  rallyPlayerId: string | null,
+  matchId: string | null,
+  details: Record<string, unknown>,
+) {
+  db.rallyAuditLog ??= []
+  const actor = db.sessionUserId ? db.profiles.find((p) => p.id === db.sessionUserId)?.full_name ?? null : null
+  db.rallyAuditLog.unshift({
+    id: uid('ral'),
+    rally_session_id: rallySessionId,
+    action,
+    rally_player_id: rallyPlayerId,
+    match_id: matchId,
+    actor_name: actor,
+    details,
+    created_at: todayISO(),
+  })
+  if (db.rallyAuditLog.length > 200) db.rallyAuditLog.length = 200
+}
+
+function syncRosterInternal(db: DemoDB, rallySessionId: string, openPlayId: string, clubId: string, logChanges = false) {
+  db.rallyPlayers ??= []
+  const regs = (db.openPlayRegistrations ?? []).filter((r) => r.club_id === clubId && r.open_play_id === openPlayId)
+  const regById = new Map(regs.map((r) => [r.id, r]))
+  const existingByReg = new Map(
+    db.rallyPlayers
+      .filter((p) => p.rally_session_id === rallySessionId && p.registration_id)
+      .map((p) => [p.registration_id!, p]),
+  )
+
+  for (const r of regs) {
+    if (r.status !== 'confirmed') continue
+    const existing = existingByReg.get(r.id)
+    const nextStatus: RallyAttendanceStatus = r.checked_in_at ? 'checked_in' : 'offline'
     const member = r.member_id ? db.members.find((m) => m.id === r.member_id) : undefined
     const profile = member?.user_id ? db.profiles.find((p) => p.id === member.user_id) : undefined
     const vis = profile?.open_play_roster_visibility ?? 'display_name'
-    const fullName = member?.full_name ?? r.guest_name ?? 'Walk-in guest'
-    const ratingRow = profile
-      ? (db.playerSeasonRatings ?? []).find((sr) => sr.user_id === profile.id)
-      : undefined
-    const rp: RallyPlayer = {
-      id: uid('rp'),
-      rally_session_id: rallySessionId,
-      registration_id: r.id,
-      member_id: r.member_id,
-      user_id: member?.user_id ?? null,
-      display_name: fullName,
-      public_display_name: publicName(fullName, profile?.nickname, vis),
-      photo_path: vis === 'hidden' ? null : (profile?.photo_path ?? null),
-      photo_url: vis === 'hidden' ? null : (profile?.photo_path ?? null),
-      skill_rating: ratingRow?.rating ?? 1200,
-      is_active: true,
-      games_played: 0,
-      wins: 0,
-      losses: 0,
-      points_for: 0,
-      points_against: 0,
-      score_diff: 0,
-      win_streak: 0,
-      last_played_round: 0,
+    const fullName = (member?.full_name ?? tidyName(r.guest_name)) || 'Walk-in guest'
+    if (!existing) {
+      const ratingRow = profile
+        ? (db.playerSeasonRatings ?? []).find((sr) => sr.user_id === profile.id)
+        : undefined
+      const rp: RallyPlayer = {
+        id: uid('rp'),
+        rally_session_id: rallySessionId,
+        registration_id: r.id,
+        member_id: r.member_id,
+        user_id: member?.user_id ?? null,
+        display_name: fullName,
+        public_display_name: publicName(fullName, profile?.nickname, vis),
+        photo_path: vis === 'hidden' ? null : (profile?.photo_path ?? null),
+        photo_url: vis === 'hidden' ? null : (profile?.photo_path ?? null),
+        skill_rating: ratingRow?.rating ?? 1200,
+        is_active: nextStatus === 'checked_in',
+        attendance_status: nextStatus,
+        checked_in_at: r.checked_in_at ?? null,
+        checked_out_at: null,
+        removed_at: null,
+        removed_reason: null,
+        is_guest: !r.member_id,
+        has_paid: registrationHasPaid(r),
+        fee_amount: Number(r.fee_amount ?? 0),
+        games_played: 0,
+        wins: 0,
+        losses: 0,
+        points_for: 0,
+        points_against: 0,
+        score_diff: 0,
+        win_streak: 0,
+        last_played_round: 0,
+      }
+      db.rallyPlayers.push(rp)
+      if (logChanges) {
+        logRallyAudit(db, rallySessionId, 'player_added', rp.id, null, {
+          display_name: rp.display_name,
+          attendance_status: nextStatus,
+          source: 'door_desk',
+        })
+      }
+    } else {
+      const prevStatus: RallyAttendanceStatus = existing.attendance_status ?? (existing.is_active ? 'checked_in' : 'offline')
+      existing.attendance_status = nextStatus
+      existing.is_active = nextStatus === 'checked_in'
+      existing.checked_in_at = r.checked_in_at ?? null
+      if (prevStatus === 'checked_in' && nextStatus === 'offline') {
+        existing.checked_out_at = todayISO()
+      }
+      existing.removed_at = null
+      existing.removed_reason = null
+      existing.has_paid = registrationHasPaid(r)
+      existing.fee_amount = Number(r.fee_amount ?? 0)
+      if (!existing.member_id && r.guest_name && tidyName(r.guest_name) && existing.display_name !== tidyName(r.guest_name)) {
+        const clean = tidyName(r.guest_name)
+        existing.display_name = clean
+        existing.public_display_name = publicName(clean, null, 'display_name')
+      }
+      if (logChanges && prevStatus !== nextStatus) {
+        logRallyAudit(db, rallySessionId, nextStatus === 'checked_in' ? 'checked_in' : 'checked_out', existing.id, null, {
+          display_name: existing.display_name,
+          from_status: prevStatus,
+          to_status: nextStatus,
+          in_active_match: isPlayerInActiveMatch(db, rallySessionId, existing.id),
+          source: 'door_desk',
+        })
+      }
     }
-    db.rallyPlayers.push(rp)
   }
+
+  for (const rp of db.rallyPlayers.filter((p) => p.rally_session_id === rallySessionId && p.registration_id)) {
+    const r = regById.get(rp.registration_id!)
+    if (r && r.status !== 'confirmed' && rp.attendance_status !== 'removed') {
+      rp.attendance_status = 'removed'
+      rp.is_active = false
+      rp.removed_at = rp.removed_at ?? r.updated_at ?? todayISO()
+      rp.removed_reason = rp.removed_reason ?? r.decision_reason ?? 'Cancelled'
+      if (logChanges) {
+        logRallyAudit(db, rallySessionId, 'player_removed', rp.id, null, {
+          display_name: rp.display_name,
+          reason: rp.removed_reason,
+          had_paid: registrationHasPaid(r),
+          fee_amount: Number(r.fee_amount ?? 0),
+          in_active_match: isPlayerInActiveMatch(db, rallySessionId, rp.id),
+          source: 'registration_change',
+        })
+      }
+    }
+  }
+}
+
+export function syncRallyFromRegistrationInDemo(db: DemoDB, openPlayId: string, clubId: string) {
+  const rs = (db.rallySessions ?? []).find((s) => s.open_play_id === openPlayId && s.status !== 'completed')
+  if (!rs) return
+  syncRosterInternal(db, rs.id, openPlayId, clubId, true)
 }
 
 function sanitizeRallyMatch(m: DemoRallyMatch): RallyMatch {
@@ -189,21 +311,47 @@ function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallyS
     .map((c) => ({ id: c.id, name: c.name, status: c.status }))
     .sort((a, b) => a.name.localeCompare(b.name))
 
+  const regById = new Map((db.openPlayRegistrations ?? []).filter((r) => r.open_play_id === op.id).map((r) => [r.id, r]))
   const players = session
     ? (db.rallyPlayers ?? [])
       .filter((p) => p.rally_session_id === session.id)
-      .sort((a, b) =>
-        b.wins - a.wins
-        || b.score_diff - a.score_diff
-        || pointRatioSortKey(b.points_for, b.points_against) - pointRatioSortKey(a.points_for, a.points_against)
-        || b.points_for - a.points_for
-        || a.games_played - b.games_played
-        || a.display_name.localeCompare(b.display_name),
-      )
+      .filter((p) => !isPublic || (p.attendance_status ?? (p.is_active ? 'checked_in' : 'offline')) !== 'removed' || p.games_played > 0)
+      .sort((a, b) => {
+        const aRemovedZero = a.attendance_status === 'removed' && a.games_played === 0 ? 1 : 0
+        const bRemovedZero = b.attendance_status === 'removed' && b.games_played === 0 ? 1 : 0
+        return aRemovedZero - bRemovedZero
+          || b.wins - a.wins
+          || b.score_diff - a.score_diff
+          || pointRatioSortKey(b.points_for, b.points_against) - pointRatioSortKey(a.points_for, a.points_against)
+          || b.points_for - a.points_for
+          || a.games_played - b.games_played
+          || a.display_name.localeCompare(b.display_name)
+      })
       .map((p) => {
-        const enriched = { ...p, point_ratio: computePointRatio(p.points_for, p.points_against) }
+        const reg = p.registration_id ? regById.get(p.registration_id) : undefined
+        const status: RallyAttendanceStatus = p.attendance_status ?? (p.is_active ? 'checked_in' : 'offline')
+        const enriched: RallyPlayer = {
+          ...p,
+          attendance_status: status,
+          is_active: status === 'checked_in',
+          is_guest: !p.member_id,
+          has_paid: isPublic ? false : registrationHasPaid(reg),
+          fee_amount: isPublic ? null : Number(reg?.fee_amount ?? 0),
+          point_ratio: computePointRatio(p.points_for, p.points_against),
+        }
         return isPublic
-          ? { ...enriched, registration_id: null, member_id: null, user_id: null, skill_rating: null, display_name: p.public_display_name }
+          ? {
+            ...enriched,
+            registration_id: null,
+            member_id: null,
+            user_id: null,
+            skill_rating: null,
+            checked_in_at: null,
+            checked_out_at: null,
+            removed_at: null,
+            removed_reason: null,
+            display_name: p.public_display_name,
+          }
           : enriched
       })
     : []
@@ -226,6 +374,12 @@ function buildPayload(db: DemoDB, openPlayId: string, isPublic: boolean): RallyS
     available_courts: courts,
     players,
     matches,
+    audit_log: isPublic || !session
+      ? []
+      : (db.rallyAuditLog ?? [])
+        .filter((a) => a.rally_session_id === session.id)
+        .slice(0, 50)
+        .map(({ rally_session_id: _rs, ...rest }) => rest),
   }
 }
 
@@ -314,16 +468,289 @@ export const rallyOperations = {
     return buildPayload(db, op.id, false)!
   },
 
-  toggleRallyPlayer(rallyPlayerId: string, isActive: boolean): RallySnapshot {
+  setRallyPlayerAttendance(rallyPlayerId: string, status: 'checked_in' | 'offline'): RallySnapshot {
     const db = load()
     const rp = (db.rallyPlayers ?? []).find((p) => p.id === rallyPlayerId)
     if (!rp) throw new Error('Player not found')
     const rs = (db.rallySessions ?? []).find((s) => s.id === rp.rally_session_id)
     const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
-    if (!op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
       throw new Error('You do not have permission to run Rally for this session')
     }
-    rp.is_active = isActive
+    const prevStatus: RallyAttendanceStatus = rp.attendance_status ?? (rp.is_active ? 'checked_in' : 'offline')
+    if (prevStatus === 'removed') {
+      throw new Error('Removed players cannot be checked in; add them again first')
+    }
+    if (prevStatus === status) {
+      return buildPayload(db, op.id, false)!
+    }
+    const inMatch = isPlayerInActiveMatch(db, rs.id, rp.id)
+    const nowIso = todayISO()
+    rp.attendance_status = status
+    rp.is_active = status === 'checked_in'
+    if (status === 'checked_in') {
+      rp.checked_in_at = nowIso
+    } else {
+      rp.checked_in_at = null
+      rp.checked_out_at = nowIso
+    }
+    if (rp.registration_id) {
+      const reg = (db.openPlayRegistrations ?? []).find((r) => r.id === rp.registration_id && r.status === 'confirmed')
+      if (reg) {
+        reg.checked_in_at = status === 'checked_in' ? nowIso : null
+        reg.updated_at = nowIso
+      }
+    }
+    logRallyAudit(db, rs.id, status === 'checked_in' ? 'checked_in' : 'checked_out', rp.id, null, {
+      display_name: rp.display_name,
+      from_status: prevStatus,
+      to_status: status,
+      in_active_match: inMatch,
+      source: 'rally',
+    })
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  toggleRallyPlayer(rallyPlayerId: string, isActive: boolean): RallySnapshot {
+    return this.setRallyPlayerAttendance(rallyPlayerId, isActive ? 'checked_in' : 'offline')
+  },
+
+  addRallyPlayer(openPlayId: string, input: AddRallyPlayerInput): RallySnapshot {
+    const db = load()
+    const op = db.openPlays.find((x) => x.id === openPlayId)
+    if (!op || !op.club_id) throw new Error('Open play session not found')
+    if (!canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to run Rally for this session')
+    }
+    const rs = (db.rallySessions ?? []).find((s) => s.open_play_id === op.id)
+    if (!rs) throw new Error('Start Rally first')
+    if (rs.status === 'completed') throw new Error('Rally session has ended; restart settings to add players')
+    const guestName = input.guest_name ? tidyName(input.guest_name) : ''
+    if (Boolean(input.member_id) === Boolean(guestName)) {
+      throw new Error('Pick a club member or enter a guest name')
+    }
+    db.openPlayRegistrations ??= []
+    let memberName: string | undefined
+    if (input.member_id) {
+      const m = db.members.find((row) => row.club_id === op.club_id && row.id === input.member_id)
+      if (!m) throw new Error('Member not found in this club')
+      memberName = m.full_name
+      const activeStatuses = new Set(['holding', 'awaiting_confirmation', 'confirmed', 'waitlisted', 'offered'])
+      if (db.openPlayRegistrations.some((r) => r.open_play_id === op.id && r.member_id === m.id && activeStatuses.has(r.status))) {
+        throw new Error('This player already has a spot or waitlist entry in this session')
+      }
+    }
+    const occupied = db.openPlayRegistrations.filter((r) => r.open_play_id === op.id && (r.status === 'confirmed' || r.status === 'holding' || r.status === 'awaiting_confirmation')).length
+    const isOver = occupied >= op.capacity
+    if (isOver && !input.allow_over_capacity) {
+      throw new Error('Session is full. Turn on "Seat past capacity" to add a player.')
+    }
+    const paymentMethod = input.payment_method ?? 'comped'
+    const amount = paymentMethod === 'comped' ? 0 : Math.round(Math.max(0, Number(input.amount ?? op.fee ?? 0)) * 100) / 100
+    const nowIso = todayISO()
+    let txId: string | null = null
+    if (amount > 0) {
+      txId = uid('tx')
+      db.transactions.unshift({
+        id: txId,
+        club_id: op.club_id,
+        venue_id: op.venue_id ?? null,
+        verification_status: 'unverified',
+        member_id: input.member_id ?? null,
+        amount,
+        service_fee: 0,
+        type: 'walk_in',
+        description: `Open play walk-in: ${op.title} · ${memberName ?? guestName} (${paymentMethod})`,
+        created_at: nowIso,
+        created_by: db.sessionUserId ?? undefined,
+      })
+    }
+    const checkedIn = input.checked_in ?? true
+    const reg: OpenPlayRegistration = {
+      id: uid('opr'),
+      club_id: op.club_id,
+      venue_id: op.venue_id ?? null,
+      open_play_id: op.id,
+      member_id: input.member_id ?? null,
+      guest_name: guestName || null,
+      is_walk_in: true,
+      is_over_capacity: isOver,
+      door_payment_method: paymentMethod,
+      checked_in_at: checkedIn ? nowIso : null,
+      status: 'confirmed',
+      fee_amount: amount,
+      platform_fee_php: 0,
+      confirmed_at: nowIso,
+      transaction_id: txId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    }
+    db.openPlayRegistrations.push(reg)
+    syncRosterInternal(db, rs.id, op.id, op.club_id, true)
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  editRallyPlayer(rallyPlayerId: string, displayName: string): RallySnapshot {
+    const db = load()
+    const clean = tidyName(displayName)
+    if (clean.length < 1 || clean.length > 80) {
+      throw new Error('Player name must be between 1 and 80 characters')
+    }
+    const rp = (db.rallyPlayers ?? []).find((p) => p.id === rallyPlayerId)
+    if (!rp) throw new Error('Player not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === rp.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to run Rally for this session')
+    }
+    if (rp.display_name === clean) {
+      return buildPayload(db, op.id, false)!
+    }
+    const oldName = rp.display_name
+    const profile = rp.user_id ? db.profiles.find((p) => p.id === rp.user_id) : undefined
+    rp.display_name = clean
+    rp.public_display_name = publicName(clean, profile?.nickname, profile?.open_play_roster_visibility ?? 'display_name')
+    if (!rp.member_id && rp.registration_id) {
+      const reg = (db.openPlayRegistrations ?? []).find((r) => r.id === rp.registration_id)
+      if (reg) {
+        reg.guest_name = clean
+        reg.updated_at = todayISO()
+      }
+    }
+    logRallyAudit(db, rs.id, 'player_edited', rp.id, null, {
+      old_name: oldName,
+      new_name: clean,
+      source: 'rally',
+    })
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  removeRallyPlayer(rallyPlayerId: string, reason?: string | null): RallySnapshot {
+    const db = load()
+    const rp = (db.rallyPlayers ?? []).find((p) => p.id === rallyPlayerId)
+    if (!rp) throw new Error('Player not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === rp.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to run Rally for this session')
+    }
+    if (rp.attendance_status === 'removed') {
+      return buildPayload(db, op.id, false)!
+    }
+    const cleanReason = tidyName(reason) || 'Removed by host'
+    const inMatch = isPlayerInActiveMatch(db, rs.id, rp.id)
+    const nowIso = todayISO()
+    let hadPaid = false
+    let feeAmount = 0
+    if (rp.registration_id) {
+      const reg = (db.openPlayRegistrations ?? []).find((r) => r.id === rp.registration_id)
+      if (reg) {
+        hadPaid = registrationHasPaid(reg)
+        feeAmount = Number(reg.fee_amount ?? 0)
+        reg.status = 'cancelled'
+        reg.decision_reason = cleanReason
+        reg.waitlist_position = null
+        reg.hold_expires_at = null
+        reg.offer_expires_at = null
+        reg.checked_in_at = null
+        reg.updated_at = nowIso
+      }
+    }
+    rp.attendance_status = 'removed'
+    rp.is_active = false
+    rp.removed_at = nowIso
+    rp.removed_reason = cleanReason
+    logRallyAudit(db, rs.id, 'player_removed', rp.id, null, {
+      display_name: rp.display_name,
+      reason: cleanReason,
+      had_paid: hadPaid,
+      fee_amount: feeAmount,
+      in_active_match: inMatch,
+      source: 'rally',
+    })
+    save(db)
+    return buildPayload(db, op.id, false)!
+  },
+
+  swapRallyMatchPlayer(
+    matchId: string,
+    outPlayerId: string,
+    inPlayerId: string,
+    markOutOffline = false,
+  ): RallySnapshot {
+    const db = load()
+    const m = (db.rallyMatches ?? []).find((x) => x.id === matchId)
+    if (!m) throw new Error('Match not found')
+    const rs = (db.rallySessions ?? []).find((s) => s.id === m.rally_session_id)
+    const op = rs ? db.openPlays.find((x) => x.id === rs.open_play_id) : undefined
+    if (!rs || !op || !op.club_id || !canManageOpenPlayInDemo(db, db.sessionUserId, op.club_id, op.id, op.venue_id)) {
+      throw new Error('You do not have permission to run Rally for this session')
+    }
+    if (m.status !== 'playing') {
+      throw new Error('Players can only be swapped during an active game')
+    }
+    const side: 'a' | 'b' | null = m.team_a_player_ids.includes(outPlayerId)
+      ? 'a'
+      : m.team_b_player_ids.includes(outPlayerId)
+        ? 'b'
+        : null
+    if (!side) throw new Error('Outgoing player is not in this game')
+    if (outPlayerId === inPlayerId) return buildPayload(db, op.id, false)!
+
+    const rpOut = (db.rallyPlayers ?? []).find((p) => p.id === outPlayerId && p.rally_session_id === rs.id)
+    const rpIn = (db.rallyPlayers ?? []).find((p) => p.id === inPlayerId && p.rally_session_id === rs.id)
+    if (!rpIn) throw new Error('Replacement player must belong to this Rally session')
+    const inStatus: RallyAttendanceStatus = rpIn.attendance_status ?? (rpIn.is_active ? 'checked_in' : 'offline')
+    if (inStatus !== 'checked_in') {
+      throw new Error('Replacement player must be Checked in')
+    }
+    if (m.team_a_player_ids.includes(inPlayerId) || m.team_b_player_ids.includes(inPlayerId)) {
+      throw new Error('Replacement player is already in this game')
+    }
+    const busyElsewhere = (db.rallyMatches ?? []).some(
+      (om) =>
+        om.rally_session_id === rs.id
+        && om.status === 'playing'
+        && om.id !== m.id
+        && (om.team_a_player_ids.includes(inPlayerId) || om.team_b_player_ids.includes(inPlayerId)),
+    )
+    if (busyElsewhere) {
+      throw new Error('Replacement player is already in another active game')
+    }
+
+    if (side === 'a') {
+      m.team_a_player_ids = m.team_a_player_ids.map((id) => (id === outPlayerId ? inPlayerId : id))
+    } else {
+      m.team_b_player_ids = m.team_b_player_ids.map((id) => (id === outPlayerId ? inPlayerId : id))
+    }
+
+    if (markOutOffline && rpOut && (rpOut.attendance_status ?? (rpOut.is_active ? 'checked_in' : 'offline')) === 'checked_in') {
+      const nowIso = todayISO()
+      rpOut.attendance_status = 'offline'
+      rpOut.is_active = false
+      rpOut.checked_in_at = null
+      rpOut.checked_out_at = nowIso
+      if (rpOut.registration_id) {
+        const reg = (db.openPlayRegistrations ?? []).find((r) => r.id === rpOut.registration_id && r.status === 'confirmed')
+        if (reg) {
+          reg.checked_in_at = null
+          reg.updated_at = nowIso
+        }
+      }
+    }
+
+    logRallyAudit(db, rs.id, 'player_swapped', rpIn.id, m.id, {
+      court_name: m.court_name,
+      side,
+      out_player_id: outPlayerId,
+      out_player_name: rpOut?.display_name ?? 'Player',
+      in_player_id: inPlayerId,
+      in_player_name: rpIn.display_name,
+      marked_out_offline: markOutOffline,
+    })
     save(db)
     return buildPayload(db, op.id, false)!
   },
@@ -340,7 +767,14 @@ export const rallyOperations = {
     if (rs.status !== 'live') throw new Error('Rally session has ended; restart settings to add more games')
     db.rallyMatches ??= []
     const nextRound = Math.max(0, ...db.rallyMatches.filter((m) => m.rally_session_id === rs.id).map((m) => m.round_number)) + 1
-    const sessionPlayerIds = new Set((db.rallyPlayers ?? []).filter((p) => p.rally_session_id === rs.id).map((p) => p.id))
+    const sessionPlayers = new Map((db.rallyPlayers ?? []).filter((p) => p.rally_session_id === rs.id).map((p) => [p.id, p]))
+    const busyPlayerIds = new Set<string>()
+    for (const m of db.rallyMatches) {
+      if (m.rally_session_id === rs.id && m.status === 'playing') {
+        for (const pid of m.team_a_player_ids) busyPlayerIds.add(pid)
+        for (const pid of m.team_b_player_ids) busyPlayerIds.add(pid)
+      }
+    }
     for (const d of drafts) {
       if (d.court_id) {
         const court = db.courts.find((c) => c.id === d.court_id && c.club_id === op.club_id)
@@ -355,9 +789,20 @@ export const rallyOperations = {
       if (new Set(allIds).size !== allIds.length) {
         throw new Error('Players cannot appear twice in the same match')
       }
-      if (!allIds.every((id) => sessionPlayerIds.has(id))) {
+      if (!allIds.every((id) => sessionPlayers.has(id))) {
         throw new Error('All match players must belong to this Rally session')
       }
+      if (allIds.some((id) => {
+        const p = sessionPlayers.get(id)!
+        const st = p.attendance_status ?? (p.is_active ? 'checked_in' : 'offline')
+        return st !== 'checked_in'
+      })) {
+        throw new Error('Offline or removed players cannot be placed in a new game')
+      }
+      if (allIds.some((id) => busyPlayerIds.has(id))) {
+        throw new Error('A player is already in an active game')
+      }
+      for (const pid of allIds) busyPlayerIds.add(pid)
       const matchMode: LiveScoringMode = rs.scoring_mode ?? 'side_out'
       const matchWinByTwo = rs.win_by_two ?? true
       db.rallyMatches.push({

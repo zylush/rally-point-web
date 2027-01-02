@@ -71,7 +71,8 @@ describe('security headers in vercel.json', () => {
     expect(sources('default-src')).toEqual(["'self'"])
     expect(sources('base-uri')).toEqual(["'self'"])
     expect(sources('form-action')).toEqual(["'self'"])
-    expect(sources('script-src')).toEqual(["'self'"])
+    // challenges.cloudflare.com serves the optional Turnstile check (loaded only when VITE_TURNSTILE_SITE_KEY is set).
+    expect(sources('script-src')).toEqual(["'self'", 'https://challenges.cloudflare.com'])
     expect(sources('style-src')).toEqual(["'self'"])
     expect(csp.has('upgrade-insecure-requests')).toBe(true)
     const all = [...csp.values()].flat()
@@ -89,6 +90,7 @@ describe('security headers in vercel.json', () => {
     const origins = all.filter((source) => /^[a-z]+:\/\//.test(source))
     const allowed = [stagingUrl(), productionUrl()].flatMap((url) => [url, url.replace(/^https:/, 'wss:')])
     allowed.push(new URL(mapEmbedUrl({ latitude: 6.1164, longitude: 125.1716 })!).origin)
+    allowed.push('https://challenges.cloudflare.com')
     expect(origins.filter((origin) => !allowed.includes(origin))).toEqual([])
   })
 
@@ -101,9 +103,9 @@ describe('security headers in vercel.json', () => {
     expect(stagingUrl()).not.toBe(productionUrl())
   })
 
-  it('frames only the OpenStreetMap embed the club pages use', () => {
+  it('frames only the OpenStreetMap embed the club pages use and the optional Turnstile check', () => {
     const embed = mapEmbedUrl({ latitude: 6.1164, longitude: 125.1716 })
-    expect(sources('frame-src')).toEqual([new URL(embed!).origin])
+    expect(sources('frame-src')).toEqual([new URL(embed!).origin, 'https://challenges.cloudflare.com'])
   })
 
   it('turns off device features the app never uses, but keeps copy to clipboard', () => {

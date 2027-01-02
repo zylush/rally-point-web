@@ -3,6 +3,15 @@ import { CLUB_LOGO_BUCKET, clubLogoUrl, prepareClubLogo, prepareClubLogoDataUrl 
 import { isDemoMode, supabase } from './supabase'
 import { byPaymentDeadline } from './paymentDeadline'
 import { paymentConfig } from './payments'
+
+/** Bot checks sent with an owner call request (see request_owner_call_checked). */
+export interface OwnerCallBotChecks {
+  /** The hidden honeypot field; empty for people. */
+  website: string
+  /** Milliseconds since the form opened. */
+  elapsedMs: number
+}
+
 import type {
   AdminClubProfile,
   Booking,
@@ -3395,9 +3404,9 @@ export const api = {
     // ---- Court owners: call requests and owner invites ----
 
     /** Open to visitors: a court owner asks bRineLy to call about listing their club. */
-    async requestOwnerCall(input: OwnerCallRequestInput): Promise<string> {
+    async requestOwnerCall(input: OwnerCallRequestInput, checks?: OwnerCallBotChecks): Promise<string> {
       if (isDemoMode) return demoStore.requestOwnerCall(input)
-      const { data, error } = await supabase!.rpc('request_owner_call', {
+      const fields = {
         p_full_name: input.full_name,
         p_club_name: input.club_name,
         p_city: input.city,
@@ -3407,7 +3416,19 @@ export const api = {
         p_preferred_date: input.preferred_date,
         p_preferred_time: input.preferred_time,
         p_message: input.message,
-      })
+      }
+      // The checked version also looks at the hidden field and how long the form was open.
+      // Until its migration is on the database, fall back to the older function.
+      let { data, error } = checks
+        ? await supabase!.rpc('request_owner_call_checked', {
+            ...fields,
+            p_website: checks.website,
+            p_elapsed_ms: checks.elapsedMs,
+          })
+        : await supabase!.rpc('request_owner_call', fields)
+      if (error && checks && isMissingFunction(error)) {
+        ;({ data, error } = await supabase!.rpc('request_owner_call', fields))
+      }
       if (error) {
         throw isMissingFunction(error) ? new Error('We cannot take requests yet. Please try again later.') : error
       }

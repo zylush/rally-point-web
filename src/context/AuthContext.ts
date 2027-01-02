@@ -24,7 +24,8 @@ interface AuthState {
    * With `asPlayer`, the person joins with no membership (to book from "Find a court").
    */
   joinClub: (slug: string, options?: { asPlayer?: boolean }) => Promise<MyClub>
-  signIn: (email: string, password: string) => Promise<Profile>
+  /** captchaToken: the Turnstile token, only when CAPTCHA is configured. */
+  signIn: (email: string, password: string, captchaToken?: string) => Promise<Profile>
   /** Optional Google OAuth sign-in when configured in Supabase Auth. */
   signInWithGoogle?: () => Promise<void>
   /** Public join — always creates a member (never admin/staff). */
@@ -35,12 +36,14 @@ interface AuthState {
     phone?: string
     /** Set only by a club join link. */
     clubSlug?: string
+    /** The Turnstile token, only when CAPTCHA is configured. */
+    captchaToken?: string
   }) => Promise<SignUpResult>
   /** Confirms a new account with the 6-digit code from the sign-up email, then signs in. */
   verifySignupCode: (email: string, code: string) => Promise<Profile>
   /** Sends a fresh sign-up code to the email. */
-  resendSignupCode: (email: string) => Promise<void>
-  resetPassword: (email: string) => Promise<void>
+  resendSignupCode: (email: string, captchaToken?: string) => Promise<void>
+  resetPassword: (email: string, captchaToken?: string) => Promise<void>
   canResetPassword: boolean
   updatePassword: (password: string) => Promise<void>
   endRecovery: () => void

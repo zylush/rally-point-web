@@ -113,7 +113,12 @@ import type {
   RecordMatchInput,
   RegisterForTournamentInput,
   AddEventDivisionInput,
+  CreateEventCategoryInput,
   CreateTournamentEventInput,
+  ResetTournamentBracketInput,
+  TournamentCategorySummary,
+  UpdateEventCategoryInput,
+  UpdateEventDivisionInput,
   CreateTournamentInput,
   PublicTournamentEventSummary,
   PublicTournamentFilter,
@@ -3773,7 +3778,8 @@ export const api = {
         emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
         return detail
       }
-      const { data, error } = await supabase!.rpc('admin_add_event_division', {
+      const rpcName = input.category_id ? 'admin_add_category_division' : 'admin_add_event_division'
+      const params: Record<string, unknown> = {
         p_event_id: input.event_id,
         p_division_label: input.division_label,
         p_format: input.format,
@@ -3787,6 +3793,135 @@ export const api = {
         p_swiss_rounds: input.swiss_rounds ?? null,
         p_kotc_win_streak_cap: input.kotc_win_streak_cap ?? null,
         p_notes: input.notes ?? null,
+      }
+      if (input.category_id) {
+        params.p_category_id = input.category_id
+        params.p_is_published = input.is_published ?? true
+      }
+      const { data, error } = await supabase!.rpc(rpcName, params)
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async createEventCategory(input: CreateEventCategoryInput, clubSlug?: string): Promise<TournamentEventDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.createEventCategory(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_create_event_category', {
+        p_event_id: input.event_id,
+        p_name: input.name,
+        p_description: input.description ?? null,
+        p_sort_order: input.sort_order ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentEventDetail(data as TournamentEventDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async updateEventCategory(input: UpdateEventCategoryInput, clubSlug?: string): Promise<TournamentEventDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.updateEventCategory(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_update_event_category', {
+        p_category_id: input.category_id,
+        p_name: input.name ?? null,
+        p_description: input.description ?? null,
+        p_sort_order: input.sort_order ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentEventDetail(data as TournamentEventDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async deleteEventCategory(categoryId: string, clubSlug?: string): Promise<TournamentEventDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.deleteEventCategory(categoryId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_delete_event_category', {
+        p_category_id: categoryId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentEventDetail(data as TournamentEventDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async updateEventDivision(input: UpdateEventDivisionInput, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.updateEventDivision(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_update_event_division', {
+        p_tournament_id: input.tournament_id,
+        p_category_id: input.category_id ?? null,
+        p_division_label: input.division_label ?? null,
+        p_format: input.format ?? null,
+        p_team_size: input.team_size ?? null,
+        p_team_mode: input.team_mode ?? null,
+        p_match_format: input.match_format ?? null,
+        p_pool_count: input.pool_count ?? null,
+        p_qualifiers_per_pool: input.qualifiers_per_pool ?? null,
+        p_has_third_place: input.has_third_place ?? null,
+        p_swiss_rounds: input.swiss_rounds ?? null,
+        p_kotc_win_streak_cap: input.kotc_win_streak_cap ?? null,
+        p_division_order: input.division_order ?? null,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async deleteEventDivision(tournamentId: string, clubSlug?: string): Promise<TournamentEventDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.deleteEventDivision(tournamentId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_delete_event_division', {
+        p_tournament_id: tournamentId,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentEventDetail(data as TournamentEventDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async resetTournamentBracket(input: ResetTournamentBracketInput, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.resetTournamentBracket(input)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_reset_tournament_bracket', {
+        p_tournament_id: input.tournament_id,
+        p_reason: input.reason,
+      })
+      if (error) throw error
+      const detail = normalizeTournamentDetail(data as TournamentDetail)
+      emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return detail
+    },
+
+    async advanceTournamentStage(tournamentId: string, clubSlug?: string): Promise<TournamentDetail> {
+      if (isDemoMode) {
+        const detail = demoStore.advanceTournamentStage(tournamentId)
+        emitClubLiveUpdate([detail.club?.id, getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return detail
+      }
+      const { data, error } = await supabase!.rpc('admin_advance_tournament_stage', {
+        p_tournament_id: tournamentId,
       })
       if (error) throw error
       const detail = normalizeTournamentDetail(data as TournamentDetail)
@@ -5312,6 +5447,12 @@ function normalizeTournamentEventSummary(raw: TournamentEventSummary): Tournamen
     ...raw,
     division_count: Number(raw.division_count ?? 0),
     total_players: Number(raw.total_players ?? 0),
+    categories: raw.categories
+      ? raw.categories.map((cat: TournamentCategorySummary) => ({
+          ...cat,
+          divisions: (cat.divisions ?? []).map(normalizeTournamentSummary),
+        }))
+      : undefined,
     divisions: raw.divisions ? raw.divisions.map(normalizeTournamentSummary) : undefined,
   }
 }
@@ -5320,6 +5461,12 @@ function normalizeTournamentEventDetail(raw: TournamentEventDetail): TournamentE
   return {
     ...raw,
     event: normalizeTournamentEventSummary(raw.event),
+    categories: raw.categories
+      ? raw.categories.map((cat: TournamentCategorySummary) => ({
+          ...cat,
+          divisions: (cat.divisions ?? []).map(normalizeTournamentSummary),
+        }))
+      : undefined,
     divisions: (raw.divisions ?? []).map(normalizeTournamentSummary),
   }
 }

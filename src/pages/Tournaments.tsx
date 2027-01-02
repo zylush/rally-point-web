@@ -50,6 +50,7 @@ import type {
   PublicTournamentFilter,
   PublicTournamentSummary,
   ScoreTournamentMatchInput,
+  TournamentCategorySummary,
   TournamentDetail,
   TournamentEventDetail,
   TournamentEventSummary,
@@ -1083,43 +1084,136 @@ function ClubTournamentDetailScreen({
 }
 
 function EventDivisionTabs({
+  categories,
   divisions,
   activeId,
   onSelect,
 }: {
+  categories?: TournamentCategorySummary[]
   divisions: TournamentSummary[]
   activeId: string
   onSelect: (divisionId: string) => void
 }) {
-  if (divisions.length === 0) return null
+  const effectiveCategories = useMemo<TournamentCategorySummary[]>(() => {
+    if (categories && categories.length > 0) return categories
+    if (divisions.length === 0) return []
+    return [
+      {
+        id: 'default',
+        club_id: divisions[0].club_id,
+        event_id: divisions[0].event_id ?? '',
+        name: 'General',
+        sort_order: 1,
+        created_at: divisions[0].created_at,
+        division_count: divisions.length,
+        total_players: divisions.reduce((sum, d) => sum + d.player_count, 0),
+        divisions,
+      },
+    ]
+  }, [categories, divisions])
+
+  const activeCategory = useMemo(() => {
+    if (effectiveCategories.length === 0) return null
+    return (
+      effectiveCategories.find((cat) => cat.divisions.some((d) => d.id === activeId))
+      ?? effectiveCategories[0]
+    )
+  }, [effectiveCategories, activeId])
+
+  const showCategoryStrip =
+    effectiveCategories.length > 1
+    || (effectiveCategories.length === 1 && effectiveCategories[0].name.toLowerCase() !== 'general')
+
+  const visibleDivisions = activeCategory ? activeCategory.divisions : divisions
+
+  if (effectiveCategories.length === 0 && divisions.length === 0) return null
+
   return (
-    <div
-      role="tablist"
-      aria-label="Event divisions"
-      className="flex flex-wrap gap-2"
-    >
-      {divisions.map((div) => {
-        const selected = div.id === activeId
-        const status = eventStatusBadge(div.status)
-        return (
-          <button
-            key={div.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            onClick={() => onSelect(div.id)}
-            className={`control-feedback flex items-center gap-2 rounded-xl border px-3 py-2 min-h-12 text-left ${
-              selected
-                ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700'
-                : 'border-line bg-white text-ink'
-            }`}
+    <div className="space-y-2.5 w-full">
+      {showCategoryStrip ? (
+        <div className="space-y-1">
+          <p className="text-caption font-semibold uppercase tracking-wide text-muted px-0.5">
+            Categories ({effectiveCategories.length})
+          </p>
+          <div
+            role="tablist"
+            aria-label="Event categories"
+            className="flex flex-wrap gap-2"
           >
-            <span className="text-subtitle font-semibold">{div.division_label ?? div.title}</span>
-            <span className={`pill ${status.className}`}>{status.label}</span>
-            <span className="text-caption text-muted">{div.player_count}p</span>
-          </button>
-        )
-      })}
+            {effectiveCategories.map((cat) => {
+              const selected = activeCategory?.id === cat.id
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => {
+                    const firstDiv = cat.divisions[0]
+                    if (firstDiv) onSelect(firstDiv.id)
+                  }}
+                  className={`control-feedback flex items-center gap-2 rounded-xl border px-3 py-2 min-h-11 text-left ${
+                    selected
+                      ? 'border-ink bg-ink text-white'
+                      : 'border-line bg-white text-ink'
+                  }`}
+                >
+                  <span className="text-body font-bold">{cat.name}</span>
+                  <span className={`text-caption ${selected ? 'text-slate-200' : 'text-muted'}`}>
+                    {cat.division_count} {cat.division_count === 1 ? 'div' : 'divs'} · {cat.total_players}p
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          {activeCategory?.description ? (
+            <p className="text-caption text-muted px-0.5">{activeCategory.description}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {visibleDivisions.length > 0 ? (
+        <div className="space-y-1">
+          {showCategoryStrip ? (
+            <p className="text-caption font-semibold uppercase tracking-wide text-muted px-0.5">
+              Divisions in {activeCategory?.name}
+            </p>
+          ) : null}
+          <div
+            role="tablist"
+            aria-label="Event divisions"
+            className="flex flex-wrap gap-2"
+          >
+            {visibleDivisions.map((div) => {
+              const selected = div.id === activeId
+              const status = eventStatusBadge(div.status)
+              return (
+                <button
+                  key={div.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => onSelect(div.id)}
+                  className={`control-feedback flex items-center gap-2 rounded-xl border px-3 py-2 min-h-12 text-left ${
+                    selected
+                      ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700'
+                      : 'border-line bg-white text-ink'
+                  }`}
+                >
+                  <span className="text-subtitle font-semibold">{div.division_label ?? div.title}</span>
+                  <span className={`pill ${status.className}`}>{status.label}</span>
+                  <span className="text-caption text-muted">{div.player_count}p</span>
+                  {div.champion_label ? (
+                    <span className="pill bg-amber-100 text-amber-900">🏆 {div.champion_label}</span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ) : (
+        <p className="text-body text-muted">No divisions in this category yet.</p>
+      )}
     </div>
   )
 }
@@ -1253,6 +1347,7 @@ export function PublicTournamentEventDetailPage() {
             </section>
 
             <EventDivisionTabs
+              categories={eventDetail.categories}
               divisions={eventDetail.divisions}
               activeId={activeDivisionId}
               onSelect={(id) => setSearchParams({ division: id }, { replace: true })}
@@ -1314,7 +1409,13 @@ function ClubTournamentEventDetailScreen({
   const [scorerBusy, setScorerBusy] = useState<string | null>(null)
   const [scorerError, setScorerError] = useState<string | null>(null)
 
+  const [addCatOpen, setAddCatOpen] = useState(false)
+  const [catName, setCatName] = useState('')
+  const [catDesc, setCatDesc] = useState('')
+  const [addingCat, setAddingCat] = useState(false)
+  const [addCatError, setAddCatError] = useState<string | null>(null)
   const [addDivOpen, setAddDivOpen] = useState(false)
+  const [divCategoryId, setDivCategoryId] = useState('')
   const [divLabel, setDivLabel] = useState('')
   const [divFormat, setDivFormat] = useState<TournamentFormat>('single_elimination')
   const [divTeamSize, setDivTeamSize] = useState<1 | 2>(2)
@@ -1500,6 +1601,35 @@ function ClubTournamentEventDetailScreen({
     }
   }
 
+  async function submitAddCategory() {
+    if (!eventDetail || addingCat || typeof api.createEventCategory !== 'function') return
+    const clean = catName.trim()
+    if (!clean) {
+      setAddCatError('Enter a category name.')
+      return
+    }
+    setAddingCat(true)
+    setAddCatError(null)
+    try {
+      const updated = await api.createEventCategory({
+        event_id: eventDetail.event.id,
+        name: clean,
+        description: catDesc.trim() || null,
+      }, clubSlug)
+      setEventDetail(updated)
+      const createdCat = (updated.categories ?? []).find((c) => c.name.toLowerCase() === clean.toLowerCase())
+      if (createdCat) setDivCategoryId(createdCat.id)
+      setAddCatOpen(false)
+      setCatName('')
+      setCatDesc('')
+      setToast(`Category "${clean}" added.`)
+    } catch (cause) {
+      setAddCatError(errorMessage(cause, 'Could not add category.'))
+    } finally {
+      setAddingCat(false)
+    }
+  }
+
   async function submitAddDivision() {
     if (!eventDetail || addingDiv || typeof api.addEventDivision !== 'function') return
     const clean = divLabel.trim()
@@ -1510,8 +1640,14 @@ function ClubTournamentEventDetailScreen({
     setAddingDiv(true)
     setAddDivError(null)
     try {
+      const activeDivCategoryId =
+        divCategoryId
+        || eventDetail.divisions.find((d) => d.id === activeDivisionId)?.category_id
+        || eventDetail.categories?.[0]?.id
+        || undefined
       const added = await api.addEventDivision({
         event_id: eventDetail.event.id,
+        category_id: activeDivCategoryId,
         division_label: clean,
         format: divFormat,
         team_size: divTeamSize,
@@ -1576,8 +1712,9 @@ function ClubTournamentEventDetailScreen({
               {ev.notes ? <p className="text-body text-muted">{ev.notes}</p> : null}
             </section>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-3">
               <EventDivisionTabs
+                categories={eventDetail.categories}
                 divisions={eventDetail.divisions}
                 activeId={activeDivisionId}
                 onSelect={(id) => {
@@ -1588,21 +1725,103 @@ function ClubTournamentEventDetailScreen({
                   }, { replace: true })
                 }}
               />
-              {canManage && typeof api.addEventDivision === 'function' ? (
-                <button
-                  type="button"
-                  onClick={() => { setAddDivOpen((v) => !v); setAddDivError(null) }}
-                  className="btn-secondary shrink-0"
-                >
-                  <Plus size={16} aria-hidden />
-                  Add division
-                </button>
+              {canManage ? (
+                <div className="flex flex-wrap gap-2">
+                  {typeof api.createEventCategory === 'function' ? (
+                    <button
+                      type="button"
+                      onClick={() => { setAddCatOpen((v) => !v); setAddCatError(null) }}
+                      className="btn-secondary shrink-0"
+                    >
+                      <Plus size={16} aria-hidden />
+                      Add category
+                    </button>
+                  ) : null}
+                  {typeof api.addEventDivision === 'function' ? (
+                    <button
+                      type="button"
+                      onClick={() => { setAddDivOpen((v) => !v); setAddDivError(null) }}
+                      className="btn-secondary shrink-0"
+                    >
+                      <Plus size={16} aria-hidden />
+                      Add division
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
+
+            {addCatOpen && canManage ? (
+              <section className="card p-4 space-y-3" aria-label="Add category form">
+                <p className="text-subtitle font-bold text-ink">New category</p>
+                <div>
+                  <label className="label" htmlFor="add-cat-name">Category name</label>
+                  <input
+                    id="add-cat-name"
+                    className="input"
+                    placeholder="e.g. Women's Doubles"
+                    maxLength={80}
+                    value={catName}
+                    onChange={(e) => setCatName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label" htmlFor="add-cat-desc">Description (optional)</label>
+                  <input
+                    id="add-cat-desc"
+                    className="input"
+                    placeholder="e.g. 2v2 women brackets grouped by skill level"
+                    maxLength={200}
+                    value={catDesc}
+                    onChange={(e) => setCatDesc(e.target.value)}
+                  />
+                </div>
+                {addCatError ? <p role="alert" className="text-body font-semibold text-red-700">{addCatError}</p> : null}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={addingCat}
+                    aria-busy={addingCat}
+                    onClick={() => void submitAddCategory()}
+                    className="btn-primary"
+                  >
+                    {addingCat ? 'Saving…' : 'Create category'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={addingCat}
+                    onClick={() => setAddCatOpen(false)}
+                    className="btn-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            ) : null}
 
             {addDivOpen && canManage ? (
               <section className="card p-4 space-y-3" aria-label="Add division form">
                 <p className="text-subtitle font-bold text-ink">New division</p>
+                {(eventDetail.categories ?? []).length > 0 ? (
+                  <div>
+                    <label className="label" htmlFor="add-div-category">Category</label>
+                    <select
+                      id="add-div-category"
+                      className="input"
+                      value={
+                        divCategoryId
+                        || eventDetail.divisions.find((d) => d.id === activeDivisionId)?.category_id
+                        || eventDetail.categories?.[0]?.id
+                        || ''
+                      }
+                      onChange={(e) => setDivCategoryId(e.target.value)}
+                    >
+                      {(eventDetail.categories ?? []).map((cat) => (
+                        <option key={cat.id} value={cat.id}>{cat.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
                 <div>
                   <label className="label" htmlFor="add-div-name">Division name</label>
                   <input

@@ -7,6 +7,7 @@ import { MatchScorecardModal } from './MatchScorecardModal'
 import { MemberAvatar } from './MemberIdentity'
 import { LoadingShapes, SkeletonCard, SkeletonLine, SkeletonRows } from './Skeleton'
 import { StandingsTable } from './StandingsTable'
+import { TournamentProgressionView } from './TournamentProgressionView'
 import { formatTournamentType, isQueueLikeFormat, isStructuredTeamFormat } from '../lib/tournamentFormats'
 import { stagger } from '../lib/motion'
 import { useModalDialog } from '../lib/useModalDialog'
@@ -158,10 +159,15 @@ export function TournamentEventListCard({
   club?: PublicTournamentClub
 }) {
   const status = tournamentStatusBadge(event.status, false)
+  const categories = event.categories ?? []
   const divisions = event.divisions ?? []
   const shownDivisions = divisions.slice(0, 4)
   const hiddenCount = Math.max(0, divisions.length - shownDivisions.length)
-  const divisionText = `${event.division_count} ${event.division_count === 1 ? 'division' : 'divisions'}`
+  const categoryCount = event.category_count ?? categories.length
+  const categoryText = categoryCount > 0
+    ? `${categoryCount} ${categoryCount === 1 ? 'category' : 'categories'} · `
+    : ''
+  const divisionText = `${categoryText}${event.division_count} ${event.division_count === 1 ? 'division' : 'divisions'}`
 
   return (
     <Link
@@ -191,7 +197,18 @@ export function TournamentEventListCard({
           {divisionText} · {playerCount(event.total_players)}
           {event.scheduled_at ? ` · ${fmtDateTime(event.scheduled_at)}` : ''}
         </p>
-        {shownDivisions.length > 0 ? (
+        {categories.length > 0 && !(categories.length === 1 && categories[0].name.toLowerCase() === 'general') ? (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {categories.slice(0, 4).map((cat) => (
+              <span key={cat.id} className="pill bg-brand-50 text-brand-800">
+                {cat.name} ({cat.division_count})
+              </span>
+            ))}
+            {categories.length > 4 ? (
+              <span className="pill bg-slate-100 text-muted">+{categories.length - 4} more</span>
+            ) : null}
+          </div>
+        ) : shownDivisions.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             {shownDivisions.map((div) => (
               <span key={div.id} className="pill bg-slate-100 text-slate-800">
@@ -659,7 +676,7 @@ export function TournamentLiveView({
   onUndoResult?: (matchId: string) => Promise<void>
 }) {
   const dark = tone === 'dark'
-  const [tab, setTab] = useState<'main' | 'standings' | 'players'>('main')
+  const [tab, setTab] = useState<'main' | 'progression' | 'standings' | 'players'>('main')
   const [drawCourtId, setDrawCourtId] = useState('')
   const [drawing, setDrawing] = useState(false)
   const [drawError, setDrawError] = useState<string | null>(null)
@@ -920,6 +937,14 @@ export function TournamentLiveView({
           onClick={() => setTab('main')}
         >
           {mainTabLabel}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'progression'}
+          onClick={() => setTab('progression')}
+        >
+          Progression
         </button>
         <button
           type="button"
@@ -1263,6 +1288,10 @@ export function TournamentLiveView({
             ) : null}
           </div>
         )
+      ) : null}
+
+      {tab === 'progression' ? (
+        <TournamentProgressionView detail={detail} dark={dark} />
       ) : null}
 
       {tab === 'standings' ? (

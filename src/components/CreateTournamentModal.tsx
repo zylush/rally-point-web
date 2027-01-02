@@ -26,8 +26,18 @@ interface CreateTournamentModalProps {
   platformClubId?: string
 }
 
+const CATEGORY_PRESETS = [
+  "Men's Doubles",
+  "Women's Doubles",
+  'Mixed Doubles',
+  "Men's Singles",
+  "Women's Singles",
+  'Open',
+]
+
 interface DivisionDraft {
   key: string
+  category_name: string
   division_label: string
   format: TournamentFormat
   team_size: 1 | 2
@@ -105,6 +115,7 @@ function makeDefaultDivisions(): DivisionDraft[] {
   return [
     {
       key: 'div-1',
+      category_name: "Men's Doubles",
       division_label: "Men's Doubles",
       format: 'single_elimination',
       team_size: 2,
@@ -129,6 +140,7 @@ function makeDefaultDivisions(): DivisionDraft[] {
     },
     {
       key: 'div-2',
+      category_name: 'Mixed Doubles',
       division_label: 'Mixed Doubles',
       format: 'single_elimination',
       team_size: 2,
@@ -309,11 +321,12 @@ export function CreateTournamentModal({
   }
 
   function addDivisionRow() {
-    if (divisions.length >= 20) return
+    if (divisions.length >= 30) return
     setDivisions((prev) => [
       ...prev,
       {
         key: `div-${Date.now()}-${prev.length + 1}`,
+        category_name: prev[prev.length - 1]?.category_name || 'General',
         division_label: `Division ${prev.length + 1}`,
         format: 'single_elimination',
         team_size: 2,
@@ -413,6 +426,7 @@ export function CreateTournamentModal({
         return
       }
       const entry: CreateTournamentEventDivisionInput = {
+        category_name: div.category_name.trim() || 'General',
         division_label: label,
         format: div.format,
         team_size: div.team_size,
@@ -922,8 +936,37 @@ export function CreateTournamentModal({
                       ) : null}
                     </div>
 
+                    <div className="space-y-1.5">
+                      <label className="label" htmlFor={`div-cat-${div.key}`}>Category</label>
+                      <input
+                        id={`div-cat-${div.key}`}
+                        type="text"
+                        className="input"
+                        maxLength={80}
+                        placeholder="e.g. Men's Doubles, Women's Doubles, Mixed Doubles"
+                        value={div.category_name}
+                        onChange={(e) => updateDivision(div.key, { category_name: e.target.value })}
+                      />
+                      <div className="flex flex-wrap gap-1">
+                        {CATEGORY_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => updateDivision(div.key, { category_name: preset })}
+                            className={`rounded-lg border px-2 py-0.5 text-caption ${
+                              div.category_name.trim().toLowerCase() === preset.toLowerCase()
+                                ? 'border-brand-700 bg-brand-50 font-semibold text-brand-900'
+                                : 'border-line bg-white text-muted hover:text-ink'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <div>
-                      <label className="label" htmlFor={`div-name-${div.key}`}>Division name</label>
+                      <label className="label" htmlFor={`div-name-${div.key}`}>Division name (skill / age)</label>
                       <input
                         id={`div-name-${div.key}`}
                         className="input"

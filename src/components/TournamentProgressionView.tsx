@@ -267,7 +267,7 @@ export function TournamentProgressionView({
             <Trophy size={22} aria-hidden />
           </span>
           <div className="min-w-0">
-            <p className="text-caption font-semibold uppercase tracking-wide text-amber-800">Champion</p>
+            <p className="text-caption font-semibold text-amber-800">Champion</p>
             <p className="text-title font-bold truncate">{tournament.champion_label}</p>
           </div>
         </section>
@@ -279,7 +279,7 @@ export function TournamentProgressionView({
           <h2 className="text-subtitle font-bold">Current &amp; next matches</h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="space-y-2">
-              <p className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wide text-emerald-700">
+              <p className="flex items-center gap-1.5 text-caption font-semibold text-emerald-700">
                 <Flame size={14} aria-hidden />
                 On court now ({playingMatches.length})
               </p>
@@ -305,7 +305,7 @@ export function TournamentProgressionView({
             </div>
 
             <div className="space-y-2">
-              <p className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wide text-brand-700">
+              <p className="flex items-center gap-1.5 text-caption font-semibold text-brand-700">
                 <Clock size={14} aria-hidden />
                 Up next ({nextMatches.length})
               </p>
@@ -359,7 +359,7 @@ export function TournamentProgressionView({
                 <article key={group.key} className={`${cardClass} space-y-2.5`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <p className={`text-caption font-semibold uppercase tracking-wide ${mutedClass}`}>
+                      <p className={`text-caption font-semibold ${mutedClass}`}>
                         {group.stageName}
                       </p>
                       <h3 className="text-subtitle font-bold">{group.label}</h3>

@@ -1132,7 +1132,7 @@ function EventDivisionTabs({
     <div className="space-y-2.5 w-full">
       {showCategoryStrip ? (
         <div className="space-y-1">
-          <p className="text-caption font-semibold uppercase tracking-wide text-muted px-0.5">
+          <p className="text-caption font-semibold text-muted px-0.5">
             Categories ({effectiveCategories.length})
           </p>
           <div
@@ -1175,7 +1175,7 @@ function EventDivisionTabs({
       {visibleDivisions.length > 0 ? (
         <div className="space-y-1">
           {showCategoryStrip ? (
-            <p className="text-caption font-semibold uppercase tracking-wide text-muted px-0.5">
+            <p className="text-caption font-semibold text-muted px-0.5">
               Divisions in {activeCategory?.name}
             </p>
           ) : null}
@@ -1204,7 +1204,7 @@ function EventDivisionTabs({
                   <span className={`pill ${status.className}`}>{status.label}</span>
                   <span className="text-caption text-muted">{div.player_count}p</span>
                   {div.champion_label ? (
-                    <span className="pill bg-amber-100 text-amber-900">🏆 {div.champion_label}</span>
+                    <span className="pill bg-amber-100 text-amber-900 inline-flex items-center gap-1"><Trophy size={12} aria-hidden />{div.champion_label}</span>
                   ) : null}
                 </button>
               )

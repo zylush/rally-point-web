@@ -7,7 +7,7 @@ Nothing here has been applied to staging or production.
 
 ### Owner call-request form (`#/owners`)
 
-Migration `supabase/migrations/20270102120000_signin_form_protection.sql`.
+Migration `supabase/migrations/20270102130000_signin_form_protection.sql`.
 
 | Limit | Before | Now |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Migration `supabase/migrations/20270102120000_signin_form_protection.sql`.
 
 Do these on staging first, test with the test accounts, then production. Each needs owner approval.
 
-1. **Apply the migration** `20270102120000_signin_form_protection.sql` (staging release process). Safe before or after the frontend: the old function keeps working.
+1. **Apply the migration** `20270102130000_signin_form_protection.sql` (staging release process). Safe before or after the frontend: the old function keeps working.
 2. **Authentication > Hooks**: turn on **Before User Created** = `private.auth_rate_limit_before_user_created` (sign-up limit: 5 per email and per IP in 5 minutes). It is in the database but was off as of 2026-11-28.
 3. **Authentication > Hooks**: **Password Verification Attempt**. The lockout hook needs a Supabase Teams plan; if the plan does not allow it, it stays off and Supabase's own per-IP limits apply.
 4. **Authentication > Rate Limits**: keep per-IP limits on. Do not set them so low that a shared office or mobile network locks people out.

@@ -96,7 +96,7 @@ select extensions.throws_ok(
   $$select public.request_owner_call('Ana Reyes', 'Lagao Smash Courts', 'General Santos City', 4, null, 'ANA@example.invalid', current_setting('test.tomorrow')::date, 'afternoon', null)$$,
   '54000', 'You already asked us to call. We will contact you soon.', 'the same limit applies to the same email');
 
--- The shared 30-an-hour limit is gone (20270102120000_signin_form_protection.sql): with 30
+-- The shared 30-an-hour limit is gone (20270102130000_signin_form_protection.sql): with 30
 -- requests in the last hour, a new owner can still send one. The per-visitor limits and the
 -- 300-an-hour ceiling are checked in signin_form_protection.test.sql.
 set local role postgres;

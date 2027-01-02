@@ -22,6 +22,9 @@ import {
 } from '../lib/ownerRequests'
 import { OWNERS_PHOTO, stockSrc, stockSrcSet } from '../lib/stockPhotos'
 import { PRIVACY_READ_FIRST_ERROR, usePrivacyGate } from '../lib/usePrivacyGate'
+import { TurnstileCaptcha, type CaptchaHandle } from '../components/TurnstileCaptcha'
+import { CAPTCHA_REQUIRED_MESSAGE, TOO_FAST_MESSAGE, captchaEnabled, elapsedSince, submittedTooFast } from '../lib/botProtection'
+import { isDemoMode } from '../lib/supabase'
 import { BOOKING_HOLD_MINUTES } from '../types'
 import type { OwnerCallRequestInput, OwnerCallTime } from '../types'
 
@@ -98,6 +101,11 @@ export function OwnersPage() {
   const [form, setForm] = useState<OwnerCallRequestInput>(emptyRequest)
   // Left empty by people; filled in by some automated form fillers.
   const [trap, setTrap] = useState('')
+  // When the form opened, for the minimum time-to-send check.
+  const openedAt = useRef(Date.now())
+  const captchaOn = captchaEnabled(isDemoMode)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const captchaRef = useRef<CaptchaHandle>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState<OwnerCallRequestInput | null>(null)
@@ -176,14 +184,23 @@ export function OwnersPage() {
       setSent(form)
       return
     }
+    if (submittedTooFast(openedAt.current)) {
+      setError(TOO_FAST_MESSAGE)
+      return
+    }
+    if (captchaOn && !captchaToken) {
+      setError(CAPTCHA_REQUIRED_MESSAGE)
+      return
+    }
     setBusy(true)
     try {
-      await api.requestOwnerCall(form)
+      await api.requestOwnerCall(form, { website: trap, elapsedMs: elapsedSince(openedAt.current) })
       setSent(form)
     } catch (caught) {
       setError(errorText(caught))
     } finally {
       setBusy(false)
+      captchaRef.current?.reset()
     }
   }
 
@@ -429,6 +446,9 @@ export function OwnersPage() {
                   gate={privacyGate}
                   label="bRineLy may contact me about listing my club, and I have read and understood the Privacy Notice."
                 />
+                {captchaOn ? (
+                  <TurnstileCaptcha ref={captchaRef} onToken={setCaptchaToken} action="owner_call" />
+                ) : null}
                 {error ? <p role="alert" className="notice notice-error text-body font-semibold">{error}</p> : null}
                 <button type="submit" className="btn-primary max-sm:w-full" disabled={busy} aria-busy={busy}>
                   {busy ? 'Sending…' : 'Ask for a call'}

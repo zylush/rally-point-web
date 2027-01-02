@@ -96,16 +96,18 @@ select extensions.throws_ok(
   $$select public.request_owner_call('Ana Reyes', 'Lagao Smash Courts', 'General Santos City', 4, null, 'ANA@example.invalid', current_setting('test.tomorrow')::date, 'afternoon', null)$$,
   '54000', 'You already asked us to call. We will contact you soon.', 'the same limit applies to the same email');
 
--- At most 30 an hour from everyone.
+-- The shared 30-an-hour limit is gone (20270102130000_signin_form_protection.sql): with 30
+-- requests in the last hour, a new owner can still send one. The per-visitor limits and the
+-- 300-an-hour ceiling are checked in signin_form_protection.test.sql.
 set local role postgres;
 insert into public.owner_call_requests (full_name, club_name, city, court_count, phone, preferred_date, preferred_time)
 select 'Flood ' || n, 'Flood Club ' || n, 'Davao City', 2, '0918 000 ' || lpad(n::text, 4, '0'),
        current_setting('test.tomorrow')::date, 'morning'
 from generate_series(1, 30 - (select count(*)::int from public.owner_call_requests)) n;
 set local role anon;
-select extensions.throws_ok(
+select extensions.lives_ok(
   $$select public.request_owner_call('Cara', 'Cara Courts', 'Davao City', 2, '0919 555 0199', null, current_setting('test.tomorrow')::date, 'morning', null)$$,
-  '54000', 'We are getting many requests right now. Please try again in an hour.', 'more than 30 requests in an hour are refused');
+  'with 30 requests in an hour, another owner can still send one');
 
 -- A member is refused the follow-up functions.
 set local role authenticated;
@@ -119,7 +121,7 @@ select extensions.throws_ok(
 
 -- The superadmin follows up.
 select set_config('request.jwt.claim.sub', 'c1000000-0000-4000-8000-000000000061', true);
-select extensions.is((select count(*)::int from public.platform_owner_call_requests('new', 500)), 30,
+select extensions.is((select count(*)::int from public.platform_owner_call_requests('new', 500)), 31,
   'the superadmin sees every new request');
 select set_config('test.request', (select id::text from public.platform_owner_call_requests() where phone = '0917 555 0101'), true);
 select public.platform_set_owner_call_status(current_setting('test.request')::uuid, 'called');

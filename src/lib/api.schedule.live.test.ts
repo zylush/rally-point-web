@@ -52,7 +52,7 @@ const live = vi.hoisted(() => {
   return { clubId, tables, selects, state, from }
 })
 
-vi.mock('./supabase', () => ({ isDemoMode: false, supabase: { from: live.from, rpc: vi.fn() } }))
+vi.mock('./supabase', () => ({ isDemoMode: false, supabase: { from: live.from, rpc: vi.fn(async () => ({ data: [], error: null })) } }))
 
 const DAY = '2026-12-14'
 const court = { id: 'court-a', club_id: live.clubId, venue_id: 'venue-1', name: 'Court A' }

@@ -17,6 +17,7 @@ import { AdminOpenPlay, MemberOpenPlay, StaffOpenPlay } from './pages/OpenPlay'
 import { OpenPlayDirectoryPage } from './pages/OpenPlayDirectory'
 import { PlayerProfilePage } from './pages/PlayerProfile'
 import { PublicOpenPlayPage } from './pages/PublicOpenPlay'
+import { LegacyClubOpenPlayRedirect, LegacyMemberOpenPlayRedirect, LegacyOpenPlayShareRedirect } from './pages/LegacyOpenPlayRedirects'
 import { RallyRunnerPage } from './pages/RallyRunner'
 import { RallyWatchPage } from './pages/RallyWatch'
 import { AdminBoard, StaffBoard, TvBoard } from './pages/ScheduleBoard'
@@ -130,6 +131,9 @@ function AppRoutes() {
         <Route path="/clubs/:slug/events/:eventId" element={<PublicTournamentEventDetailPage />} />
         <Route path="/clubs/:slug/tournaments/:tournamentId" element={<PublicTournamentDetailPage />} />
         <Route path="/clubs/:slug/open-play/:openPlayId" element={<PublicOpenPlayPage />} />
+        {/* Links shared from the earlier multi-court open play build (#100) keep working. */}
+        <Route path="/clubs/:slug/open/:openPlayId" element={<LegacyOpenPlayShareRedirect />} />
+        <Route path="/clubs/:slug/open" element={<LegacyClubOpenPlayRedirect />} />
         <Route path="/clubs/:slug/open-play/:openPlayId/watch" element={<RallyWatchPage />} />
         <Route path="/players/:userId" element={<PlayerProfilePage />} />
         <Route path="/clubs/:slug/book" element={<MemberBook />} />
@@ -147,6 +151,7 @@ function AppRoutes() {
           <Route path="/member" element={<MemberAccount />} />
           <Route path="/member/book" element={<MemberBook />} />
           <Route path="/member/open" element={<MemberOpenPlay />} />
+          <Route path="/member/open/:openPlayId" element={<LegacyMemberOpenPlayRedirect />} />
           <Route path="/member/leaderboard" element={<MemberLeaderboardPage />} />
           <Route path="/member/tournaments" element={<MemberTournamentsPage />} />
           <Route path="/member/tournaments/:tournamentId" element={<MemberTournamentDetailPage />} />

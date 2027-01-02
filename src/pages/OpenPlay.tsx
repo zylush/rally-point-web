@@ -12,6 +12,8 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { stagger } from '../lib/motion'
 import { openPlayShareUrl } from '../lib/shareLink'
+import { formatOpenPlayCourts, openPlayCourtIds } from '../lib/openPlay'
+import type { OpenPlayAvailableCourt } from '../types'
 import type {
   Court,
   EventEligibility,
@@ -128,7 +130,7 @@ function SessionDetails({ op, hideWaitlist = false }: { op: OpenPlaySession; hid
       </div>
       <p className="text-subtitle text-ink">{fmtDateTimeRange(op.start_at, op.end_at)} (PH)</p>
       <p className="text-body text-muted">
-        {op.court?.name ?? 'Open floor'} · {formatOpenPlaySkillLevels(op)} · {spotsLeft} of {op.capacity} left
+        {formatOpenPlayCourts(op)} · {formatOpenPlaySkillLevels(op)} · {spotsLeft} of {op.capacity} left
         {!hideWaitlist && (op.waitlist_count ?? 0) > 0 ? ` · ${op.waitlist_count} waiting` : ''}
       </p>
       {op.signup_deadline ? (
@@ -324,7 +326,10 @@ export function OpenPlayManage({
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [title, setTitle] = useState('Evening Open Play')
-  const [courtId, setCourtId] = useState('')
+  /** Multi-court selection (PR #100). Empty means open floor, like the old single-court "Open floor" option. */
+  const [selectedCourtIds, setSelectedCourtIds] = useState<string[]>([])
+  const [availableCourts, setAvailableCourts] = useState<OpenPlayAvailableCourt[] | null>(null)
+  const [loadingCourts, setLoadingCourts] = useState(false)
   const [date, setDate] = useState(ymdLocal(new Date()))
   const [startH, setStartH] = useState(18)
   const [hours, setHours] = useState(2)
@@ -394,7 +399,7 @@ export function OpenPlayManage({
       setVenues(accessibleVenues)
       setList(ops)
       setCourts(c)
-      setCourtId((current) => (c.some((court) => court.id === current) ? current : c[0]?.id ?? ''))
+      setSelectedCourtIds((current) => (current.length > 0 ? current : c[0]?.id ? [c[0].id] : []))
       setLoadFailed(false)
     } catch {
       if (isLatest()) setLoadFailed(true)
@@ -406,6 +411,39 @@ export function OpenPlayManage({
   useEffect(() => {
     void reload()
   }, [reload])
+
+  // Multi-court picker: which courts are free for the chosen location and PH time range.
+  const formVenueId = venueId || venues[0]?.id || courts[0]?.venue_id || ''
+  useEffect(() => {
+    if (!showForm || !canManageForm || !formVenueId) {
+      setAvailableCourts(null)
+      return
+    }
+    const { start_at, end_at } = localRangeISO(date, startH, hours)
+    let active = true
+    setLoadingCourts(true)
+    Promise.resolve(
+      typeof api.openPlayAvailableCourts === 'function'
+        ? api.openPlayAvailableCourts(formVenueId, start_at, end_at, platformClubId, editingId ?? undefined)
+        : null,
+    )
+      .catch(() => null)
+      .then((rows) => {
+        if (!active) return
+        setAvailableCourts(rows)
+        setLoadingCourts(false)
+      })
+    return () => { active = false }
+  }, [showForm, canManageForm, formVenueId, date, startH, hours, platformClubId, editingId])
+
+  const courtChoices: OpenPlayAvailableCourt[] = (() => {
+    const base = availableCourts
+      ?? courts
+        .filter((c) => !formVenueId || !c.venue_id || c.venue_id === formVenueId)
+        .map((c) => ({ ...c, is_available: c.status !== 'maintenance' }))
+    // Courts already reserved by the session being edited stay selectable.
+    return base.map((c) => (editingId && selectedCourtIds.includes(c.id) ? { ...c, is_available: true } : c))
+  })()
 
   function toggleSkillLevel(opt: OpenPlaySkillLevelOption) {
     setSkillError(null)
@@ -448,7 +486,7 @@ export function OpenPlayManage({
     const nextEnd = new Date(new Date(latest.end_at).getTime() + 7 * 86400000)
     setEditingId(null)
     setTitle(latest.title)
-    setCourtId(latest.court_id ?? '')
+    setSelectedCourtIds(openPlayCourtIds(latest))
     setDate(ymdLocal(nextStart))
     setStartH(appHour(nextStart.toISOString()))
     setHours(Math.max(1, Math.min(4, Math.round((nextEnd.getTime() - nextStart.getTime()) / 3600000))))
@@ -471,7 +509,7 @@ export function OpenPlayManage({
   function startEdit(op: OpenPlaySession) {
     setEditingId(op.id)
     setTitle(op.title)
-    setCourtId(op.court_id ?? '')
+    setSelectedCourtIds(openPlayCourtIds(op))
     const startDate = new Date(op.start_at)
     const endDate = new Date(op.end_at)
     setDate(ymdLocal(startDate))
@@ -506,7 +544,8 @@ export function OpenPlayManage({
         ...(editingId ? { id: editingId } : {}),
         ...(platformClubId ? { club_id: platformClubId } : {}),
         title,
-        court_id: courtId || null,
+        court_id: selectedCourtIds[0] ?? null,
+        court_ids: selectedCourtIds,
         ...(venueId ? { venue_id: venueId } : {}),
         start_at,
         end_at,
@@ -545,6 +584,20 @@ export function OpenPlayManage({
       await reload(true)
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Failed')
+    }
+    setTimeout(() => setMsg(null), 3000)
+  }
+
+  async function markRefunded(registrationId: string) {
+    setBusyRegId(registrationId)
+    try {
+      await api.markOpenPlayRefunded(registrationId, platformClubSlug ?? activeClub?.slug)
+      setMsg('Marked as refunded')
+      await reload(true)
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Could not mark the refund')
+    } finally {
+      setBusyRegId(null)
     }
     setTimeout(() => setMsg(null), 3000)
   }
@@ -748,13 +801,54 @@ export function OpenPlayManage({
           </div>
           <div className="form-grid">
             <div>
-              <label className="label" htmlFor="open-play-court">Court</label>
-              <select id="open-play-court" className="input" value={courtId} onChange={(e) => setCourtId(e.target.value)}>
-                <option value="">Open floor (no specific court)</option>
-                {courts.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+              <fieldset className="space-y-2 sm:col-span-2">
+                <legend className="label">Courts</legend>
+                {loadingCourts ? (
+                  <p className="text-body text-muted">Checking free courts…</p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      <label className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${selectedCourtIds.length === 0 ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'}`}>
+                        <input
+                          type="checkbox"
+                          checked={selectedCourtIds.length === 0}
+                          onChange={() => setSelectedCourtIds([])}
+                        />
+                        <span>Open floor (no specific court)</span>
+                      </label>
+                      {courtChoices.map((court) => {
+                        const checked = selectedCourtIds.includes(court.id)
+                        const unavailable = !court.is_available && !checked
+                        return (
+                          <label
+                            key={court.id}
+                            className={`inline-flex min-h-12 items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${checked ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'} ${unavailable ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={unavailable}
+                              onChange={() =>
+                                setSelectedCourtIds((current) =>
+                                  current.includes(court.id)
+                                    ? current.filter((id) => id !== court.id)
+                                    : [...current, court.id],
+                                )
+                              }
+                            />
+                            <span>{court.name}{unavailable ? ' · booked' : ''}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                    <p className="text-caption text-muted">
+                      {selectedCourtIds.length === 0
+                        ? 'No court is reserved for this session.'
+                        : `${selectedCourtIds.length} ${selectedCourtIds.length === 1 ? 'court' : 'courts'} will be reserved together. If any one is taken, nothing is saved.`}
+                    </p>
+                  </>
+                )}
+              </fieldset>
             </div>
             <fieldset className="sm:col-span-2 space-y-2">
               <legend className="label">Level (select one or more)</legend>
@@ -1105,6 +1199,9 @@ export function OpenPlayManage({
                     {(op.pending_payment_count ?? 0) > 0 ? (
                       <span className="ml-2 pill pill-brand">{op.pending_payment_count} to confirm</span>
                     ) : null}
+                    {(op.manual_refund_count ?? 0) > 0 ? (
+                      <span className="ml-2 pill pill-warn">{op.manual_refund_count} manual {op.manual_refund_count === 1 ? 'refund' : 'refunds'} due</span>
+                    ) : null}
                   </p>
                   <ul className="divide-y divide-line rounded-xl border border-line">
                     {regs.map((r) => {
@@ -1140,8 +1237,25 @@ export function OpenPlayManage({
                               {r.decision_reason && r.status === 'rejected' ? (
                                 <p className="text-body text-muted">Reason: {r.decision_reason}</p>
                               ) : null}
+                              {r.refund_status === 'manual_refund_required' ? (
+                                <p className="text-body font-semibold text-amber-800">Manual refund required</p>
+                              ) : r.refund_status === 'refunded' ? (
+                                <p className="text-body text-muted">Refunded manually</p>
+                              ) : null}
                             </div>
-                            <span className={`pill ${badge.className}`}>{badge.label}</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className={`pill ${badge.className}`}>{badge.label}</span>
+                              {canManageForm && r.refund_status === 'manual_refund_required' ? (
+                                <button
+                                  type="button"
+                                  className="btn-compact min-h-12"
+                                  disabled={busyRegId === r.id}
+                                  onClick={() => void markRefunded(r.id)}
+                                >
+                                  Mark refunded
+                                </button>
+                              ) : null}
+                            </div>
                           </div>
                           {canDecide ? (
                             isRejecting ? (

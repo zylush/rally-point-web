@@ -111,8 +111,10 @@ export const releaseApprovals = Object.freeze({
   // a restored copy of staging passed (all checks, isolation 55/55, local build matches
   // 493f139e37051a9fce618a2942c7b95c) and this manifest was shown: "approve, apply it to staging".
   'open-play-ranking-20261227': '3e1322e88b34ab062fcf3e814286b5365c61dddc32673a6011eb31242231b502',
-  // The review fixes for PR #100 (open play on several courts, manual refund flags). Not approved yet. The owner's
-  // approval of the first package (e8d0f904...572c, 2027-01-02) was never used: PR #100's own migration had reached
-  // staging directly, and the gate stopped the apply before it changed anything.
-  'open-play-court-fixes-20270102': null,
+  // The review fixes for PR #100 (open play on several courts, manual refund flags). Owner, 2027-01-02, after the
+  // capture (staging-backup-20270102-open-play-court-fixes-r1), the restore check and the dry run on a restored copy of
+  // staging passed (all checks, isolation 55/55, local build matches 4b5fdb57fb2ba3164386d8ad329c3172) and this
+  // manifest was shown: "yes". The approval of the first package (e8d0f904...572c) was never used: PR #100's own
+  // migration had reached staging directly, and the gate stopped that apply before it changed anything.
+  'open-play-court-fixes-20270102': '92ea91c915cd8b027bf701d69dacb9645a32e6a210fb77471ceb7387d9a1d6ff',
 })

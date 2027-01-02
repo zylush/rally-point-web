@@ -46,7 +46,7 @@ describe('featured clubs (demo)', () => {
     expect(demoStore.platformFeaturedClubs()).toHaveLength(6)
     expect(() => demoStore.setClubFeatured(DEMO_DAVAO_CLUB_ID, true)).toThrow('Up to 6 clubs can be featured. Remove one first.')
     // A suspended club keeps its place but is not shown to players.
-    demoStore.setClubStatus(extras[0], 'suspended')
+    demoStore.setClubVisibility(extras[0], 'close', 'Closed for testing')
     expect(demoStore.platformFeaturedClubs()).toContain(extras[0])
     expect(places()['extra-1']).toBeUndefined()
   })

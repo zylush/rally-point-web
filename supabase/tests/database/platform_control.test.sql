@@ -165,13 +165,13 @@ select extensions.is((select count(*)::int from public.get_public_club('davao-te
 set local role authenticated;
 select extensions.throws_ok(
   $$select public.platform_set_club_status('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'suspended')$$,
-  '22023', 'The default sign-up club must stay active', 'the default sign-up club cannot be suspended');
+  '22023', 'Close this club with a reason', 'the older status function cannot suspend without a reason');
 select extensions.lives_ok(
   $$select public.platform_set_commission_rate((select club_id from public.platform_list_clubs() where slug = 'davao-test'), 0)$$,
   'the superadmin can still set the retired rate, to 0 only');
 select extensions.lives_ok(
-  $$select public.platform_set_club_status((select club_id from public.platform_list_clubs() where slug = 'davao-test'), 'suspended')$$,
-  'the superadmin can suspend a club');
+  $$select public.platform_set_club_visibility((select club_id from public.platform_list_clubs() where slug = 'davao-test'), 'close', 'Closed for testing')$$,
+  'the superadmin can close a club with a reason');
 select extensions.lives_ok(
   $$select public.platform_revoke_club_admin((select club_id from public.platform_list_clubs() where slug = 'davao-test'), 'c1000000-0000-4000-8000-000000000034')$$,
   'the superadmin can remove a club admin');
@@ -195,7 +195,7 @@ select extensions.is(
 select extensions.is(
   (select string_agg(action, ',' order by created_at)
    from public.platform_audit_log where club_id = (select id from public.clubs where slug = 'davao-test')),
-  'club.provision,club.admin_assign,club.status,club.commission_rate,club.status,club.admin_revoke',
+  'club.provision,club.admin_assign,club.status,club.commission_rate,club.close,club.admin_revoke',
   'each successful change wrote one audit row, and refused attempts wrote none');
 select extensions.is(
   (select count(*)::int from public.platform_audit_log

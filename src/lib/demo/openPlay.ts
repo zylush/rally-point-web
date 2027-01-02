@@ -61,7 +61,7 @@ import { todayISO, uid } from './common'
 import { nextMemberCode } from './member'
 import type { DemoDB } from './model'
 import { load, save } from './persistence'
-import { audit, findClub, requirePlatform } from './platform'
+import { audit, findClub, isClubHidden, requirePlatform } from './platform'
 import { publicClubProfileFor } from './clubProfile'
 
 const ACTIVE_OP_STATUSES = new Set<OpenPlayRegistration['status']>([
@@ -508,6 +508,7 @@ export const openPlayOperations = {
       const acct = club ? db.clubAccounts.find((a) => a.club_id === club.id && a.status === 'active') : undefined
       if (!club || !acct) continue
       if (clubSlug && club.slug.toLowerCase() !== clubSlug) continue
+      if (!clubSlug && isClubHidden(db, club.id)) continue
 
       if (sweepOpenPlay(db, op, nowMs)) dirty = true
       const venueRow = op.venue_id ? db.venues.find((v) => v.club_id === club.id && v.id === op.venue_id) : undefined

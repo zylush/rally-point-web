@@ -5,6 +5,11 @@ import { byPaymentDeadline } from './paymentDeadline'
 import { paymentConfig } from './payments'
 import type {
   AdminClubProfile,
+  ClosedClub,
+  ClubVisibility,
+  ClubVisibilityAction,
+  ClubVisibilityResult,
+  PublicClubVisibility,
   Booking,
   BookingAddonItem,
   BookingAddonSelection,
@@ -3322,6 +3327,47 @@ export const api = {
       if (isDemoMode) return demoStore.setClubStatus(clubId, status)
       const { error } = await supabase!.rpc('platform_set_club_status', { p_club_id: clubId, p_status: status })
       if (error) throw error
+    },
+
+    /** Hide/close state, reasons and the upcoming bookings and unpaid bills of every club (superadmin). */
+    async platformClubVisibility(): Promise<ClubVisibility[]> {
+      if (isDemoMode) return demoStore.platformClubVisibility()
+      const { data, error } = await supabase!.rpc('platform_club_visibility')
+      if (error) throw databaseError(error)
+      return ((data ?? []) as ClubVisibility[]).map((row) => ({
+        ...row,
+        upcoming_bookings: Number(row.upcoming_bookings ?? 0),
+        unpaid_fee_bills: Number(row.unpaid_fee_bills ?? 0),
+      }))
+    },
+
+    /** Hides, unhides, closes or reopens a club with a required reason (superadmin, audited). */
+    async setClubVisibility(clubId: string, action: ClubVisibilityAction, reason: string): Promise<ClubVisibilityResult> {
+      if (isDemoMode) return demoStore.setClubVisibility(clubId, action, reason)
+      const { data, error } = await supabase!.rpc('platform_set_club_visibility', {
+        p_club_id: clubId,
+        p_action: action,
+        p_reason: reason,
+      })
+      if (error) throw databaseError(error)
+      return data as ClubVisibilityResult
+    },
+
+    /** Whether a club link is open, hidden, closed or unavailable. Null when no club uses the link. */
+    async publicClubVisibility(slug: string): Promise<PublicClubVisibility | null> {
+      if (isDemoMode) return demoStore.publicClubVisibility(slug)
+      const { data, error } = await supabase!.rpc('get_public_club_visibility', { p_slug: slug })
+      if (error) throw databaseError(error)
+      const row = Array.isArray(data) ? data[0] : data
+      return row ? (row as PublicClubVisibility) : null
+    },
+
+    /** Closed clubs the signed-in person belongs to, so the app can explain why they are gone. */
+    async myClosedClubs(): Promise<ClosedClub[]> {
+      if (isDemoMode) return demoStore.myClosedClubs()
+      const { data, error } = await supabase!.rpc('list_my_closed_clubs')
+      if (error) throw databaseError(error)
+      return (data ?? []) as ClosedClub[]
     },
 
     /** Sets a club's flat platform fee in pesos per court booking (audited). */

@@ -1,5 +1,4 @@
-import type { ClubAccount, ClubStatus, PlatformAction, PlatformClub, PlatformClubAdmin, PlatformCommission, ProvisionClubInput, SupportSession, SupportSnapshot } from '../../types'
-import { DEFAULT_CLUB_SLUG } from '../tenant'
+import type { ClosedClub, ClubVisibility, ClubVisibilityAction, ClubVisibilityResult, PublicClubState, PublicClubVisibility, ClubAccount, ClubStatus, PlatformAction, PlatformClub, PlatformClubAdmin, PlatformCommission, ProvisionClubInput, SupportSession, SupportSnapshot } from '../../types'
 import { isPlatformSuperadmin, normalizeSlug } from './access'
 import { todayISO, uid } from './common'
 import { defaultClubAccount, round2 } from './commissions'
@@ -9,6 +8,25 @@ import { load, save } from './persistence'
 import { demoHistory } from './history'
 
 const CLUB_STATUSES: ClubStatus[] = ['provisioning', 'active', 'suspended']
+
+function account0(db: DemoDB, clubId: string): ClubStatus | undefined {
+  return db.clubAccounts.find((row) => row.club_id === clubId)?.status
+}
+
+function upcomingBookings(db: DemoDB, clubId: string): number {
+  const now = Date.now()
+  return db.bookings.filter((b) => b.club_id === clubId && new Date(b.start_at).getTime() > now
+    && (b.status === 'pending_payment' || b.status === 'confirmed')).length
+}
+
+function unpaidFeeBills(db: DemoDB, clubId: string): number {
+  return (db.feeBills ?? []).filter((b) => b.club_id === clubId && (b.status === 'unpaid' || b.status === 'payment_sent')).length
+}
+
+/** Hidden clubs stay open for members and links but leave the public lists. */
+export function isClubHidden(db: DemoDB, clubId: string): boolean {
+  return Boolean(db.clubAccounts.find((row) => row.club_id === clubId)?.is_hidden)
+}
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/
 
 /** Mirrors private.require_platform_superadmin: only a trusted platform role may act. */
@@ -163,7 +181,8 @@ export const platformOperations = {
     if (!CLUB_STATUSES.includes(status)) throw new Error('Unknown club status')
     const club = findClub(db, clubId)
     // Sign-ups without a club link join the default club, so it must stay open.
-    if (club.slug === DEFAULT_CLUB_SLUG && status !== 'active') throw new Error('The default sign-up club must stay active')
+    if (status === 'suspended') throw new Error('Close this club with a reason')
+    if (account0(db, clubId) === 'suspended') throw new Error('Reopen this club with a reason')
     if (status === 'active' && !hasActiveAdmin(db, clubId)) throw new Error('Assign a club admin before activating this club')
     const account = accountFor(db, clubId)
     const from = account.status
@@ -174,6 +193,96 @@ export const platformOperations = {
     save(db)
   },
   /** The club's flat platform fee in pesos per court booking. */
+  /** Mirrors platform_club_visibility. */
+  platformClubVisibility(): ClubVisibility[] {
+    const db = load()
+    requirePlatform(db)
+    return db.clubAccounts.map((account) => ({
+      club_id: account.club_id,
+      is_hidden: Boolean(account.is_hidden),
+      hidden_reason: account.hidden_reason ?? null,
+      hidden_at: account.hidden_at ?? null,
+      closed_reason: account.status === 'suspended' ? account.closed_reason ?? null : null,
+      closed_at: account.status === 'suspended' ? account.closed_at ?? null : null,
+      upcoming_bookings: upcomingBookings(db, account.club_id),
+      unpaid_fee_bills: unpaidFeeBills(db, account.club_id),
+    }))
+  },
+  /** Mirrors platform_set_club_visibility: superadmin only, reason required, audited, reversible. */
+  setClubVisibility(clubId: string, action: ClubVisibilityAction, reason: string): ClubVisibilityResult {
+    const db = load()
+    const actor = requirePlatform(db)
+    if (!['hide', 'unhide', 'close', 'reopen'].includes(action)) throw new Error('Unknown action')
+    const clean = (reason ?? '').trim()
+    if (clean.length < 3) throw new Error('Enter a reason of at least 3 characters')
+    if (clean.length > 300) throw new Error('Keep the reason to 300 characters')
+    const club = findClub(db, clubId)
+    const account = accountFor(db, clubId)
+    const hidden = Boolean(account.is_hidden)
+    const from = account.status
+    if (action === 'hide') {
+      if (hidden) throw new Error('This club is already hidden')
+      account.is_hidden = true
+      account.hidden_reason = clean
+      account.hidden_at = todayISO()
+    } else if (action === 'unhide') {
+      if (!hidden) throw new Error('This club is not hidden')
+      account.is_hidden = false
+      account.hidden_reason = null
+      account.hidden_at = null
+    } else if (action === 'close') {
+      if (account.status === 'suspended') throw new Error('This club is already closed')
+      account.status = 'suspended'
+      account.closed_reason = clean
+      account.closed_at = todayISO()
+      club.is_active = false
+    } else {
+      if (account.status !== 'suspended') throw new Error('This club is not closed')
+      if (!hasActiveAdmin(db, clubId)) throw new Error('Assign a club admin before reopening this club')
+      account.status = 'active'
+      account.closed_reason = null
+      account.closed_at = null
+      club.is_active = true
+    }
+    account.updated_at = todayISO()
+    const upcoming = upcomingBookings(db, clubId)
+    const unpaid = unpaidFeeBills(db, clubId)
+    audit(db, actor, `club.${action}`, clubId, {
+      reason: clean, from_status: from, was_hidden: hidden, upcoming_bookings: upcoming, unpaid_fee_bills: unpaid,
+    })
+    save(db)
+    return { club_id: clubId, action, upcoming_bookings: upcoming, unpaid_fee_bills: unpaid }
+  },
+  /** Mirrors get_public_club_visibility. */
+  publicClubVisibility(slug: string): PublicClubVisibility | null {
+    const db = load()
+    const wanted = (slug ?? '').trim().toLowerCase()
+    const club = db.clubs.find((c) => c.slug.toLowerCase() === wanted)
+    if (!club) return null
+    const account = db.clubAccounts.find((a) => a.club_id === club.id)
+    const status = account?.status ?? (club.is_active ? 'active' : 'provisioning')
+    const state: PublicClubState =
+      status === 'suspended' ? 'closed'
+        : !club.is_active || status !== 'active' ? 'unavailable'
+          : account?.is_hidden ? 'hidden' : 'open'
+    return { slug: club.slug, name: club.name, state }
+  },
+  /** Mirrors list_my_closed_clubs for the signed-in demo user. */
+  myClosedClubs(): ClosedClub[] {
+    const db = load()
+    const userId = db.sessionUserId
+    if (!userId) return []
+    return db.clubs
+      .filter((club) => {
+        const status = db.clubAccounts.find((a) => a.club_id === club.id)?.status
+        if (status === 'provisioning') return false
+        if (status !== 'suspended' && club.is_active) return false
+        return db.members.some((m) => m.club_id === club.id && m.user_id === userId)
+          || db.clubRoles.some((r) => r.club_id === club.id && r.user_id === userId && r.is_active)
+      })
+      .map((club) => ({ club_id: club.id, slug: club.slug, name: club.name }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.club_id.localeCompare(b.club_id))
+  },
   setBookingFee(clubId: string, fee: number) {
     const db = load()
     const actor = requirePlatform(db)

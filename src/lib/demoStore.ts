@@ -20,7 +20,7 @@ import { scheduleOperations } from './demo/schedule'
 import { staffOperations } from './demo/staff'
 import { chooseVenueId, demoClub } from './tenant'
 import { inquiryOperations } from './demo/inquiries'
-import { platformOperations } from './demo/platform'
+import { isClubHidden, platformOperations } from './demo/platform'
 import { platformFeeOperations } from './demo/platformFees'
 import { manageBookingOperations } from './demo/manageBookings'
 import { hasOpenOwnerInvite, ownerOperations } from './demo/owners'
@@ -216,6 +216,7 @@ export const demoStore = {
     const db = load()
     return db.clubs
       .filter((club) => bookableClubBySlug(db, club.slug))
+      .filter((club) => !isClubHidden(db, club.id))
       .filter((club) => db.venues.some((venue) => venue.club_id === club.id && venue.is_active))
       .map((club) => {
         const account = db.clubAccounts.find((row) => row.club_id === club.id)

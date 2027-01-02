@@ -157,7 +157,7 @@ describe('demo club setup', () => {
     expect(demoStore.myClubs(adminId).map((row) => `${row.slug}:${row.role}`)).toEqual(['cebu-it-park:admin', 'rally-point-gensan:member'])
 
     demoStore.setBookingFee(clubId, 45.5)
-    demoStore.setClubStatus(clubId, 'suspended')
+    demoStore.setClubVisibility(clubId, 'close', 'Closed for testing')
     expect(demoStore.get().clubs.find((row) => row.id === clubId)?.is_active).toBe(false)
     expect(demoStore.myClubs(adminId).map((row) => row.slug)).toEqual(['rally-point-gensan'])
     demoStore.revokeClubAdmin(clubId, adminId)
@@ -167,7 +167,7 @@ describe('demo club setup', () => {
     const actions = demoStore.platformRecentActions().filter((row) => row.club_id === clubId)
     expect(actions.map((row) => row.action)).toEqual([
       'club.admin_revoke',
-      'club.status',
+      'club.close',
       'club.booking_fee',
       'club.status',
       'club.admin_assign',
@@ -179,7 +179,7 @@ describe('demo club setup', () => {
 
   it('refuses to close the default sign-up club and rejects bad input', () => {
     asSuperadmin()
-    expect(() => demoStore.setClubStatus(DEMO_CLUB_ID, 'suspended')).toThrow('The default sign-up club must stay active')
+    expect(() => demoStore.setClubStatus(DEMO_CLUB_ID, 'suspended')).toThrow('Close this club with a reason')
     expect(() => demoStore.setClubStatus(DEMO_CLUB_ID, 'closed' as never)).toThrow('Unknown club status')
     expect(() => demoStore.setClubStatus('missing-club', 'active')).toThrow('Club not found')
     expect(() => demoStore.setBookingFee(DEMO_CLUB_ID, -1)).toThrow('The booking fee must be between 0 and 10,000 pesos')

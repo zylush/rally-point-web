@@ -71,7 +71,7 @@ import type {
   DemoTournamentTeam,
 } from './model'
 import { load, save } from './persistence'
-import { audit, findClub, requirePlatform } from './platform'
+import { audit, findClub, isClubHidden, requirePlatform } from './platform'
 import { refreshEventStatusInDb, voidTournamentMatchInDb } from './tournamentVoid'
 
 const STATUS_ORDER: Record<DemoTournament['status'], number> = {
@@ -2770,6 +2770,7 @@ export const tournamentOperations = {
       .map((t) => {
         const club = db.clubs.find((c) => c.id === t.club_id)
         const open = club ? activePublicClubBySlug(db, club.slug) : undefined
+        if (club && isClubHidden(db, club.id)) return null
         return open ? { tournament: t, club: open } : null
       })
       .filter((row): row is { tournament: DemoTournament; club: Club } => row !== null)
@@ -2839,6 +2840,7 @@ export const tournamentOperations = {
       .map((e) => {
         const club = db.clubs.find((c) => c.id === e.club_id)
         const open = club ? activePublicClubBySlug(db, club.slug) : undefined
+        if (club && isClubHidden(db, club.id)) return null
         const hasPubDiv = (db.clubTournaments ?? []).some(
           (t) => t.club_id === e.club_id && t.event_id === e.id && t.status !== 'cancelled' && (t.is_published ?? true),
         )

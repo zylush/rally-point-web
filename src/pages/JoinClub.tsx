@@ -20,6 +20,7 @@ import LoginPage from './LoginPage'
 type Lookup =
   | { status: 'loading' }
   | { status: 'missing' }
+  | { status: 'closed'; name: string }
   | { status: 'error' }
   | { status: 'found'; club: PublicClub }
 
@@ -57,8 +58,18 @@ export function JoinClubPage() {
     // The lookup answers null for a link no club uses; it throws only when it could not ask.
     api
       .publicClub(slug)
-      .then((club) => {
-        if (!cancelled) setLookup(club ? { status: 'found', club } : { status: 'missing' })
+      .then(async (club) => {
+        if (club) {
+          if (!cancelled) setLookup({ status: 'found', club })
+          return
+        }
+        // No club takes joins under this link: say so plainly when the club was closed.
+        const visibility =
+          typeof api.publicClubVisibility === 'function'
+            ? await api.publicClubVisibility(slug).catch(() => null)
+            : null
+        if (cancelled) return
+        setLookup(visibility?.state === 'closed' ? { status: 'closed', name: visibility.name } : { status: 'missing' })
       })
       .catch(() => {
         if (!cancelled) setLookup({ status: 'error' })
@@ -77,6 +88,20 @@ export function JoinClubPage() {
         <button type="button" className="btn-primary" onClick={() => setAttempt((count) => count + 1)}>
           Try again
         </button>
+      </JoinCard>
+    )
+  }
+
+  if (lookup.status === 'closed') {
+    return (
+      <JoinCard title={`${lookup.name} is closed`}>
+        <p>
+          This club is closed right now, so it is not taking new members or bookings. If you already belong to it,
+          contact the club about your bookings.
+        </p>
+        <Link to="/clubs" className="btn-secondary">
+          Find a court
+        </Link>
       </JoinCard>
     )
   }

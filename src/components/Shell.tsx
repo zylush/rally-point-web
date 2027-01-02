@@ -26,6 +26,7 @@ import { homeFor } from '../lib/roleHome'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useModalDialog } from '../lib/useModalDialog'
 import { BrinelyLogo } from './BrinelyLogo'
+import { ClosedClubNotice } from './ClosedClubNotice'
 import { LoadingShapes, SkeletonBlock, SkeletonCard, SkeletonRows } from './Skeleton'
 import { SiteFooter } from './SiteFooter'
 import { SiteHeader } from './SiteHeader'
@@ -295,6 +296,7 @@ export function AppShell({
     return (
       <div className="app-shell app-shell-desktop app-shell-public flex flex-col">
         <SiteHeader />
+        <ClosedClubNotice />
         {children}
         <SiteFooter />
       </div>
@@ -304,6 +306,7 @@ export function AppShell({
     <div className="app-shell">
       <SideNav role={role} />
       <div className="app-shell-desktop min-h-[100dvh] md:min-h-0 flex-1 flex flex-col relative w-full">
+        {role === 'superadmin' ? null : <ClosedClubNotice />}
         {children}
         <BottomNav role={role} />
       </div>

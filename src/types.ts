@@ -1280,7 +1280,12 @@ export interface OpenPlayChatSnapshot {
 }
 
 export type RallyMode = 'fair_rotation' | 'king_of_the_court'
-export type RallyScoringTarget = 11 | 15 | 21
+export type RallyScoringTarget = number
+
+export const RALLY_MIN_TARGET_POINTS = 1
+export const RALLY_MAX_TARGET_POINTS = 50
+export const RALLY_PRESET_TARGETS = [11, 15, 21] as const
+export const RALLY_MAX_COURT_COUNT = 24
 
 export interface RallySession {
   id: string
@@ -1288,14 +1293,46 @@ export interface RallySession {
   open_play_id: string
   mode: RallyMode
   team_size: 1 | 2
+  scoring_mode?: LiveScoringMode
   scoring_target: RallyScoringTarget
+  win_by_two?: boolean
   kotc_streak_cap: number
   skill_balanced: boolean
+  court_count?: number
   court_ids: string[]
   status: 'setup' | 'live' | 'completed'
   counts_for_rating: boolean
   started_at: string
   ended_at?: string | null
+}
+
+export type RallyAttendanceStatus = 'checked_in' | 'offline' | 'removed'
+
+export type RallyAuditAction =
+  | 'checked_in'
+  | 'checked_out'
+  | 'player_added'
+  | 'player_edited'
+  | 'player_removed'
+  | 'player_swapped'
+
+export interface RallyAuditEntry {
+  id: string
+  action: RallyAuditAction
+  rally_player_id?: string | null
+  match_id?: string | null
+  actor_name?: string | null
+  details: Record<string, unknown>
+  created_at: string
+}
+
+export interface AddRallyPlayerInput {
+  member_id?: string | null
+  guest_name?: string | null
+  payment_method?: DoorPaymentMethod
+  amount?: number | null
+  allow_over_capacity?: boolean
+  checked_in?: boolean
 }
 
 export interface RallyPlayer {
@@ -1311,6 +1348,16 @@ export interface RallyPlayer {
   /** Null on the public board. */
   skill_rating: number | null
   is_active: boolean
+  attendance_status?: RallyAttendanceStatus
+  checked_in_at?: string | null
+  checked_out_at?: string | null
+  removed_at?: string | null
+  removed_reason?: string | null
+  is_guest?: boolean
+  /** Staff-only flag indicating the player paid a fee (for manual refund reminder on removal). */
+  has_paid?: boolean
+  /** Staff-only fee amount in PHP. */
+  fee_amount?: number | null
   games_played: number
   wins: number
   losses: number
@@ -1353,6 +1400,9 @@ export interface RallyMatch {
   live_history_count?: number
   live_started_at?: string | null
   live_updated_at?: string | null
+  target_points?: number
+  team_size?: 1 | 2
+  ended_early?: boolean
 }
 
 export interface RallyCourtOption {
@@ -1368,18 +1418,23 @@ export interface RallySnapshot {
   start_at: string
   end_at: string
   session: RallySession | null
+  open_play_court_ids?: string[]
   available_courts: RallyCourtOption[]
   players: RallyPlayer[]
   matches: RallyMatch[]
+  audit_log?: RallyAuditEntry[]
 }
 
 export interface RallyConfigInput {
   mode: RallyMode
   team_size: 1 | 2
+  scoring_mode?: LiveScoringMode
   scoring_target: RallyScoringTarget
+  win_by_two?: boolean
   kotc_streak_cap: number
   skill_balanced: boolean
   counts_for_rating: boolean
+  court_count?: number
   court_ids: string[]
 }
 

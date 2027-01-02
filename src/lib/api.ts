@@ -50,6 +50,7 @@ import type {
   AddOpenPlayWalkInInput,
   CreateOpenPlaySeriesInput,
   CreateOpenPlaySeriesResult,
+  AddRallyPlayerInput,
   CreateRallyMatchDraft,
   OpenPlayChatSnapshot,
   OpenPlayManager,
@@ -2711,6 +2712,22 @@ export const api = {
       return snap
     },
 
+    async setRallyPlayerAttendance(rallyPlayerId: string, status: 'checked_in' | 'offline'): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.setRallyPlayerAttendance(rallyPlayerId, status))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_set_player_attendance', {
+        p_rally_player_id: rallyPlayerId,
+        p_status: status,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
     async toggleRallyPlayer(rallyPlayerId: string, isActive: boolean): Promise<RallySnapshot> {
       if (isDemoMode) {
         const snap = normalizeRallySnapshot(demoStore.toggleRallyPlayer(rallyPlayerId, isActive))
@@ -2720,6 +2737,77 @@ export const api = {
       const { data, error } = await supabase!.rpc('rally_toggle_player', {
         p_rally_player_id: rallyPlayerId,
         p_is_active: isActive,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async addRallyPlayer(openPlayId: string, input: AddRallyPlayerInput): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.addRallyPlayer(openPlayId, input))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_add_player', {
+        p_open_play_id: openPlayId,
+        p_input: input,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async editRallyPlayer(rallyPlayerId: string, displayName: string): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.editRallyPlayer(rallyPlayerId, displayName))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_edit_player', {
+        p_rally_player_id: rallyPlayerId,
+        p_display_name: displayName,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async removeRallyPlayer(rallyPlayerId: string, reason?: string | null): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.removeRallyPlayer(rallyPlayerId, reason))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_remove_player', {
+        p_rally_player_id: rallyPlayerId,
+        p_reason: reason ?? null,
+      })
+      if (error) throw error
+      const snap = normalizeRallySnapshot(data as RallySnapshot)
+      emitClubLiveUpdate([snap.club.id, snap.club.slug])
+      return snap
+    },
+
+    async swapRallyMatchPlayer(
+      matchId: string,
+      outPlayerId: string,
+      inPlayerId: string,
+      markOutOffline = false,
+    ): Promise<RallySnapshot> {
+      if (isDemoMode) {
+        const snap = normalizeRallySnapshot(demoStore.swapRallyMatchPlayer(matchId, outPlayerId, inPlayerId, markOutOffline))
+        emitClubLiveUpdate([snap.club.id, snap.club.slug])
+        return snap
+      }
+      const { data, error } = await supabase!.rpc('rally_swap_match_player', {
+        p_match_id: matchId,
+        p_out_player_id: outPlayerId,
+        p_in_player_id: inPlayerId,
+        p_mark_out_offline: markOutOffline,
       })
       if (error) throw error
       const snap = normalizeRallySnapshot(data as RallySnapshot)
@@ -2743,9 +2831,9 @@ export const api = {
       return snap
     },
 
-    async recordRallyScore(matchId: string, scoreA: number, scoreB: number): Promise<RallySnapshot> {
+    async recordRallyScore(matchId: string, scoreA: number, scoreB: number, endedEarly = false): Promise<RallySnapshot> {
       if (isDemoMode) {
-        const snap = normalizeRallySnapshot(demoStore.recordRallyScore(matchId, scoreA, scoreB))
+        const snap = normalizeRallySnapshot(demoStore.recordRallyScore(matchId, scoreA, scoreB, endedEarly))
         emitClubLiveUpdate([snap.club.id, snap.club.slug])
         return snap
       }
@@ -2753,6 +2841,7 @@ export const api = {
         p_match_id: matchId,
         p_score_a: scoreA,
         p_score_b: scoreB,
+        p_ended_early: endedEarly,
       })
       if (error) throw error
       const snap = normalizeRallySnapshot(data as RallySnapshot)
@@ -2768,8 +2857,8 @@ export const api = {
       }
       const { data, error } = await supabase!.rpc('rally_start_live_scoring', {
         p_match_id: matchId,
-        p_scoring_mode: input.scoring_mode ?? 'side_out',
-        p_win_by_two: input.win_by_two ?? true,
+        p_scoring_mode: input.scoring_mode ?? null,
+        p_win_by_two: input.win_by_two ?? null,
         p_serving_side: input.serving_side ?? 'a',
       })
       if (error) throw error
@@ -2824,14 +2913,15 @@ export const api = {
       return snap
     },
 
-    async finalizeRallyLiveMatch(matchId: string): Promise<RallySnapshot> {
+    async finalizeRallyLiveMatch(matchId: string, endedEarly = false): Promise<RallySnapshot> {
       if (isDemoMode) {
-        const snap = normalizeRallySnapshot(demoStore.finalizeRallyLiveMatch(matchId))
+        const snap = normalizeRallySnapshot(demoStore.finalizeRallyLiveMatch(matchId, endedEarly))
         emitClubLiveUpdate([snap.club.id, snap.club.slug])
         return snap
       }
       const { data, error } = await supabase!.rpc('rally_finalize_live_match', {
         p_match_id: matchId,
+        p_ended_early: endedEarly,
       })
       if (error) throw error
       const snap = normalizeRallySnapshot(data as RallySnapshot)
@@ -5067,12 +5157,28 @@ function normalizeRallyMatch(match: RallyMatch): RallyMatch {
     live_history_count: Number(match.live_history_count ?? 0),
     live_started_at: match.live_started_at ?? null,
     live_updated_at: match.live_updated_at ?? null,
+    target_points: match.target_points == null ? undefined : Number(match.target_points),
+    team_size: match.team_size == null ? undefined : (Number(match.team_size) === 1 ? 1 : 2),
+    ended_early: Boolean(match.ended_early),
   }
 }
 
 function normalizeRallySnapshot(raw: RallySnapshot): RallySnapshot {
+  const session = raw.session
+    ? {
+        ...raw.session,
+        scoring_mode: raw.session.scoring_mode ?? 'side_out',
+        scoring_target: Number(raw.session.scoring_target ?? 11),
+        win_by_two: raw.session.win_by_two ?? true,
+        court_count: raw.session.court_count == null
+          ? Math.max(1, (raw.session.court_ids ?? []).length || 1)
+          : Number(raw.session.court_count),
+      }
+    : null
   return {
     ...raw,
+    session,
+    open_play_court_ids: Array.isArray(raw.open_play_court_ids) ? raw.open_play_court_ids : undefined,
     players: (raw.players ?? []).map(normalizeRallyPlayer),
     matches: (raw.matches ?? []).map(normalizeRallyMatch),
   }

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useParams } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
-import { Check, Copy, Download, Play, QrCode, Radio, RefreshCw, Shuffle, StopCircle, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, Copy, Download, Pencil, Play, QrCode, Radio, RefreshCw, Shuffle, StopCircle, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
 import { BackButton } from '../components/BackButton'
+import { CourtSelectionControl } from '../components/CourtSelectionControl'
 import { RallyLiveScorekeeperModal } from '../components/RallyLiveScorekeeperModal'
 import { AppHeader, AppShell, LoadingBlock } from '../components/Shell'
 import { StandingsTable } from '../components/StandingsTable'
@@ -11,12 +12,55 @@ import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { downloadCsv, slugPart, toCsv } from '../lib/csv'
 import { generateNextRallyMatches } from '../lib/rallyMatchmaker'
+import {
+  buildRallyCourtList,
+  evaluateRallyScore,
+  formatRallyRuleSummary,
+  resolveMatchRules,
+} from '../lib/rallyRules'
 import { useModalDialog } from '../lib/useModalDialog'
-import type { RallyMatch, RallyMode, RallyPlayer, RallyScoringTarget, RallySnapshot } from '../types'
-import { formatPointRatio } from '../types'
+import type { DoorPaymentMethod, LiveScoringMode, Member, RallyAttendanceStatus, RallyAuditEntry, RallyMatch, RallyMode, RallyPlayer, RallySnapshot } from '../types'
+import {
+  RALLY_MAX_COURT_COUNT,
+  RALLY_MAX_TARGET_POINTS,
+  RALLY_MIN_TARGET_POINTS,
+  RALLY_PRESET_TARGETS,
+  formatPointRatio,
+} from '../types'
+
+type TargetChoice = '11' | '15' | '21' | 'other'
+
+function toTargetChoice(value: number): TargetChoice {
+  return (RALLY_PRESET_TARGETS as readonly number[]).includes(value) ? String(value) as TargetChoice : 'other'
+}
 
 function teamLabel(ids: string[], map: Map<string, RallyPlayer>): string {
   return ids.map((id) => map.get(id)?.display_name ?? 'Player').join(' / ')
+}
+
+function playerAttendanceStatus(p: RallyPlayer): RallyAttendanceStatus {
+  return p.attendance_status ?? (p.is_active ? 'checked_in' : 'offline')
+}
+
+function formatAuditEntry(entry: RallyAuditEntry): string {
+  const d = entry.details ?? {}
+  const name = typeof d.display_name === 'string' ? d.display_name : 'Player'
+  switch (entry.action) {
+    case 'checked_in':
+      return `${name} checked in`
+    case 'checked_out':
+      return d.in_active_match ? `${name} checked out (current game continues)` : `${name} marked Offline`
+    case 'player_added':
+      return `${name} added to Rally`
+    case 'player_edited':
+      return `Renamed ${String(d.old_name ?? 'player')} to ${String(d.new_name ?? name)}`
+    case 'player_removed':
+      return d.had_paid ? `${name} removed (paid — handle refund manually)` : `${name} removed`
+    case 'player_swapped':
+      return `Swapped ${String(d.out_player_name ?? 'player')} → ${String(d.in_player_name ?? 'player')} on ${String(d.court_name ?? 'court')}`
+    default:
+      return entry.action
+  }
 }
 
 export function RallyRunnerPage() {
@@ -31,16 +75,40 @@ export function RallyRunnerPage() {
   // Setup config
   const [mode, setMode] = useState<RallyMode>('fair_rotation')
   const [teamSize, setTeamSize] = useState<1 | 2>(2)
-  const [target, setTarget] = useState<RallyScoringTarget>(11)
+  const [scoringMode, setScoringMode] = useState<LiveScoringMode>('side_out')
+  const [targetChoice, setTargetChoice] = useState<TargetChoice>('11')
+  const [customTarget, setCustomTarget] = useState('11')
+  const [winByTwo, setWinByTwo] = useState(true)
   const [kotcCap, setKotcCap] = useState(3)
   const [skillBalanced, setSkillBalanced] = useState(false)
   const [countsForRating, setCountsForRating] = useState(true)
+  const [courtCount, setCourtCount] = useState(1)
   const [selectedCourtIds, setSelectedCourtIds] = useState<string[]>([])
+  const [targetError, setTargetError] = useState<string | null>(null)
 
   // Score inputs per match
   const [scores, setScores] = useState<Record<string, { a: string; b: string }>>({})
+  const [earlyConfirm, setEarlyConfirm] = useState<{ matchId: string; scoreA: number; scoreB: number; message: string } | null>(null)
   const [liveMatchId, setLiveMatchId] = useState<string | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
+
+  // Mid-session player management & swap state
+  const [addOpen, setAddOpen] = useState(false)
+  const [addMode, setAddMode] = useState<'guest' | 'member'>('guest')
+  const [addGuestName, setAddGuestName] = useState('')
+  const [addMemberId, setAddMemberId] = useState('')
+  const [addPaymentMethod, setAddPaymentMethod] = useState<DoorPaymentMethod>('comped')
+  const [addAmount, setAddAmount] = useState('')
+  const [addCheckedIn, setAddCheckedIn] = useState(true)
+  const [addOverCap, setAddOverCap] = useState(false)
+  const [clubMembers, setClubMembers] = useState<Member[]>([])
+  const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null)
+  const [editNameDraft, setEditNameDraft] = useState('')
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  const [swapMatchId, setSwapMatchId] = useState<string | null>(null)
+  const [swapOutId, setSwapOutId] = useState('')
+  const [swapInId, setSwapInId] = useState('')
+  const [swapMarkOffline, setSwapMarkOffline] = useState(false)
   const [copied, setCopied] = useState(false)
   const qrDialogRef = useRef<HTMLDivElement>(null)
   const qrCloseRef = useRef<HTMLButtonElement>(null)
@@ -55,15 +123,33 @@ export function RallyRunnerPage() {
   const applySnap = useCallback((next: RallySnapshot) => {
     setSnap(next)
     if (next.session) {
+      const nextTarget = next.session.scoring_target
+      const choice = toTargetChoice(nextTarget)
       setMode(next.session.mode)
       setTeamSize(next.session.team_size)
-      setTarget(next.session.scoring_target)
+      setScoringMode(next.session.scoring_mode ?? 'side_out')
+      setTargetChoice(choice)
+      setCustomTarget(String(nextTarget))
+      setWinByTwo(next.session.win_by_two ?? true)
       setKotcCap(next.session.kotc_streak_cap)
       setSkillBalanced(next.session.skill_balanced)
       setCountsForRating(next.session.counts_for_rating)
       setSelectedCourtIds(next.session.court_ids)
+      const fallbackCount = next.session.court_ids.length > 0 ? next.session.court_ids.length : 1
+      setCourtCount(Math.max(1, Math.min(next.session.court_count ?? fallbackCount, RALLY_MAX_COURT_COUNT)))
     } else if (next.available_courts.length > 0) {
-      setSelectedCourtIds((curr) => (curr.length > 0 ? curr : next.available_courts.map((c) => c.id)))
+      const availableSet = new Set(next.available_courts.map((c) => c.id))
+      const reserved = (next.open_play_court_ids ?? []).filter((id) => availableSet.has(id))
+      if (reserved.length > 0) {
+        setSelectedCourtIds((curr) => (curr.length > 0 ? curr : reserved))
+        setCourtCount((curr) => (curr > 1 ? curr : reserved.length))
+      } else {
+        setSelectedCourtIds([])
+        setCourtCount((curr) => Math.max(1, curr))
+      }
+    } else {
+      setSelectedCourtIds([])
+      setCourtCount((curr) => Math.max(1, curr))
     }
   }, [])
 
@@ -92,11 +178,43 @@ export function RallyRunnerPage() {
     [liveMatchId, playingMatches],
   )
   const completedMatches = useMemo(() => (snap?.matches ?? []).filter((m) => m.status === 'completed'), [snap?.matches])
-  const activeCourts = useMemo(() => {
-    if (!snap) return []
-    if (selectedCourtIds.length === 0) return snap.available_courts
-    return snap.available_courts.filter((c) => selectedCourtIds.includes(c.id))
-  }, [snap, selectedCourtIds])
+  const busyPlayerIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const m of playingMatches) {
+      for (const pid of m.team_a_player_ids) ids.add(pid)
+      for (const pid of m.team_b_player_ids) ids.add(pid)
+    }
+    return ids
+  }, [playingMatches])
+  const rosterPlayers = useMemo(
+    () => (snap?.players ?? []).filter((p) => playerAttendanceStatus(p) !== 'removed'),
+    [snap?.players],
+  )
+  const standingsPlayers = useMemo(
+    () => (snap?.players ?? []).filter((p) => playerAttendanceStatus(p) !== 'removed' || p.games_played > 0),
+    [snap?.players],
+  )
+  const checkedInPlayers = useMemo(
+    () => rosterPlayers.filter((p) => playerAttendanceStatus(p) === 'checked_in'),
+    [rosterPlayers],
+  )
+  const offlinePlayers = useMemo(
+    () => rosterPlayers.filter((p) => playerAttendanceStatus(p) === 'offline'),
+    [rosterPlayers],
+  )
+  const removedPlayers = useMemo(
+    () => (snap?.players ?? []).filter((p) => playerAttendanceStatus(p) === 'removed'),
+    [snap?.players],
+  )
+  const swapBenchPlayers = useMemo(
+    () => checkedInPlayers.filter((p) => !busyPlayerIds.has(p.id)),
+    [checkedInPlayers, busyPlayerIds],
+  )
+  const reservedCourtNames = useMemo(() => {
+    if (!snap || !snap.open_play_court_ids || snap.open_play_court_ids.length === 0) return []
+    const byId = new Map(snap.available_courts.map((c) => [c.id, c.name]))
+    return snap.open_play_court_ids.map((id) => byId.get(id)).filter((name): name is string => Boolean(name))
+  }, [snap])
 
   const watchUrl = useMemo(() => {
     if (!snap) return ''
@@ -104,22 +222,53 @@ export function RallyRunnerPage() {
     return `${base}#/clubs/${snap.club.slug}/open-play/${snap.open_play_id}/watch`
   }, [snap])
 
+  function resolveTargetInput(): number | null {
+    if (targetChoice !== 'other') {
+      const preset = Number(targetChoice)
+      return Number.isInteger(preset) ? preset : 11
+    }
+    const raw = customTarget.trim()
+    const parsed = Number(raw)
+    if (
+      raw === ''
+      || !Number.isInteger(parsed)
+      || parsed < RALLY_MIN_TARGET_POINTS
+      || parsed > RALLY_MAX_TARGET_POINTS
+    ) {
+      return null
+    }
+    return parsed
+  }
+
   async function saveConfig() {
     if (!openPlayId || busy) return
+    const resolvedTarget = resolveTargetInput()
+    if (resolvedTarget === null) {
+      setTargetError(`Enter a whole number from ${RALLY_MIN_TARGET_POINTS} to ${RALLY_MAX_TARGET_POINTS}.`)
+      return
+    }
+    const maxRallyCourts = snap && snap.available_courts.length > 0 ? snap.available_courts.length : RALLY_MAX_COURT_COUNT
+    const resolvedCourtCount = selectedCourtIds.length > 0
+      ? selectedCourtIds.length
+      : Math.max(1, Math.min(courtCount, maxRallyCourts))
+    setTargetError(null)
     setBusy(true)
     setError(null)
     try {
       const next = await api.startOrUpdateRally(openPlayId, {
         mode,
         team_size: teamSize,
-        scoring_target: target,
+        scoring_mode: scoringMode,
+        scoring_target: resolvedTarget,
+        win_by_two: winByTwo,
         kotc_streak_cap: kotcCap,
         skill_balanced: skillBalanced,
         counts_for_rating: countsForRating,
+        court_count: resolvedCourtCount,
         court_ids: selectedCourtIds,
       })
       applySnap(next)
-      setNotice(snap?.session ? 'Rally settings updated.' : 'Rally started and roster loaded!')
+      setNotice(snap?.session ? 'Rally settings updated. Running games keep their starting rules.' : 'Rally started and roster loaded!')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start Rally.')
     } finally {
@@ -142,15 +291,141 @@ export function RallyRunnerPage() {
     }
   }
 
-  async function togglePlayer(player: RallyPlayer) {
+  async function setPlayerAttendance(player: RallyPlayer, nextStatus: 'checked_in' | 'offline') {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    const onCourtNow = busyPlayerIds.has(player.id)
+    try {
+      const next = await api.setRallyPlayerAttendance(player.id, nextStatus)
+      applySnap(next)
+      if (nextStatus === 'offline' && onCourtNow) {
+        setNotice(`${player.display_name} marked Offline — their current game continues, and they are left out of the next draw.`)
+      } else if (nextStatus === 'offline') {
+        setNotice(`${player.display_name} marked Offline.`)
+      } else {
+        setNotice(`${player.display_name} checked in for the next draw.`)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update player status.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function openAddPlayer() {
+    setAddOpen((v) => !v)
+    setError(null)
+    if (clubMembers.length === 0) {
+      try {
+        const list = await api.listMembers()
+        setClubMembers(list.filter((m) => m.status === 'active'))
+      } catch {
+        // Non-blocking: guest mode still works even if member list cannot load
+      }
+    }
+  }
+
+  async function submitAddPlayer() {
+    if (!openPlayId || busy) return
+    if (addMode === 'guest' && !addGuestName.trim()) {
+      setError('Enter a guest name.')
+      return
+    }
+    if (addMode === 'member' && !addMemberId) {
+      setError('Choose a club member.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const parsedAmount = addPaymentMethod === 'comped' || !addAmount.trim() ? undefined : Number(addAmount)
+      const next = await api.addRallyPlayer(openPlayId, {
+        member_id: addMode === 'member' ? addMemberId : null,
+        guest_name: addMode === 'guest' ? addGuestName.trim() : null,
+        payment_method: addPaymentMethod,
+        amount: Number.isFinite(parsedAmount) ? parsedAmount : undefined,
+        allow_over_capacity: addOverCap,
+        checked_in: addCheckedIn,
+      })
+      applySnap(next)
+      setAddGuestName('')
+      setAddMemberId('')
+      setAddAmount('')
+      setAddOpen(false)
+      setNotice(addCheckedIn ? 'Player added and checked in.' : 'Player added as Offline.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add player.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveEditPlayer(playerId: string) {
+    if (busy) return
+    const clean = editNameDraft.trim()
+    if (!clean) {
+      setError('Player name cannot be blank.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await api.editRallyPlayer(playerId, clean)
+      applySnap(next)
+      setEditingPlayerId(null)
+      setEditNameDraft('')
+      setNotice('Player name updated.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update player name.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmRemovePlayer(player: RallyPlayer) {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
-      const next = await api.toggleRallyPlayer(player.id, !player.is_active)
+      const next = await api.removeRallyPlayer(player.id)
       applySnap(next)
+      setConfirmRemoveId(null)
+      setNotice(
+        player.has_paid
+          ? `${player.display_name} removed. No automatic refund was issued — handle any refund manually at the desk.`
+          : `${player.display_name} removed from future draws.`,
+      )
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update player status.')
+      setError(err instanceof Error ? err.message : 'Could not remove player.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function openSwapPanel(m: RallyMatch) {
+    const matchPlayers = [...m.team_a_player_ids, ...m.team_b_player_ids]
+    setSwapMatchId(m.id)
+    setSwapOutId(matchPlayers[0] ?? '')
+    setSwapInId(swapBenchPlayers[0]?.id ?? '')
+    setSwapMarkOffline(false)
+    setError(null)
+  }
+
+  async function submitSwapPlayer(matchId: string) {
+    if (busy || !swapOutId || !swapInId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await api.swapRallyMatchPlayer(matchId, swapOutId, swapInId, swapMarkOffline)
+      applySnap(next)
+      setSwapMatchId(null)
+      setSwapOutId('')
+      setSwapInId('')
+      setSwapMarkOffline(false)
+      setNotice('Player swapped in the active game.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not swap player.')
     } finally {
       setBusy(false)
     }
@@ -159,17 +434,22 @@ export function RallyRunnerPage() {
   async function autoMakeGames() {
     if (!snap?.session || busy) return
     setError(null)
+    const courtPool = buildRallyCourtList(
+      snap.available_courts,
+      snap.session.court_ids,
+      snap.session.court_count ?? Math.max(1, snap.session.court_ids.length || 1),
+    )
     const drafts = generateNextRallyMatches({
       mode: snap.session.mode,
       teamSize: snap.session.team_size,
-      courts: activeCourts.length > 0 ? activeCourts : [{ id: '', name: 'Court 1', status: 'available' }],
+      courts: courtPool,
       players: snap.players,
       matches: snap.matches,
       skillBalanced: snap.session.skill_balanced,
       kotcStreakCap: snap.session.kotc_streak_cap,
     }).map((d) => ({ ...d, court_id: d.court_id || null }))
     if (drafts.length === 0) {
-      setNotice('Need more active waiting players or an open court to generate games.')
+      setNotice('Need more checked-in waiting players or an open court to generate games.')
       return
     }
     setBusy(true)
@@ -184,8 +464,9 @@ export function RallyRunnerPage() {
     }
   }
 
-  async function recordScore(matchId: string) {
+  async function recordScore(matchId: string, forceEndedEarly = false) {
     if (busy) return
+    const match = snap?.matches.find((m) => m.id === matchId)
     const entry = scores[matchId]
     const rawA = entry?.a.trim() ?? ''
     const rawB = entry?.b.trim() ?? ''
@@ -202,15 +483,35 @@ export function RallyRunnerPage() {
       || sb > 99
       || sa === sb
     ) {
+      setEarlyConfirm(null)
       setError('Enter both final scores (0–99, no ties).')
       return
     }
+    const rules = match ? resolveMatchRules(match, snap?.session) : resolveMatchRules({}, snap?.session)
+    const check = evaluateRallyScore(sa, sb, rules.targetPoints, rules.winByTwo)
+    if (check.status === 'invalid' || check.status === 'tie') {
+      setEarlyConfirm(null)
+      setError(check.message ?? 'Enter valid final scores.')
+      return
+    }
+    if ((check.status === 'below_target' || check.status === 'needs_margin') && !forceEndedEarly) {
+      setError(null)
+      setEarlyConfirm({
+        matchId,
+        scoreA: sa,
+        scoreB: sb,
+        message: check.message ?? 'This game has not reached its winning score yet. Save as Ended early?',
+      })
+      return
+    }
+    const isEndedEarly = check.status === 'below_target' || check.status === 'needs_margin'
     setBusy(true)
     setError(null)
+    setEarlyConfirm(null)
     try {
-      const next = await api.recordRallyScore(matchId, sa, sb)
+      const next = await api.recordRallyScore(matchId, sa, sb, isEndedEarly)
       applySnap(next)
-      setNotice('Score recorded and standings updated.')
+      setNotice(isEndedEarly ? 'Saved as Ended early and standings updated.' : 'Score recorded and standings updated.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not record score.')
     } finally {
@@ -319,27 +620,12 @@ export function RallyRunnerPage() {
                 ) : null}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="label" htmlFor="rally-mode">Format</label>
-                  <select id="rally-mode" className="input" value={mode} onChange={(e) => setMode(e.target.value as RallyMode)}>
-                    <option value="fair_rotation">Fair rotation</option>
+                  <select id="rally-mode" className="input min-h-12" value={mode} onChange={(e) => setMode(e.target.value as RallyMode)}>
+                    <option value="fair_rotation">Random Rotation</option>
                     <option value="king_of_the_court">King of the Court</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="label" htmlFor="rally-team-size">Play type</label>
-                  <select id="rally-team-size" className="input" value={teamSize} onChange={(e) => setTeamSize(Number(e.target.value) as 1 | 2)}>
-                    <option value={2}>Doubles</option>
-                    <option value={1}>Singles</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="label" htmlFor="rally-target">Points to win</label>
-                  <select id="rally-target" className="input" value={target} onChange={(e) => setTarget(Number(e.target.value) as RallyScoringTarget)}>
-                    <option value={11}>11 points</option>
-                    <option value={15}>15 points</option>
-                    <option value={21}>21 points</option>
                   </select>
                 </div>
                 {mode === 'king_of_the_court' ? (
@@ -350,13 +636,108 @@ export function RallyRunnerPage() {
                       type="number"
                       min={1}
                       max={20}
-                      className="input"
+                      className="input min-h-12"
                       value={kotcCap}
                       onChange={(e) => setKotcCap(Number(e.target.value))}
                     />
                   </div>
                 ) : null}
               </div>
+
+              <CourtSelectionControl
+                mode="rally"
+                label="Courts in use"
+                countLabel="Number of courts"
+                courts={snap.available_courts}
+                selectedCourtIds={selectedCourtIds}
+                courtCount={courtCount}
+                disabled={busy}
+                countTestId="rally-court-count-value"
+                handoffNote={
+                  !snap.session && reservedCourtNames.length > 0
+                    ? `Pre-filled from Open Play: ${reservedCourtNames.join(', ')}.`
+                    : null
+                }
+                onChange={({ selectedCourtIds: nextIds, courtCount: nextCount }) => {
+                  setSelectedCourtIds(nextIds)
+                  setCourtCount(nextCount)
+                }}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="label" htmlFor="rally-team-size">Play type</label>
+                  <select id="rally-team-size" className="input min-h-12" value={teamSize} onChange={(e) => setTeamSize(Number(e.target.value) as 1 | 2)}>
+                    <option value={2}>Doubles</option>
+                    <option value={1}>Singles</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="rally-scoring-mode">Scoring type</label>
+                  <select
+                    id="rally-scoring-mode"
+                    className="input min-h-12"
+                    value={scoringMode}
+                    onChange={(e) => setScoringMode(e.target.value as LiveScoringMode)}
+                  >
+                    <option value="side_out">Side-out</option>
+                    <option value="rally">Rally</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="rally-target">Points to win</label>
+                  <select
+                    id="rally-target"
+                    className="input min-h-12"
+                    value={targetChoice}
+                    onChange={(e) => {
+                      const next = e.target.value as TargetChoice
+                      setTargetChoice(next)
+                      setTargetError(null)
+                      if (next !== 'other') setCustomTarget(next)
+                    }}
+                  >
+                    <option value="11">11 points</option>
+                    <option value="15">15 points</option>
+                    <option value="21">21 points</option>
+                    <option value="other">Other (custom)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="rally-win-by">Winning condition</label>
+                  <select
+                    id="rally-win-by"
+                    className="input min-h-12"
+                    value={winByTwo ? '2' : '1'}
+                    onChange={(e) => setWinByTwo(e.target.value === '2')}
+                  >
+                    <option value="2">Win by 2</option>
+                    <option value="1">Win by 1</option>
+                  </select>
+                </div>
+              </div>
+
+              {targetChoice === 'other' ? (
+                <div className="max-w-xs space-y-1">
+                  <label className="label" htmlFor="rally-custom-target">
+                    Custom points ({RALLY_MIN_TARGET_POINTS}–{RALLY_MAX_TARGET_POINTS})
+                  </label>
+                  <input
+                    id="rally-custom-target"
+                    type="number"
+                    min={RALLY_MIN_TARGET_POINTS}
+                    max={RALLY_MAX_TARGET_POINTS}
+                    inputMode="numeric"
+                    className="input min-h-12 tabular-nums"
+                    value={customTarget}
+                    onChange={(e) => {
+                      setCustomTarget(e.target.value)
+                      setTargetError(null)
+                    }}
+                  />
+                  {targetError ? <p role="alert" className="text-caption font-semibold text-danger">{targetError}</p> : null}
+                </div>
+              ) : null}
 
               <div className="flex flex-wrap gap-4">
                 <label className="flex min-h-12 cursor-pointer items-center gap-2 text-body font-medium text-ink">
@@ -368,28 +749,6 @@ export function RallyRunnerPage() {
                   Count games for season rating
                 </label>
               </div>
-
-              {snap.available_courts.length > 0 ? (
-                <div className="space-y-1.5">
-                  <p className="label">Courts in use</p>
-                  <div className="flex flex-wrap gap-2">
-                    {snap.available_courts.map((c) => {
-                      const checked = selectedCourtIds.includes(c.id)
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          aria-pressed={checked}
-                          onClick={() => setSelectedCourtIds((curr) => checked ? curr.filter((id) => id !== c.id) : [...curr, c.id])}
-                          className={`control-feedback min-h-12 rounded-xl border px-3 text-body font-semibold ${checked ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700' : 'border-field bg-white text-ink'}`}
-                        >
-                          {c.name}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              ) : null}
 
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={busy} onClick={() => void saveConfig()} className="btn-primary min-h-12">
@@ -435,15 +794,17 @@ export function RallyRunnerPage() {
                       {playingMatches.map((m) => {
                         const s = scores[m.id] ?? { a: '', b: '' }
                         const liveActive = Boolean(m.live_started_at)
-                        const liveMode = m.live_scoring_mode ?? 'side_out'
-                        const showServerNum = liveMode === 'side_out' && snap.session!.team_size === 2
+                        const rules = resolveMatchRules(m, snap.session)
+                        const showServerNum = rules.scoringMode === 'side_out' && rules.teamSize === 2
                         const serverNum = m.live_server_number ?? 2
                         const serveSide = m.live_serving_side ?? 'a'
+                        const confirmThis = earlyConfirm?.matchId === m.id ? earlyConfirm : null
                         return (
                           <article key={m.id} className="card p-4 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="pill pill-ok">{m.court_name}</span>
+                                <span className="pill pill-muted">{formatRallyRuleSummary(rules)}</span>
                                 {liveActive ? (
                                   <span className="pill pill-brand inline-flex items-center gap-1">
                                     <Radio size={12} aria-hidden /> Live
@@ -499,7 +860,10 @@ export function RallyRunnerPage() {
                                     max={99}
                                     className="input w-20 text-center font-bold tabular-nums"
                                     value={s.a}
-                                    onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, a: e.target.value } }))}
+                                    onChange={(e) => {
+                                      setScores((curr) => ({ ...curr, [m.id]: { ...s, a: e.target.value } }))
+                                      if (confirmThis) setEarlyConfirm(null)
+                                    }}
                                   />
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -511,11 +875,38 @@ export function RallyRunnerPage() {
                                     max={99}
                                     className="input w-20 text-center font-bold tabular-nums"
                                     value={s.b}
-                                    onChange={(e) => setScores((curr) => ({ ...curr, [m.id]: { ...s, b: e.target.value } }))}
+                                    onChange={(e) => {
+                                      setScores((curr) => ({ ...curr, [m.id]: { ...s, b: e.target.value } }))
+                                      if (confirmThis) setEarlyConfirm(null)
+                                    }}
                                   />
                                 </div>
                               </div>
                             )}
+
+                            {confirmThis ? (
+                              <div role="alert" className="notice notice-warn space-y-2">
+                                <p className="text-body font-semibold text-ink">{confirmThis.message}</p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void recordScore(m.id, true)}
+                                    className="btn-primary min-h-12 flex-1"
+                                  >
+                                    Save as Ended early
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setEarlyConfirm(null)}
+                                    className="btn-secondary min-h-12 flex-1"
+                                  >
+                                    Keep playing
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
 
                             <div className="flex flex-wrap gap-2">
                               <button
@@ -531,10 +922,88 @@ export function RallyRunnerPage() {
                                   Finish game
                                 </button>
                               ) : null}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => (swapMatchId === m.id ? setSwapMatchId(null) : openSwapPanel(m))}
+                                className="btn-secondary min-h-12 px-3!"
+                              >
+                                <ArrowLeftRight size={16} aria-hidden />
+                                Swap
+                              </button>
                               <button type="button" disabled={busy} aria-label={`Void ${m.court_name} game`} onClick={() => void voidMatch(m.id)} className="btn-secondary min-h-12 min-w-12 px-3!">
                                 <Trash2 size={16} aria-hidden />
                               </button>
                             </div>
+
+                            {swapMatchId === m.id ? (
+                              <div className="rounded-xl border border-line bg-slate-50 p-3 space-y-3">
+                                <p className="text-body font-bold text-ink">Swap a player in {m.court_name}</p>
+                                {swapBenchPlayers.length === 0 ? (
+                                  <p className="text-caption text-muted">
+                                    No checked-in waiting players are available to swap in. Check a player in first.
+                                  </p>
+                                ) : (
+                                  <>
+                                    <label className="block space-y-1">
+                                      <span className="text-caption font-semibold text-ink">Player going out</span>
+                                      <select
+                                        aria-label="Player going out"
+                                        className="input w-full"
+                                        value={swapOutId}
+                                        onChange={(e) => setSwapOutId(e.target.value)}
+                                      >
+                                        {[...m.team_a_player_ids, ...m.team_b_player_ids].map((pid) => (
+                                          <option key={pid} value={pid}>
+                                            {playerMap.get(pid)?.display_name ?? 'Player'}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    <label className="block space-y-1">
+                                      <span className="text-caption font-semibold text-ink">Replacement (Checked in)</span>
+                                      <select
+                                        aria-label="Replacement player"
+                                        className="input w-full"
+                                        value={swapInId}
+                                        onChange={(e) => setSwapInId(e.target.value)}
+                                      >
+                                        {swapBenchPlayers.map((p) => (
+                                          <option key={p.id} value={p.id}>
+                                            {p.display_name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    <label className="flex items-center gap-2 text-body text-ink">
+                                      <input
+                                        type="checkbox"
+                                        checked={swapMarkOffline}
+                                        onChange={(e) => setSwapMarkOffline(e.target.checked)}
+                                      />
+                                      Also mark outgoing player Offline
+                                    </label>
+                                    <div className="flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={busy || !swapOutId || !swapInId}
+                                        onClick={() => void submitSwapPlayer(m.id)}
+                                        className="btn-primary min-h-12 flex-1"
+                                      >
+                                        Confirm swap
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSwapMatchId(null)}
+                                        className="btn-secondary min-h-12 flex-1"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            ) : null}
                           </article>
                         )
                       })}
@@ -542,11 +1011,294 @@ export function RallyRunnerPage() {
                   )}
                 </section>
 
+                {/* Players & Attendance */}
+                <section className="card p-4 space-y-3" aria-labelledby="rally-attendance-heading">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 id="rally-attendance-heading" className="text-subtitle font-bold text-ink">
+                        Players &amp; attendance
+                      </h2>
+                      <p className="text-caption text-muted">
+                        {checkedInPlayers.length} checked in · {offlinePlayers.length} offline
+                        {removedPlayers.length > 0 ? ` · ${removedPlayers.length} removed` : ''}
+                        {' '}— Offline players are left out of the next pairings.
+                      </p>
+                    </div>
+                    {snap.session.status !== 'completed' ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void openAddPlayer()}
+                        className="btn-secondary min-h-12"
+                      >
+                        <UserPlus size={16} aria-hidden />
+                        {addOpen ? 'Close add form' : 'Add player'}
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {addOpen ? (
+                    <div className="rounded-xl border border-line bg-slate-50 p-3 space-y-3">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAddMode('guest')}
+                          className={addMode === 'guest' ? 'btn-primary min-h-12 flex-1' : 'btn-secondary min-h-12 flex-1'}
+                        >
+                          Walk-in guest
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAddMode('member')}
+                          className={addMode === 'member' ? 'btn-primary min-h-12 flex-1' : 'btn-secondary min-h-12 flex-1'}
+                        >
+                          Club member
+                        </button>
+                      </div>
+
+                      {addMode === 'guest' ? (
+                        <label className="block space-y-1">
+                          <span className="text-caption font-semibold text-ink">Guest name</span>
+                          <input
+                            aria-label="Guest name"
+                            type="text"
+                            maxLength={80}
+                            placeholder="e.g. Marco Santos"
+                            className="input w-full"
+                            value={addGuestName}
+                            onChange={(e) => setAddGuestName(e.target.value)}
+                          />
+                        </label>
+                      ) : (
+                        <label className="block space-y-1">
+                          <span className="text-caption font-semibold text-ink">Club member</span>
+                          <select
+                            aria-label="Club member"
+                            className="input w-full"
+                            value={addMemberId}
+                            onChange={(e) => setAddMemberId(e.target.value)}
+                          >
+                            <option value="">Choose a member…</option>
+                            {clubMembers.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.full_name} ({m.member_code})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <label className="block space-y-1">
+                          <span className="text-caption font-semibold text-ink">Door payment</span>
+                          <select
+                            aria-label="Door payment"
+                            className="input w-full"
+                            value={addPaymentMethod}
+                            onChange={(e) => setAddPaymentMethod(e.target.value as DoorPaymentMethod)}
+                          >
+                            <option value="comped">Comped / free</option>
+                            <option value="cash">Cash</option>
+                            <option value="gcash">GCash</option>
+                            <option value="maya">Maya</option>
+                          </select>
+                        </label>
+                        {addPaymentMethod !== 'comped' ? (
+                          <label className="block space-y-1">
+                            <span className="text-caption font-semibold text-ink">Amount (PHP)</span>
+                            <input
+                              aria-label="Amount (PHP)"
+                              type="number"
+                              min={0}
+                              max={100000}
+                              placeholder="Session fee"
+                              className="input w-full"
+                              value={addAmount}
+                              onChange={(e) => setAddAmount(e.target.value)}
+                            />
+                          </label>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-4">
+                        <label className="flex items-center gap-2 text-body text-ink">
+                          <input
+                            type="checkbox"
+                            checked={addCheckedIn}
+                            onChange={(e) => setAddCheckedIn(e.target.checked)}
+                          />
+                          Check in right away
+                        </label>
+                        <label className="flex items-center gap-2 text-body text-ink">
+                          <input
+                            type="checkbox"
+                            checked={addOverCap}
+                            onChange={(e) => setAddOverCap(e.target.checked)}
+                          />
+                          Seat past capacity
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void submitAddPlayer()}
+                          className="btn-primary min-h-12 flex-1"
+                        >
+                          Save player
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAddOpen(false)}
+                          className="btn-secondary min-h-12 flex-1"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {rosterPlayers.length === 0 ? (
+                    <p className="text-body text-muted">
+                      No players in the roster yet. Add a player above or sync from Door &amp; walk-ins.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-line">
+                      {rosterPlayers.map((p) => {
+                        const status = playerAttendanceStatus(p)
+                        const isCheckedIn = status === 'checked_in'
+                        const onCourt = busyPlayerIds.has(p.id)
+                        const isEditing = editingPlayerId === p.id
+                        const isConfirmingRemove = confirmRemoveId === p.id
+                        return (
+                          <li key={p.id} className="py-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0 space-y-1">
+                                {isEditing ? (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                      aria-label={`Edit name for ${p.display_name}`}
+                                      type="text"
+                                      maxLength={80}
+                                      className="input min-w-44"
+                                      value={editNameDraft}
+                                      onChange={(e) => setEditNameDraft(e.target.value)}
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void saveEditPlayer(p.id)}
+                                      className="btn-primary min-h-12 px-3!"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingPlayerId(null)}
+                                      className="btn-secondary min-h-12 px-3!"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-subtitle font-semibold text-ink">{p.display_name}</span>
+                                    <span className={isCheckedIn ? 'pill pill-ok' : 'pill pill-warn'}>
+                                      {isCheckedIn ? 'Checked in' : 'Offline'}
+                                    </span>
+                                    {onCourt ? <span className="pill">On court</span> : null}
+                                    {p.is_guest ? <span className="pill">Guest</span> : null}
+                                    {p.has_paid ? <span className="pill">Paid ₱{Number(p.fee_amount ?? 0).toLocaleString()}</span> : null}
+                                  </div>
+                                )}
+                              </div>
+
+                              {!isEditing ? (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void setPlayerAttendance(p, isCheckedIn ? 'offline' : 'checked_in')}
+                                    className={`min-h-12 rounded-xl border px-3 text-body font-semibold ${isCheckedIn ? 'border-field bg-slate-100 text-ink' : 'border-brand-700 bg-brand-50 text-brand-900'}`}
+                                  >
+                                    {isCheckedIn ? 'Check out' : 'Check in'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    aria-label={`Edit ${p.display_name}`}
+                                    onClick={() => {
+                                      setEditingPlayerId(p.id)
+                                      setEditNameDraft(p.display_name)
+                                      setConfirmRemoveId(null)
+                                    }}
+                                    className="btn-secondary min-h-12 min-w-12 px-3!"
+                                  >
+                                    <Pencil size={16} aria-hidden />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    aria-label={`Remove ${p.display_name}`}
+                                    onClick={() => {
+                                      setConfirmRemoveId(isConfirmingRemove ? null : p.id)
+                                      setEditingPlayerId(null)
+                                    }}
+                                    className="btn-secondary min-h-12 min-w-12 px-3!"
+                                  >
+                                    <UserMinus size={16} aria-hidden />
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+
+                            {isConfirmingRemove ? (
+                              <div role="alert" className="notice notice-warn space-y-2">
+                                <p className="text-body font-semibold text-ink">
+                                  Remove {p.display_name} from future games?
+                                </p>
+                                {p.has_paid ? (
+                                  <p className="text-body text-ink">
+                                    This player paid ₱{Number(p.fee_amount ?? 0).toLocaleString()}. Removing them will not issue an automatic refund — settle any refund manually at the desk.
+                                  </p>
+                                ) : null}
+                                {p.games_played > 0 ? (
+                                  <p className="text-caption text-muted">
+                                    Finished games and standings stay on the board.
+                                  </p>
+                                ) : null}
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void confirmRemovePlayer(p)}
+                                    className="btn-primary min-h-12 flex-1"
+                                  >
+                                    Confirm remove
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRemoveId(null)}
+                                    className="btn-secondary min-h-12 flex-1"
+                                  >
+                                    Keep player
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </section>
+
                 {/* Live standings */}
                 <section className="card overflow-hidden" aria-labelledby="rally-standings-heading">
                   <div className="border-b border-line px-4 py-3 space-y-0.5">
                     <h2 id="rally-standings-heading" className="text-subtitle font-bold text-ink">
-                      Live standings ({snap.players.length} players)
+                      Live standings ({standingsPlayers.length} players)
                     </h2>
                     <p className="text-caption text-muted">
                       Ranked by wins, then points difference, then points ratio.
@@ -562,34 +1314,41 @@ export function RallyRunnerPage() {
                         <th scope="col" className="py-2.5 pl-2 pr-3 text-right font-semibold whitespace-nowrap">Status</th>
                       </>
                     )}
-                    rows={snap.players.map((p, idx) => ({
-                      key: p.id,
-                      rank: idx + 1,
-                      label: <span className="text-subtitle font-semibold text-ink">{p.display_name}</span>,
-                      wins: p.wins,
-                      losses: p.losses,
-                      pointsFor: p.points_for,
-                      pointsAgainst: p.points_against,
-                      scoreDiff: p.score_diff,
-                      pointRatio: p.point_ratio,
-                      trailingCells: (
-                        <>
-                          <td className="py-2.5 px-2 text-right align-middle tabular-nums whitespace-nowrap text-ink">
-                            {p.win_streak >= 2 ? `${p.win_streak}W` : '—'}
-                          </td>
-                          <td className="py-2.5 pl-2 pr-3 text-right align-middle whitespace-nowrap">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void togglePlayer(p)}
-                              className={`min-h-12 rounded-xl border px-3 text-body font-semibold ${p.is_active ? 'border-brand-700 bg-brand-50 text-brand-900' : 'border-field bg-slate-100 text-muted'}`}
-                            >
-                              {p.is_active ? 'Active' : 'Resting'}
-                            </button>
-                          </td>
-                        </>
-                      ),
-                    }))}
+                    rows={standingsPlayers.map((p, idx) => {
+                      const status = playerAttendanceStatus(p)
+                      return {
+                        key: p.id,
+                        rank: idx + 1,
+                        label: <span className="text-subtitle font-semibold text-ink">{p.display_name}</span>,
+                        wins: p.wins,
+                        losses: p.losses,
+                        pointsFor: p.points_for,
+                        pointsAgainst: p.points_against,
+                        scoreDiff: p.score_diff,
+                        pointRatio: p.point_ratio,
+                        trailingCells: (
+                          <>
+                            <td className="py-2.5 px-2 text-right align-middle tabular-nums whitespace-nowrap text-ink">
+                              {p.win_streak >= 2 ? `${p.win_streak}W` : '—'}
+                            </td>
+                            <td className="py-2.5 pl-2 pr-3 text-right align-middle whitespace-nowrap">
+                              {status === 'removed' ? (
+                                <span className="pill">Removed</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void setPlayerAttendance(p, status === 'checked_in' ? 'offline' : 'checked_in')}
+                                  className={`min-h-12 rounded-xl border px-3 text-body font-semibold ${status === 'checked_in' ? 'border-brand-700 bg-brand-50 text-brand-900' : 'border-field bg-slate-100 text-muted'}`}
+                                >
+                                  {status === 'checked_in' ? 'Checked in' : 'Offline'}
+                                </button>
+                              )}
+                            </td>
+                          </>
+                        ),
+                      }
+                    })}
                   />
                 </section>
 
@@ -602,15 +1361,34 @@ export function RallyRunnerPage() {
                     <ul className="divide-y divide-line">
                       {completedMatches.map((m) => (
                         <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-body">
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex flex-wrap items-center gap-1.5">
                             <span className="font-semibold text-ink">{m.court_name}:</span>{' '}
-                            {teamLabel(m.team_a_player_ids, playerMap)} vs {teamLabel(m.team_b_player_ids, playerMap)}
+                            <span>{teamLabel(m.team_a_player_ids, playerMap)} vs {teamLabel(m.team_b_player_ids, playerMap)}</span>
+                            {m.ended_early ? <span className="pill pill-warn">Ended early</span> : null}
                           </div>
                           <span className="font-bold tabular-nums text-ink">{m.score_a}–{m.score_b}</span>
                         </li>
                       ))}
                     </ul>
                   </section>
+                ) : null}
+
+                {(snap.audit_log ?? []).length > 0 ? (
+                  <details className="card p-4">
+                    <summary className="cursor-pointer text-subtitle font-bold text-ink">
+                      Attendance &amp; roster activity ({(snap.audit_log ?? []).length})
+                    </summary>
+                    <ul className="mt-3 divide-y divide-line">
+                      {(snap.audit_log ?? []).map((entry) => (
+                        <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-body">
+                          <span className="text-ink">{formatAuditEntry(entry)}</span>
+                          <span className="text-caption text-muted tabular-nums">
+                            {new Date(entry.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 ) : null}
               </>
             ) : null}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, Copy, DoorOpen, Edit3, MessageSquare, Play, Plus, Repeat, ShieldCheck, Shuffle, Trash2, Trophy, XCircle } from 'lucide-react'
+import { CourtSelectionControl } from '../components/CourtSelectionControl'
 import { OpenPlayChatPanel } from '../components/OpenPlayChatPanel'
 import { OpenPlayDoorModal } from '../components/OpenPlayDoorModal'
 import { OpenPlayManagersModal } from '../components/OpenPlayManagersPanel'
@@ -800,55 +801,22 @@ export function OpenPlayManage({
             </div>
           </div>
           <div className="form-grid">
-            <div>
-              <fieldset className="space-y-2 sm:col-span-2">
-                <legend className="label">Courts</legend>
-                {loadingCourts ? (
-                  <p className="text-body text-muted">Checking free courts…</p>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap gap-2">
-                      <label className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${selectedCourtIds.length === 0 ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'}`}>
-                        <input
-                          type="checkbox"
-                          checked={selectedCourtIds.length === 0}
-                          onChange={() => setSelectedCourtIds([])}
-                        />
-                        <span>Open floor (no specific court)</span>
-                      </label>
-                      {courtChoices.map((court) => {
-                        const checked = selectedCourtIds.includes(court.id)
-                        const unavailable = !court.is_available && !checked
-                        return (
-                          <label
-                            key={court.id}
-                            className={`inline-flex min-h-12 items-center gap-2 rounded-[10px] border px-3 py-2 text-body ${checked ? 'border-brand-600 bg-brand-50 font-semibold text-brand-900' : 'border-line bg-white text-ink'} ${unavailable ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={unavailable}
-                              onChange={() =>
-                                setSelectedCourtIds((current) =>
-                                  current.includes(court.id)
-                                    ? current.filter((id) => id !== court.id)
-                                    : [...current, court.id],
-                                )
-                              }
-                            />
-                            <span>{court.name}{unavailable ? ' · booked' : ''}</span>
-                          </label>
-                        )
-                      })}
-                    </div>
-                    <p className="text-caption text-muted">
-                      {selectedCourtIds.length === 0
-                        ? 'No court is reserved for this session.'
-                        : `${selectedCourtIds.length} ${selectedCourtIds.length === 1 ? 'court' : 'courts'} will be reserved together. If any one is taken, nothing is saved.`}
-                    </p>
-                  </>
-                )}
-              </fieldset>
+            <div className="sm:col-span-2">
+              <CourtSelectionControl
+                mode="reservation"
+                label="Courts"
+                countLabel="Number of courts"
+                courts={courtChoices.map((court) => ({
+                  id: court.id,
+                  name: court.name,
+                  unavailable: !court.is_available && !selectedCourtIds.includes(court.id),
+                  unavailableLabel: 'booked',
+                }))}
+                selectedCourtIds={selectedCourtIds}
+                courtCount={selectedCourtIds.length}
+                loading={loadingCourts}
+                onChange={({ selectedCourtIds: nextIds }) => setSelectedCourtIds(nextIds)}
+              />
             </div>
             <fieldset className="sm:col-span-2 space-y-2">
               <legend className="label">Level (select one or more)</legend>

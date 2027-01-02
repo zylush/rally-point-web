@@ -399,7 +399,10 @@ export function OpenPlayManage({
       setVenues(accessibleVenues)
       setList(ops)
       setCourts(c)
-      setSelectedCourtIds((current) => (current.length > 0 ? current : c[0]?.id ? [c[0].id] : []))
+      setSelectedCourtIds((current) => {
+        const here = current.filter((id) => c.some((court) => court.id === id))
+        return here.length > 0 || quiet || !c[0] ? here : [c[0].id]
+      })
       setLoadFailed(false)
     } catch {
       if (isLatest()) setLoadFailed(true)
@@ -436,14 +439,10 @@ export function OpenPlayManage({
     return () => { active = false }
   }, [showForm, canManageForm, formVenueId, date, startH, hours, platformClubId, editingId])
 
-  const courtChoices: OpenPlayAvailableCourt[] = (() => {
-    const base = availableCourts
-      ?? courts
-        .filter((c) => !formVenueId || !c.venue_id || c.venue_id === formVenueId)
-        .map((c) => ({ ...c, is_available: c.status !== 'maintenance' }))
-    // Courts already reserved by the session being edited stay selectable.
-    return base.map((c) => (editingId && selectedCourtIds.includes(c.id) ? { ...c, is_available: true } : c))
-  })()
+  const courtChoices: OpenPlayAvailableCourt[] = availableCourts
+    ?? courts
+      .filter((c) => !formVenueId || !c.venue_id || c.venue_id === formVenueId)
+      .map((c) => ({ ...c, is_available: c.status !== 'maintenance' }))
 
   function toggleSkillLevel(opt: OpenPlaySkillLevelOption) {
     setSkillError(null)
@@ -836,7 +835,7 @@ export function OpenPlayManage({
                                 )
                               }
                             />
-                            <span>{court.name}{unavailable ? ' · booked' : ''}</span>
+                            <span>{court.name}{court.is_available ? '' : court.status === 'maintenance' ? ' · out of service' : ' · booked'}</span>
                           </label>
                         )
                       })}

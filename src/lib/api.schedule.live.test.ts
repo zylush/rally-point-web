@@ -143,6 +143,23 @@ describe('live desk schedule for one day', () => {
     expect(JSON.stringify(blocks)).not.toContain('SECRET-REF')
   })
 
+  it('shows an open play session on every court it reserves', async () => {
+    const time = localRangeISO(DAY, 18, 2)
+    const session = (id: string) => ({
+      id, club_id: live.clubId, venue_id: 'venue-1', court_id: 'court-a', court, title: id, capacity: 8, fee: 0, status: 'open', ...time,
+    })
+    live.tables.set('open_plays', [session('two-courts'), { ...session('ended'), status: 'completed' }])
+    live.tables.set('open_play_seat_counts', ['two-courts', 'ended'].map((id) => ({ open_play_id: id, club_id: live.clubId, seats_taken: 3 })))
+    live.tables.set('public_schedule', ['a', 'b'].map((letter) => ({
+      id: 'two-courts', club_id: live.clubId, venue_id: 'venue-1', kind: 'open_play',
+      court_id: `court-${letter}`, court_name: `Court ${letter.toUpperCase()}`, ...time,
+    })))
+    const blocks = await api.daySchedule(DAY, 'venue-1')
+    expect(blocks.map((block) => [block.id, block.court_id, block.court_name]).sort()).toEqual([
+      ['ended', 'court-a', 'Court A'], ['two-courts', 'court-a', 'Court A'], ['two-courts', 'court-b', 'Court B'],
+    ])
+  })
+
   it('reports a failed read instead of an emptier day', async () => {
     live.state.failTable = 'bookings'
     await expect(api.daySchedule(DAY)).rejects.toThrow('bookings failed')

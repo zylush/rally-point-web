@@ -2913,11 +2913,13 @@ export const api = {
       const sessions = await this.playingSessions(venueId)
       const bookings = await dayBookings(dateYmd, venueId)
       const roster = bookings.length ? await this.memberRoster().catch(() => [] as Member[]) : []
-      const open = await this.listOpenPlays(true, venueId)
-      const venues = await this.listVenues()
-      const venueNames = new Map(venues.map((venue) => [venue.id, venue.name]))
       const dayStart = localRangeISO(dateYmd, 0, 1).start_at
       const dayEnd = localRangeISO(dateYmd, 23, 1).end_at
+      const open = (await this.listOpenPlays(true, venueId))
+        .filter((op) => new Date(op.start_at) < new Date(dayEnd) && new Date(op.end_at) > new Date(dayStart))
+      const openPlayCourts = open.length ? await openPlayCourtsForDay(dateYmd, venueId) : new Map<string, OpenPlayCourtRow[]>()
+      const venues = await this.listVenues()
+      const venueNames = new Map(venues.map((venue) => [venue.id, venue.name]))
       const blocks: ScheduleBlock[] = []
       for (const s of sessions) {
         if (!(new Date(s.start_at) < new Date(dayEnd) && new Date(s.end_at) > new Date(dayStart))) continue
@@ -2953,21 +2955,23 @@ export const api = {
         })
       }
       for (const op of open) {
-        if (!(new Date(op.start_at) < new Date(dayEnd) && new Date(op.end_at) > new Date(dayStart))) continue
-        blocks.push({
-          id: op.id,
-          kind: 'open_play',
-          court_id: op.court_id,
-          venue_id: op.venue_id,
-          venue_name: op.venue_id ? venueNames.get(op.venue_id) : undefined,
-          court_name: op.court?.name ?? 'Open floor',
-          title: op.title,
-          subtitle: `${op.seats_taken ?? 0}/${op.capacity}`,
-          start_at: op.start_at,
-          end_at: op.end_at,
-          status: op.status,
-          amount: op.fee,
-        })
+        const reserved = openPlayCourts.get(op.id) ?? [{ court_id: op.court_id ?? null, court_name: op.court?.name ?? null }]
+        for (const court of reserved) {
+          blocks.push({
+            id: op.id,
+            kind: 'open_play',
+            court_id: court.court_id,
+            venue_id: op.venue_id,
+            venue_name: op.venue_id ? venueNames.get(op.venue_id) : undefined,
+            court_name: court.court_name ?? 'Open floor',
+            title: op.title,
+            subtitle: `${op.seats_taken ?? 0}/${op.capacity}`,
+            start_at: op.start_at,
+            end_at: op.end_at,
+            status: op.status,
+            amount: op.fee,
+          })
+        }
       }
       return blocks.sort((a, b) => +new Date(a.start_at) - +new Date(b.start_at))
     },
@@ -5185,6 +5189,30 @@ function normalizeOpenPlayRegistration(raw: OpenPlayRegistration): OpenPlayRegis
     platform_fee_php: Number(raw.platform_fee_php ?? 0),
     waitlist_position: raw.waitlist_position == null ? null : Number(raw.waitlist_position),
   }
+}
+
+interface OpenPlayCourtRow {
+  court_id: string | null
+  court_name: string | null
+}
+
+/** Every court each open play session reserves that day. open_plays itself names only the first one. */
+async function openPlayCourtsForDay(dateYmd: string, venueId?: string): Promise<Map<string, OpenPlayCourtRow[]>> {
+  let query = supabase!
+    .from('public_schedule')
+    .select('id, court_id, court_name')
+    .eq('club_id', requireActiveClubId())
+    .eq('kind', 'open_play')
+    .lt('start_at', localRangeISO(dateYmd, 24, 1).start_at)
+    .gt('end_at', localRangeISO(dateYmd, 0, 1).start_at)
+  if (venueId) query = query.eq('venue_id', venueId)
+  const { data, error } = await query
+  if (error) throw error
+  const courts = new Map<string, OpenPlayCourtRow[]>()
+  for (const row of (data ?? []) as (OpenPlayCourtRow & { id: string })[]) {
+    courts.set(row.id, [...(courts.get(row.id) ?? []), { court_id: row.court_id, court_name: row.court_name }])
+  }
+  return courts
 }
 
 function normalizeOpenPlaySession(raw: OpenPlaySession): OpenPlaySession {

@@ -15,9 +15,9 @@ export const OWNER_CALL_TIMES: { value: OwnerCallTime; label: string; hours: str
 
 /** A call can be asked for from today (Philippine time) to this many days ahead. */
 export const OWNER_CALL_MAX_DAYS_AHEAD = 60
-/** Requests from the same phone or email allowed in one day, and from everyone in one hour. */
+/** Requests from the same phone or email allowed in one day, and from everyone in one hour (a last-resort ceiling; the database also limits each visitor). */
 export const OWNER_CALL_DAILY_LIMIT = 3
-export const OWNER_CALL_HOURLY_LIMIT = 30
+export const OWNER_CALL_HOURLY_LIMIT = 300
 
 const PHONE = /^\+?[0-9 ()-]{7,24}$/
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/

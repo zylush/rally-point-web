@@ -301,9 +301,15 @@ begin
         || private.published_event_counts(ev.id)
         || jsonb_build_object(
           'club', jsonb_build_object('slug', ev.slug, 'name', ev.club_name, 'city', ev.city),
+          'categories', private.event_categories_json(ev.club_id, ev.id, false, true),
           'divisions', coalesce((
-            select jsonb_agg(private.tournament_summary_json(t.id) order by t.division_order asc, t.created_at asc)
+            select jsonb_agg(
+              private.tournament_summary_json(t.id)
+              order by coalesce(cat.sort_order, 9999) asc, t.division_order asc, t.created_at asc
+            )
             from public.club_tournaments t
+            left join public.club_tournament_categories cat
+              on cat.club_id = t.club_id and cat.event_id = t.event_id and cat.id = t.category_id
             where t.club_id = ev.club_id and t.event_id = ev.id and t.status <> 'cancelled' and t.is_published
           ), '[]'::jsonb)
         )
@@ -449,6 +455,8 @@ AS $function$
           'venue_id', (f.op).venue_id,
           'title', (f.op).title,
           'court_id', (f.op).court_id,
+          'court_ids', to_jsonb(private.open_play_court_ids((f.op).id)),
+          'courts', private.open_play_courts_json((f.op).id),
           'court', case
             when f.court_row_id is not null then jsonb_build_object('id', f.court_row_id, 'name', f.court_name)
             else null

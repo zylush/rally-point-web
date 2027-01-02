@@ -5,6 +5,7 @@ import type {
   CreateOpenPlaySeriesInput,
   CreateOpenPlaySeriesResult,
   EventEligibility,
+  OpenPlayAvailableCourt,
   OpenPlayRegistration,
   OpenPlayRosterVisibility,
   OpenPlaySession,
@@ -57,7 +58,7 @@ function normalizeSkillSelection(input: {
 }
 import { activeClubBySlug, activeClubId, clubRoleFor, isPlatformSuperadmin } from './access'
 import { tidyName } from './account'
-import { todayISO, uid } from './common'
+import { isSlotFree, todayISO, uid } from './common'
 import { nextMemberCode } from './member'
 import type { DemoDB } from './model'
 import { load, save } from './persistence'
@@ -71,6 +72,41 @@ const ACTIVE_OP_STATUSES = new Set<OpenPlayRegistration['status']>([
   'waitlisted',
   'offered',
 ])
+
+/** Court ids an open play session reserves (multi-court aware, falls back to the legacy single court). */
+function demoOpenPlayCourtIds(op: Pick<OpenPlaySession, 'court_id' | 'court_ids'>): string[] {
+  if (op.court_ids && op.court_ids.length > 0) return op.court_ids
+  return op.court_id ? [op.court_id] : []
+}
+
+function resolveRequestedCourtIds(input: Pick<SaveOpenPlayInput, 'court_id' | 'court_ids'>): string[] {
+  const raw = input.court_ids != null ? input.court_ids : (input.court_id ? [input.court_id] : [])
+  const out: string[] = []
+  for (const id of raw) if (id && !out.includes(id)) out.push(id)
+  return out
+}
+
+/** All-or-none check: every chosen court must belong to the venue, be in service, and be free. */
+function assertDemoCourtsFree(
+  db: DemoDB,
+  clubId: string,
+  venueId: string,
+  courtIds: string[],
+  startAt: string,
+  endAt: string,
+  ignoreOpenPlayId?: string,
+) {
+  for (const courtId of courtIds) {
+    const court = db.courts.find((c) => c.id === courtId && c.club_id === clubId)
+    if (!court) throw new Error('Court not found in this club')
+    if (court.status === 'maintenance') throw new Error(`${court.name} is out of service. Pick another court.`)
+    if (court.venue_id !== venueId) throw new Error(`${court.name} belongs to another location`)
+    if (!isSlotFree(db, { courtId, start_at: startAt, end_at: endAt, ignoreOpenPlayId })) {
+      throw new Error(`${court.name} is already reserved during that time. Pick another court or time.`)
+    }
+  }
+}
+
 
 function ensureOpRegs(db: DemoDB): OpenPlayRegistration[] {
   if (!db.openPlayRegistrations) db.openPlayRegistrations = []
@@ -468,6 +504,11 @@ function hydrateStaffOpenPlay(db: DemoDB, op: OpenPlaySession): OpenPlaySession 
     platform_fee_php: Number(op.platform_fee_php ?? 0),
     waitlist_offer_minutes: op.waitlist_offer_minutes ?? DEFAULT_WAITLIST_OFFER_MINUTES,
     court: op.court_id ? db.courts.find((c) => c.id === op.court_id) : undefined,
+    court_ids: demoOpenPlayCourtIds(op),
+    courts: demoOpenPlayCourtIds(op)
+      .map((id) => db.courts.find((c) => c.id === id))
+      .filter((c): c is Court => Boolean(c)),
+    manual_refund_count: ensureOpRegs(db).filter((r) => r.open_play_id === op.id && r.refund_status === 'manual_refund_required').length,
     signups,
     registrations: regs,
     seats_taken: occupied,
@@ -679,10 +720,11 @@ export const openPlayOperations = {
       throw new Error('Sign-up deadline must be before the session ends')
     }
     const normalizedSkill = normalizeSkillSelection(input)
-    const court = input.court_id
-      ? db.courts.find((c) => c.id === input.court_id && c.club_id === clubId)
+    const requestedCourtIds = resolveRequestedCourtIds(input)
+    const court = requestedCourtIds[0]
+      ? db.courts.find((c) => c.id === requestedCourtIds[0] && c.club_id === clubId)
       : undefined
-    if (input.court_id && !court) throw new Error('Court not found in this club')
+    if (requestedCourtIds[0] && !court) throw new Error('Court not found in this club')
     if (court?.status === 'maintenance') throw new Error('This court is out of service. Pick another court.')
     const venueId = input.venue_id ?? court?.venue_id ?? db.venues.find((v) => v.club_id === clubId && v.is_active)?.id
     if (!venueId) throw new Error('Active location not found in this club')
@@ -690,6 +732,8 @@ export const openPlayOperations = {
     if (input.id) {
       const existing = db.openPlays.find((x) => x.id === input.id && x.club_id === clubId)
       if (!existing) throw new Error('Open play session not found')
+      if (existing.status === 'cancelled') throw new Error('Only an upcoming session can be changed')
+      assertDemoCourtsFree(db, clubId, venueId, requestedCourtIds, input.start_at, input.end_at, existing.id)
       sweepOpenPlay(db, existing)
       const occupied = openPlayOccupiedCount(db, existing.id)
       if (input.capacity < occupied) {
@@ -697,7 +741,8 @@ export const openPlayOperations = {
       }
       existing.title = title
       existing.venue_id = venueId
-      existing.court_id = input.court_id ?? null
+      existing.court_id = requestedCourtIds[0] ?? null
+      existing.court_ids = requestedCourtIds
       existing.start_at = input.start_at
       existing.end_at = input.end_at
       existing.capacity = input.capacity
@@ -729,12 +774,15 @@ export const openPlayOperations = {
       return hydrateStaffOpenPlay(db, existing)
     }
 
+    assertDemoCourtsFree(db, clubId, venueId, requestedCourtIds, input.start_at, input.end_at)
+
     const op: OpenPlaySession = {
       id: uid('op'),
       club_id: clubId,
       venue_id: venueId,
       title,
-      court_id: input.court_id ?? null,
+      court_id: requestedCourtIds[0] ?? null,
+      court_ids: requestedCourtIds,
       start_at: input.start_at,
       end_at: input.end_at,
       capacity: input.capacity,
@@ -1419,18 +1467,29 @@ export const openPlayOperations = {
     const startMs = new Date(input.start_at).getTime()
     const endMs = new Date(input.end_at).getTime()
     const deadlineOffset = input.signup_deadline ? startMs - new Date(input.signup_deadline).getTime() : null
-    const venueId = input.venue_id ?? db.venues.find((v) => v.club_id === clubId && v.is_active)?.id
+    const seriesCourtIds = resolveRequestedCourtIds(input)
+    const venueId = input.venue_id
+      ?? (seriesCourtIds[0] ? db.courts.find((c) => c.id === seriesCourtIds[0] && c.club_id === clubId)?.venue_id : undefined)
+      ?? db.venues.find((v) => v.club_id === clubId && v.is_active)?.id
     const sessionIds: string[] = []
     for (let i = 0; i < weeks; i += 1) {
       const sMs = startMs + i * 7 * 86400000
       const eMs = endMs + i * 7 * 86400000
+      if (venueId && seriesCourtIds.length > 0) {
+        try {
+          assertDemoCourtsFree(db, clubId, venueId, seriesCourtIds, new Date(sMs).toISOString(), new Date(eMs).toISOString())
+        } catch (err) {
+          throw new Error(`Week ${i + 1}: ${err instanceof Error ? err.message : 'court conflict'}`)
+        }
+      }
       const op: OpenPlaySession = {
         id: uid('op'),
         club_id: clubId,
         venue_id: venueId,
         series_id: seriesId,
         title: input.title.trim(),
-        court_id: input.court_id ?? null,
+        court_id: seriesCourtIds[0] ?? null,
+        court_ids: seriesCourtIds,
         start_at: new Date(sMs).toISOString(),
         end_at: new Date(eMs).toISOString(),
         capacity: input.capacity,
@@ -1479,6 +1538,57 @@ export const openPlayOperations = {
     save(db)
     return { series_id: seriesId, cancelled_count: count }
   },
+  openPlayAvailableCourts(
+    clubId: string,
+    venueId: string,
+    startAt: string,
+    endAt: string,
+    excludeOpenPlayId?: string,
+  ): OpenPlayAvailableCourt[] {
+    const db = load()
+    const userId = db.sessionUserId
+    if (!userId) throw new Error('Please sign in')
+    if (!isPlatformSuperadmin(db, userId)) {
+      const role = clubRoleFor(db, userId, clubId)
+      if (role !== 'admin' && role !== 'staff') throw new Error('Staff or admin access required')
+    }
+    if (!venueId || !startAt || !endAt || new Date(endAt).getTime() <= new Date(startAt).getTime()) {
+      throw new Error('Choose a valid location and time range')
+    }
+    return db.courts
+      .filter((c) => c.club_id === clubId && c.venue_id === venueId)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      .map((c) => ({
+        ...c,
+        is_available: c.status !== 'maintenance'
+          && isSlotFree(db, { courtId: c.id, start_at: startAt, end_at: endAt, ignoreOpenPlayId: excludeOpenPlayId }),
+      }))
+  },
+
+  markOpenPlayRefunded(registrationId: string): OpenPlayRegistration {
+    const db = load()
+    const userId = db.sessionUserId
+    if (!userId) throw new Error('Please sign in')
+    const reg = ensureOpRegs(db).find((r) => r.id === registrationId)
+    if (!reg) throw new Error('Registration not found')
+    const isSuper = isPlatformSuperadmin(db, userId)
+    if (!isSuper && clubRoleFor(db, userId, reg.club_id) !== 'admin') {
+      throw new Error('Club admin access required')
+    }
+    if (reg.refund_status !== 'manual_refund_required') {
+      throw new Error('This registration is not flagged for a manual refund')
+    }
+    reg.refund_status = 'refunded'
+    reg.refunded_at = todayISO()
+    reg.updated_at = todayISO()
+    if (isSuper) {
+      audit(db, userId, 'open_play.refund_marked', reg.club_id, { registration_id: reg.id, open_play_id: reg.open_play_id })
+    }
+    save(db)
+    return { ...reg }
+  },
+
   cancelOpenPlay(openPlayId: string, clubIdOverride?: string): { id: string; status: 'cancelled' } {
     const db = load()
     const userId = db.sessionUserId
@@ -1498,14 +1608,27 @@ export const openPlayOperations = {
     }
     op.status = 'cancelled'
     op.is_published = false
+    op.cancelled_at = todayISO()
     const notifiedUsers = new Set<string>()
     for (const r of ensureOpRegs(db)) {
       if (r.open_play_id !== op.id || r.club_id !== op.club_id) continue
       if (['confirmed', 'awaiting_confirmation', 'holding', 'offered', 'waitlisted'].includes(r.status)) {
         const member = r.member_id ? db.members.find((m) => m.club_id === op.club_id && m.id === r.member_id) : undefined
+        const paid = (r.status === 'awaiting_confirmation' || r.status === 'confirmed')
+          && Boolean(r.payment_submitted_at || r.payment_reference)
+          && Number(r.fee_amount ?? 0) + Number(r.platform_fee_php ?? 0) > 0
+        if (paid && r.refund_status !== 'refunded') {
+          r.refund_status = 'manual_refund_required'
+          r.refund_flagged_at = todayISO()
+        }
         if (member?.user_id && !notifiedUsers.has(member.user_id)) {
           notifiedUsers.add(member.user_id)
-          notifyMember(db, op.club_id, op.venue_id, member.id, 'Open play cancelled', `${op.title} has been cancelled by the club.`)
+          notifyMember(
+            db, op.club_id, op.venue_id, member.id, 'Open play cancelled',
+            paid
+              ? `${op.title} has been cancelled by the club. Your payment is flagged for a manual refund.`
+              : `${op.title} has been cancelled by the club.`,
+          )
         }
       }
       if (r.status === 'holding' || r.status === 'offered' || r.status === 'waitlisted') {

@@ -205,7 +205,9 @@ describe('OpenPlayManage role boundaries and share-link form', () => {
     expect(screen.getByLabelText('Who may join')).toHaveValue('everyone')
     expect(screen.getByLabelText('Waitlist offer time')).toHaveValue('120')
 
-    await user.selectOptions(screen.getByLabelText('Court'), 'court-b')
+    // Multi-court picker: untick the default Court A, tick Court B.
+    await user.click(screen.getByRole('checkbox', { name: 'Court B' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Court A' }))
     await user.selectOptions(screen.getByLabelText('Start time (PH)'), '7:00 AM')
     await user.selectOptions(screen.getByLabelText('Duration'), '3 hours')
     await user.selectOptions(screen.getByLabelText('Who may join'), 'members_only')
@@ -215,6 +217,7 @@ describe('OpenPlayManage role boundaries and share-link form', () => {
     await waitFor(() => expect(api.listCourts).toHaveBeenCalledTimes(2))
     expect(api.saveOpenPlay).toHaveBeenCalledWith(expect.objectContaining({
       court_id: 'court-b',
+      court_ids: ['court-b'],
       start_at: '2026-12-19T23:00:00.000Z',
       end_at: '2026-12-20T02:00:00.000Z',
       fee: 250,
@@ -226,7 +229,8 @@ describe('OpenPlayManage role boundaries and share-link form', () => {
     }), 'rally-point-gensan')
 
     await user.click(screen.getByRole('button', { name: /New session/i }))
-    expect(screen.getByLabelText('Court')).toHaveValue('court-b')
+    expect(screen.getByRole('checkbox', { name: 'Court B' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Court A' })).not.toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('button', { name: 'Publish session' })).not.toBeInTheDocument()
   })

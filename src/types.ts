@@ -1144,6 +1144,8 @@ export interface DashboardStats {
 
 
 export type EventEligibility = 'everyone' | 'members_only'
+export type OpenPlayRefundStatus = 'none' | 'manual_refund_required' | 'refunded'
+
 export type OpenPlayRegistrationStatus =
   | 'holding'
   | 'awaiting_confirmation'
@@ -1206,6 +1208,9 @@ export interface OpenPlayRegistration {
   decision_reason?: string | null
   transaction_id?: string | null
   waitlist_position?: number | null
+  refund_status?: OpenPlayRefundStatus
+  refund_flagged_at?: string | null
+  refunded_at?: string | null
   created_at: string
   updated_at?: string
 }
@@ -1217,6 +1222,9 @@ export interface OpenPlaySession {
   venue_id?: string
   title: string
   court_id?: string | null
+  /** Every court reserved for this session (multi-court open play). court_id is the first one. */
+  court_ids?: string[]
+  courts?: Court[]
   start_at: string
   end_at: string
   capacity: number
@@ -1249,6 +1257,15 @@ export interface OpenPlaySession {
   checked_in_count?: number
   walk_in_count?: number
   can_confirm_payments?: boolean
+  /** Paid registrations flagged for a manual refund after the session was cancelled. */
+  manual_refund_count?: number
+  cancelled_at?: string | null
+  cancel_reason?: string | null
+}
+
+/** A venue court with whether it is free for a proposed open play time range. */
+export interface OpenPlayAvailableCourt extends Court {
+  is_available: boolean
 }
 
 export interface AddOpenPlayWalkInInput {
@@ -1528,6 +1545,8 @@ export interface SaveOpenPlayInput {
   club_id?: string
   venue_id?: string | null
   court_id?: string | null
+  /** Multi-court selection. When present it wins over court_id; an empty array means open floor. */
+  court_ids?: string[] | null
   title: string
   start_at: string
   end_at: string

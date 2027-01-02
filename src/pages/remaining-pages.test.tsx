@@ -131,7 +131,7 @@ const member: Member = {
   membership_type: 'premium',
   status: 'active',
   join_date: '2026-01-01',
-  expiry_date: '2026-12-31',
+  expiry_date: '2099-12-31',
   notes: null,
   qr_token: 'QR_MIA',
   created_at: '2026-01-01T00:00:00.000Z',

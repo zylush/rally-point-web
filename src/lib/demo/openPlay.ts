@@ -108,6 +108,18 @@ function assertDemoCourtsFree(
 }
 
 
+/** Flags a cancelled session's paid registration for a manual refund. Cash walk-ins are settled at the door. */
+function flagDemoRefund(reg: OpenPlayRegistration): boolean {
+  const paid = (reg.status === 'awaiting_confirmation' || reg.status === 'confirmed')
+    && Boolean(reg.payment_submitted_at || reg.payment_reference || (reg.transaction_id && !reg.is_walk_in))
+    && Number(reg.fee_amount ?? 0) + Number(reg.platform_fee_php ?? 0) > 0
+  if (paid && (reg.refund_status ?? 'none') === 'none') {
+    reg.refund_status = 'manual_refund_required'
+    reg.refund_flagged_at = todayISO()
+  }
+  return paid
+}
+
 function ensureOpRegs(db: DemoDB): OpenPlayRegistration[] {
   if (!db.openPlayRegistrations) db.openPlayRegistrations = []
   return db.openPlayRegistrations
@@ -1051,6 +1063,10 @@ export const openPlayOperations = {
       }
       reg.status = 'rejected'
       reg.decision_reason = cleanReason
+      if (reg.refund_status === 'manual_refund_required') {
+        reg.refund_status = 'none'
+        reg.refund_flagged_at = null
+      }
       reg.hold_expires_at = null
       reg.offer_expires_at = null
       reg.waitlist_position = null
@@ -1531,6 +1547,14 @@ export const openPlayOperations = {
         && new Date(op.start_at).getTime() >= cutoff
       ) {
         op.status = 'cancelled'
+        op.cancelled_at = todayISO()
+        for (const reg of ensureOpRegs(db)) {
+          if (reg.open_play_id !== op.id || reg.club_id !== op.club_id || !flagDemoRefund(reg)) continue
+          notifyMember(
+            db, op.club_id ?? clubId, op.venue_id, reg.member_id ?? '', 'Manual refund for cancelled open play',
+            `${op.title} was cancelled. Your payment is flagged for a manual refund from the club.`,
+          )
+        }
         count += 1
       }
     }
@@ -1613,13 +1637,7 @@ export const openPlayOperations = {
       if (r.open_play_id !== op.id || r.club_id !== op.club_id) continue
       if (['confirmed', 'awaiting_confirmation', 'holding', 'offered', 'waitlisted'].includes(r.status)) {
         const member = r.member_id ? db.members.find((m) => m.club_id === op.club_id && m.id === r.member_id) : undefined
-        const paid = (r.status === 'awaiting_confirmation' || r.status === 'confirmed')
-          && Boolean(r.payment_submitted_at || r.payment_reference)
-          && Number(r.fee_amount ?? 0) + Number(r.platform_fee_php ?? 0) > 0
-        if (paid && r.refund_status !== 'refunded') {
-          r.refund_status = 'manual_refund_required'
-          r.refund_flagged_at = todayISO()
-        }
+        const paid = flagDemoRefund(r)
         if (member?.user_id && !notifiedUsers.has(member.user_id)) {
           notifiedUsers.add(member.user_id)
           notifyMember(

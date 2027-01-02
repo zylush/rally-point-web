@@ -25,6 +25,7 @@ import { LoadingBlock } from '../components/Shell'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import { directionsUrl, placeLine } from '../lib/maps'
+import { formatOpenPlayCourts, openPlayCourtIds } from '../lib/openPlay'
 import { memberPhotoUrl } from '../lib/photos'
 import { openPlayShareUrl } from '../lib/shareLink'
 import LoginPage from './LoginPage'
@@ -315,7 +316,7 @@ export function PublicOpenPlayPage() {
             <p className="text-subtitle font-bold text-ink">{fmtDateTimeRange(session.start_at, session.end_at)} (PH)</p>
             <p className="text-body text-ink">
               {venue?.name ?? club.name}
-              {session.court?.name ? ` · ${session.court.name}` : ''}
+              {openPlayCourtIds(session).length > 0 ? ` · ${formatOpenPlayCourts(session)}` : ''}
             </p>
             {venueAddress ? (
               <p className="flex items-start gap-1.5 text-body text-muted">

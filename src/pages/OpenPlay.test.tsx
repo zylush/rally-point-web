@@ -256,6 +256,25 @@ describe('OpenPlayManage role boundaries and share-link form', () => {
     }
   })
 
+  it('drops the courts of the previous location when the location changes', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.listVenues).mockResolvedValue([
+      { id: 'venue-1', name: 'Main Hall', is_active: true }, { id: 'venue-2', name: 'Annex', is_active: true },
+    ] as Awaited<ReturnType<typeof api.listVenues>>)
+    vi.mocked(api.listCourts).mockImplementation(async (venueId) => venueId === 'venue-2'
+      ? [{ id: 'court-z', venue_id: 'venue-2', name: 'Court Z', status: 'available', hourly_rate: 500 }]
+      : [{ id: 'court-a', venue_id: 'venue-1', name: 'Court A', status: 'available', hourly_rate: 500 }])
+    render(<MemoryRouter><OpenPlayManage role="admin" /></MemoryRouter>)
+    await user.click(await screen.findByRole('button', { name: /New session/i }))
+    expect(await screen.findByRole('checkbox', { name: 'Court A' })).toBeChecked()
+
+    await user.selectOptions(screen.getByLabelText('Venue'), 'venue-2')
+    expect(await screen.findByRole('checkbox', { name: 'Court Z' })).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Publish session' }))
+    await waitFor(() => expect(api.saveOpenPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ court_ids: ['court-z'], venue_id: 'venue-2' }), 'rally-point-gensan'))
+  })
+
   it('keeps the creation form open and shows the failure when publishing fails', async () => {
     const user = userEvent.setup()
     vi.mocked(api.saveOpenPlay).mockRejectedValue(new Error('Court unavailable'))

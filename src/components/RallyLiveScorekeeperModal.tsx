@@ -2,9 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Play, RotateCcw, Undo2, X } from 'lucide-react'
 import { api } from '../lib/api'
+import {
+  evaluateRallyScore,
+  formatRallyRuleSummary,
+  isRallyGameWon,
+  resolveMatchRules,
+} from '../lib/rallyRules'
 import { useModalDialog } from '../lib/useModalDialog'
 import type {
-  LiveScoringMode,
   MatchSide,
   RallyLivePointAction,
   RallyMatch,
@@ -15,11 +20,6 @@ import { formatPickleballScoreCall } from '../types'
 
 function teamLabel(ids: string[], map: Map<string, RallyPlayer>): string {
   return ids.map((id) => map.get(id)?.display_name ?? 'Player').join(' / ')
-}
-
-function isSetWon(a: number, b: number, target: number, winByTwo: boolean): boolean {
-  if (Math.max(a, b) < target) return false
-  return winByTwo ? Math.abs(a - b) >= 2 : a !== b
 }
 
 function serverOrdinal(serverNum: number): string {
@@ -45,12 +45,11 @@ export function RallyLiveScorekeeperModal({
   onSnapshotChange: (next: RallySnapshot) => void
   onToast: (message: string) => void
 }) {
-  const [scoringMode, setScoringMode] = useState<LiveScoringMode>('side_out')
-  const [winByTwo, setWinByTwo] = useState(true)
   const [firstServe, setFirstServe] = useState<MatchSide>('a')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [confirmEarlyMessage, setConfirmEarlyMessage] = useState<string | null>(null)
 
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -58,12 +57,11 @@ export function RallyLiveScorekeeperModal({
 
   useEffect(() => {
     if (!open || !matchId) return
-    setScoringMode(match?.live_scoring_mode ?? 'side_out')
-    setWinByTwo(match?.live_win_by_two ?? true)
     setFirstServe(match?.live_serving_side ?? 'a')
     setBusy(null)
     setError(null)
     setConfirmReset(false)
+    setConfirmEarlyMessage(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, matchId])
 
@@ -82,16 +80,20 @@ export function RallyLiveScorekeeperModal({
   const teamALabel = teamLabel(match.team_a_player_ids, playerMap)
   const teamBLabel = teamLabel(match.team_b_player_ids, playerMap)
   const started = Boolean(match.live_started_at)
-  const mode: LiveScoringMode = match.live_scoring_mode ?? 'side_out'
-  const useWinByTwo = match.live_win_by_two ?? true
+  const rules = resolveMatchRules(match, { team_size: teamSize, scoring_target: targetPoints })
+  const mode = rules.scoringMode
+  const useWinByTwo = rules.winByTwo
+  const effectiveTarget = rules.targetPoints
+  const effectiveTeamSize = rules.teamSize
+  const ruleSummary = formatRallyRuleSummary(rules)
   const scoreA = Number(match.live_score_a ?? 0)
   const scoreB = Number(match.live_score_b ?? 0)
   const servingSide: MatchSide = match.live_serving_side ?? 'a'
-  const serverNum: 1 | 2 = (match.live_server_number ?? (mode === 'side_out' && teamSize === 2 ? 2 : 1)) as 1 | 2
+  const serverNum: 1 | 2 = (match.live_server_number ?? (mode === 'side_out' && effectiveTeamSize === 2 ? 2 : 1)) as 1 | 2
   const historyCount = Number(match.live_history_count ?? 0)
-  const showServerNum = mode === 'side_out' && teamSize === 2
+  const showServerNum = mode === 'side_out' && effectiveTeamSize === 2
   const scoreCall = formatPickleballScoreCall(scoreA, scoreB, servingSide, serverNum, showServerNum)
-  const thresholdReached = started && isSetWon(scoreA, scoreB, targetPoints, useWinByTwo)
+  const thresholdReached = started && isRallyGameWon(scoreA, scoreB, effectiveTarget, useWinByTwo)
 
   async function runAction(key: string, fn: () => Promise<RallySnapshot>, fallback: string, toastMsg?: string) {
     if (busy) return
@@ -113,8 +115,6 @@ export function RallyLiveScorekeeperModal({
     await runAction(
       'start',
       () => api.startRallyLiveScoring(match.id, {
-        scoring_mode: scoringMode,
-        win_by_two: winByTwo,
         serving_side: firstServe,
       }),
       'Could not start live scoring.',
@@ -125,6 +125,7 @@ export function RallyLiveScorekeeperModal({
   async function handlePoint(action: RallyLivePointAction) {
     if (!match || thresholdReached) return
     setConfirmReset(false)
+    setConfirmEarlyMessage(null)
     await runAction(
       `point-${action}`,
       () => api.recordRallyLivePoint(match.id, action),
@@ -135,23 +136,37 @@ export function RallyLiveScorekeeperModal({
   async function handleUndo() {
     if (!match) return
     setConfirmReset(false)
+    setConfirmEarlyMessage(null)
     await runAction('undo', () => api.undoRallyLivePoint(match.id), 'Could not undo last point.')
   }
 
   async function handleReset() {
     if (!match) return
+    setConfirmEarlyMessage(null)
     await runAction('reset', () => api.resetRallyLiveScore(match.id), 'Could not reset score.', 'Live score reset.')
     setConfirmReset(false)
   }
 
-  async function handleFinalize() {
+  async function handleFinalize(forceEndedEarly = false) {
     if (!match || busy) return
+    const check = evaluateRallyScore(scoreA, scoreB, effectiveTarget, useWinByTwo)
+    if (check.status === 'invalid' || check.status === 'tie') {
+      setError(check.message ?? 'Games cannot end in a tie.')
+      return
+    }
+    if ((check.status === 'below_target' || check.status === 'needs_margin') && !forceEndedEarly) {
+      setError(null)
+      setConfirmReset(false)
+      setConfirmEarlyMessage(check.message ?? 'This game has not reached its winning condition yet. Save as Ended early?')
+      return
+    }
     setBusy('finish')
     setError(null)
     try {
-      const next = await api.finalizeRallyLiveMatch(match.id)
+      const next = await api.finalizeRallyLiveMatch(match.id, forceEndedEarly)
       onSnapshotChange(next)
-      onToast('Game saved and standings updated.')
+      setConfirmEarlyMessage(null)
+      onToast(forceEndedEarly ? 'Game saved as Ended early and standings updated.' : 'Game saved and standings updated.')
       onClose()
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : 'Could not finish game.')
@@ -225,39 +240,17 @@ export function RallyLiveScorekeeperModal({
                 <p className="text-subtitle font-bold text-ink">{teamBLabel}</p>
               </div>
 
-              <div className="space-y-2">
-                <p id="rally-live-mode-label" className="label">Scoring style</p>
-                <div className="segmented" role="group" aria-labelledby="rally-live-mode-label">
-                  <button
-                    type="button"
-                    aria-pressed={scoringMode === 'side_out'}
-                    onClick={() => setScoringMode('side_out')}
-                  >
-                    Side-out (official)
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={scoringMode === 'rally'}
-                    onClick={() => setScoringMode('rally')}
-                  >
-                    Rally scoring
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="pill bg-slate-100 text-ink font-semibold">{ruleSummary}</span>
+                <span className="pill bg-slate-100 text-ink font-semibold">
+                  {effectiveTeamSize === 2 ? 'Doubles' : 'Singles'}
+                </span>
               </div>
 
               <p className="text-body text-muted">
-                Game to {targetPoints} points.{teamSize === 2 && scoringMode === 'side_out' ? ' Doubles starts on server 2 (0–0–2).' : ''}
+                These rules were set for this session.
+                {effectiveTeamSize === 2 && mode === 'side_out' ? ' Doubles starts on server 2 (0–0–2).' : ''}
               </p>
-
-              <label className="flex min-h-12 cursor-pointer items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={winByTwo}
-                  onChange={(e) => setWinByTwo(e.target.checked)}
-                  className="h-5 w-5 rounded border-field accent-brand-700"
-                />
-                <span className="text-subtitle font-medium text-ink">Win by 2 points</span>
-              </label>
 
               <div className="space-y-2">
                 <p id="rally-live-serve-label" className="label">First server</p>
@@ -297,8 +290,7 @@ export function RallyLiveScorekeeperModal({
                   Call: {scoreCall}
                 </span>
                 <span className="pill bg-slate-100 text-ink font-semibold">
-                  {mode === 'side_out' ? `Side-out to ${targetPoints}` : `Rally to ${targetPoints}`}
-                  {useWinByTwo ? ' · Win by 2' : ''}
+                  {ruleSummary}
                 </span>
                 {showServerNum ? (
                   <span className="text-caption font-semibold text-muted">
@@ -385,7 +377,29 @@ export function RallyLiveScorekeeperModal({
                 </button>
               </div>
 
-              {confirmReset ? (
+              {confirmEarlyMessage ? (
+                <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                  <p className="text-body font-semibold text-amber-950">{confirmEarlyMessage}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => void handleFinalize(true)}
+                      className="btn-primary min-h-12 flex-1"
+                    >
+                      Save as Ended early
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => setConfirmEarlyMessage(null)}
+                      className="btn-secondary min-h-12 flex-1"
+                    >
+                      Keep playing
+                    </button>
+                  </div>
+                </div>
+              ) : confirmReset ? (
                 <div className="rounded-xl border border-line bg-slate-50 p-3 space-y-2">
                   <p className="text-body font-semibold text-ink">Reset this live score back to 0–0?</p>
                   <div className="flex flex-wrap gap-2">

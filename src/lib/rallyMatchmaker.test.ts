@@ -135,4 +135,56 @@ describe('rallyMatchmaker', () => {
     })
     expect(rotated[0].team_a_player_ids).not.toEqual(['p1', 'p2'])
   })
+
+  it('generates matches across virtual courts (empty id) for both Random Rotation and King of the Court', () => {
+    const virtualCourts: RallyCourtOption[] = [
+      { id: '', name: 'Court 1', status: 'available' },
+      { id: '', name: 'Court 2', status: 'available' },
+    ]
+    const players = [
+      makePlayer('p1', 'A'),
+      makePlayer('p2', 'B'),
+      makePlayer('p3', 'C'),
+      makePlayer('p4', 'D'),
+      makePlayer('p5', 'E'),
+      makePlayer('p6', 'F'),
+      makePlayer('p7', 'G'),
+      makePlayer('p8', 'H'),
+    ]
+
+    const randomDrafts = generateNextRallyMatches({
+      mode: 'fair_rotation',
+      teamSize: 2,
+      courts: virtualCourts,
+      players,
+      matches: [],
+    })
+    expect(randomDrafts.map((d) => d.court_name)).toEqual(['Court 1', 'Court 2'])
+    expect(randomDrafts.every((d) => d.court_id === '')).toBe(true)
+
+    const running: RallyMatch[] = [
+      {
+        id: 'm1',
+        rally_session_id: 'rs-1',
+        round_number: 1,
+        court_id: null,
+        court_name: 'Court 1',
+        status: 'playing',
+        team_a_player_ids: ['p1', 'p2'],
+        team_b_player_ids: ['p3', 'p4'],
+        started_at: '2026-12-23T01:00:00Z',
+      },
+    ]
+    const kotcDrafts = generateNextRallyMatches({
+      mode: 'king_of_the_court',
+      teamSize: 2,
+      courts: virtualCourts,
+      players,
+      matches: running,
+      kotcStreakCap: 3,
+    })
+    expect(kotcDrafts).toHaveLength(1)
+    expect(kotcDrafts[0].court_name).toBe('Court 2')
+    expect(kotcDrafts[0].court_id).toBe('')
+  })
 })

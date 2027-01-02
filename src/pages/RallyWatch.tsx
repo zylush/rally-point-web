@@ -11,6 +11,7 @@ import { LoadingBlock } from '../components/Shell'
 import { StandingsTable } from '../components/StandingsTable'
 import { api } from '../lib/api'
 import { useClubLiveRefresh } from '../lib/livePulse'
+import { formatRallyRuleSummary, resolveMatchRules } from '../lib/rallyRules'
 import type { RallyPlayer, RallySnapshot } from '../types'
 
 function teamLabel(ids: string[], map: Map<string, RallyPlayer>): string {
@@ -162,8 +163,8 @@ export function RallyWatchPage() {
 
   if (isWall && snap?.session) {
     const wallMatches: BigScreenCourtMatch[] = playing.map((m) => {
-      const liveMode = m.live_scoring_mode ?? 'side_out'
-      const showServerNum = liveMode === 'side_out' && snap.session!.team_size === 2
+      const rules = resolveMatchRules(m, snap.session)
+      const showServerNum = rules.scoringMode === 'side_out' && rules.teamSize === 2
       const teamAPlayers = m.team_a_player_ids
         .map((id) => playerMap.get(id))
         .filter((p): p is RallyPlayer => Boolean(p))
@@ -177,9 +178,7 @@ export function RallyWatchPage() {
         courtName: m.court_name,
         locationLabel: locationForMatch(m.court_id),
         roundLabel: `Round ${m.round_number}`,
-        ruleLabel: m.live_started_at
-          ? (liveMode === 'side_out' ? `Side-out to ${snap.session!.scoring_target}` : `Rally to ${snap.session!.scoring_target}`)
-          : null,
+        ruleLabel: formatRallyRuleSummary(rules),
         liveActive: Boolean(m.live_started_at),
         teamAName: teamLabel(m.team_a_player_ids, playerMap),
         teamBName: teamLabel(m.team_b_player_ids, playerMap),
@@ -327,8 +326,8 @@ export function RallyWatchPage() {
               <div className="grid gap-3 md:grid-cols-2">
                 {playing.map((m) => {
                   const liveActive = Boolean(m.live_started_at)
-                  const liveMode = m.live_scoring_mode ?? 'side_out'
-                  const showServerNum = liveMode === 'side_out' && snap.session!.team_size === 2
+                  const rules = resolveMatchRules(m, snap.session)
+                  const showServerNum = rules.scoringMode === 'side_out' && rules.teamSize === 2
                   const serveSide = m.live_serving_side ?? 'a'
                   const serverNum = m.live_server_number ?? 2
                   const renderServerBadge = (side: 'a' | 'b') => {
@@ -360,11 +359,9 @@ export function RallyWatchPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="pill pill-ok">{m.court_name}</span>
-                          {liveActive ? (
-                            <span className={`pill font-semibold ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-ink'}`}>
-                              {liveMode === 'side_out' ? `Side-out to ${snap.session!.scoring_target}` : `Rally to ${snap.session!.scoring_target}`}
-                            </span>
-                          ) : null}
+                          <span className={`pill font-semibold ${dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-ink'}`}>
+                            {formatRallyRuleSummary(rules)}
+                          </span>
                         </div>
                         <span className={`text-body ${dark ? 'text-slate-300' : 'text-muted'}`}>Round {m.round_number}</span>
                       </div>

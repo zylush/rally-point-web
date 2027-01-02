@@ -58,7 +58,11 @@ import type {
   OpenPlayAvailableCourt,
   OpenPlaySession,
   PendingEventPayment,
+  PlayerPaymentMethod,
+  PlayerPaymentMethodInput,
   PlayerStatsSnapshot,
+  HostBookableVenueOption,
+  SavePlayerHostedOpenPlayInput,
   Profile,
   PublicOpenPlayDetail,
   PublicOpenPlayFilter,
@@ -2867,10 +2871,20 @@ export const api = {
       return snap
     },
 
-    async publicRallyWatch(clubSlug: string, openPlayId: string): Promise<RallySnapshot | null> {
+    async publicRallyWatch(clubSlug: string | null | undefined, openPlayId: string): Promise<RallySnapshot | null> {
       if (isDemoMode) {
         const raw = demoStore.publicRallyWatch(clubSlug, openPlayId)
         return raw ? normalizeRallySnapshot(raw) : null
+      }
+      if (!clubSlug) {
+        const { data, error } = await supabase!.rpc('public_rally_watch_by_id', {
+          p_open_play_id: openPlayId,
+        })
+        if (error) {
+          if (isMissingFunction(error)) return null
+          throw error
+        }
+        return data ? normalizeRallySnapshot(data as RallySnapshot) : null
       }
       const { data, error } = await supabase!.rpc('get_public_rally_watch', {
         p_club_slug: clubSlug,
@@ -2881,6 +2895,173 @@ export const api = {
         throw error
       }
       return data ? normalizeRallySnapshot(data as RallySnapshot) : null
+    },
+
+    async listMyPlayerPaymentMethods(): Promise<PlayerPaymentMethod[]> {
+      if (isDemoMode) return demoStore.listMyPlayerPaymentMethods()
+      const { data, error } = await supabase!.rpc('list_my_player_payment_methods')
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return (data ?? []) as PlayerPaymentMethod[]
+    },
+
+    async saveMyPlayerPaymentMethod(input: PlayerPaymentMethodInput): Promise<PlayerPaymentMethod> {
+      if (isDemoMode) return demoStore.saveMyPlayerPaymentMethod(input)
+      const { data, error } = await supabase!.rpc('save_my_player_payment_method', { p_input: input })
+      if (error) throw error
+      return data as PlayerPaymentMethod
+    },
+
+    async deleteMyPlayerPaymentMethod(methodId: string): Promise<void> {
+      if (isDemoMode) {
+        demoStore.deleteMyPlayerPaymentMethod(methodId)
+        return
+      }
+      const { error } = await supabase!.rpc('delete_my_player_payment_method', { p_method_id: methodId })
+      if (error) throw error
+    },
+
+    async listMyHostBookableVenues(
+      dateYmd: string,
+      startAt?: string | null,
+      endAt?: string | null,
+    ): Promise<HostBookableVenueOption[]> {
+      if (isDemoMode) return demoStore.listMyHostBookableVenues(dateYmd, startAt, endAt)
+      const { data, error } = await supabase!.rpc('list_my_host_bookable_venues', {
+        p_date: dateYmd,
+        p_start_at: startAt ?? null,
+        p_end_at: endAt ?? null,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return (data ?? []) as HostBookableVenueOption[]
+    },
+
+    async listClubHostedVenueRequests(venueId?: string, clubId?: string): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.listClubHostedVenueRequests(venueId, clubId).map(normalizeOpenPlaySession)
+      const { data, error } = await supabase!.rpc('club_list_hosted_venue_requests', {
+        p_venue_id: venueId ?? null,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async decideClubHostedVenueRequest(
+      openPlayId: string,
+      decision: 'approve' | 'decline',
+      reason?: string | null,
+      applyToSeries = false,
+      clubSlug?: string,
+    ): Promise<OpenPlaySession> {
+      if (isDemoMode) {
+        const res = demoStore.decideClubHostedVenueRequest(openPlayId, decision, reason, applyToSeries)
+        emitClubLiveUpdate([getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+        return normalizeOpenPlaySession(res)
+      }
+      const { data, error } = await supabase!.rpc('club_decide_hosted_venue_request', {
+        p_open_play_id: openPlayId,
+        p_decision: decision,
+        p_reason: reason ?? null,
+        p_apply_to_series: applyToSeries,
+      })
+      if (error) throw error
+      emitClubLiveUpdate([getActiveClubId(), getPlatformScopeClubId(), clubSlug])
+      return normalizeOpenPlaySession(data as OpenPlaySession)
+    },
+
+    async savePlayerHostedOpenPlay(input: SavePlayerHostedOpenPlayInput): Promise<OpenPlaySession> {
+      if (isDemoMode) return normalizeOpenPlaySession(demoStore.savePlayerHostedOpenPlay(input))
+      const { data, error } = await supabase!.rpc('save_player_hosted_open_play', { p_input: input })
+      if (error) throw error
+      return normalizeOpenPlaySession(data as OpenPlaySession)
+    },
+
+    async listMyHostedOpenPlays(): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.listMyHostedOpenPlays().map(normalizeOpenPlaySession)
+      const { data, error } = await supabase!.rpc('list_my_hosted_open_plays')
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async playerHostedOpenPlayDetail(openPlayId: string): Promise<PublicOpenPlayDetail | null> {
+      if (isDemoMode) {
+        const raw = demoStore.playerHostedOpenPlayDetail(openPlayId)
+        return raw ? normalizePublicOpenPlayDetail(raw) : null
+      }
+      const { data, error } = await supabase!.rpc('player_hosted_open_play_detail', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) {
+        if (isMissingFunction(error)) return null
+        throw error
+      }
+      return data ? normalizePublicOpenPlayDetail(data as PublicOpenPlayDetail) : null
+    },
+
+    async joinPlayerHostedOpenPlay(openPlayId: string): Promise<{ registration: OpenPlayRegistration; detail: PublicOpenPlayDetail }> {
+      if (isDemoMode) {
+        const res = demoStore.joinPlayerHostedOpenPlay(openPlayId)
+        return {
+          registration: normalizeOpenPlayRegistration(res.registration),
+          detail: normalizePublicOpenPlayDetail(res.detail),
+        }
+      }
+      const { data, error } = await supabase!.rpc('join_player_hosted_open_play', {
+        p_open_play_id: openPlayId,
+      })
+      if (error) throw error
+      const detail = await this.playerHostedOpenPlayDetail(openPlayId)
+      if (!detail) throw new Error('Could not reload hosted Open Play session.')
+      return {
+        registration: normalizeOpenPlayRegistration(data as OpenPlayRegistration),
+        detail,
+      }
+    },
+
+    async setPlayerHostedOpenPlayManagerByEmail(
+      openPlayId: string,
+      email: string,
+      canConfirmPayments = false,
+    ): Promise<OpenPlayManager[]> {
+      if (isDemoMode) return demoStore.setPlayerHostedOpenPlayManagerByEmail(openPlayId, email, canConfirmPayments)
+      const { data, error } = await supabase!.rpc('set_player_hosted_open_play_manager_by_email', {
+        p_open_play_id: openPlayId,
+        p_email: email,
+        p_can_confirm_payments: canConfirmPayments,
+      })
+      if (error) throw error
+      return (data ?? []) as OpenPlayManager[]
+    },
+
+    async platformListPlayerHostedOpenPlays(): Promise<OpenPlaySession[]> {
+      if (isDemoMode) return demoStore.platformListPlayerHostedOpenPlays().map(normalizeOpenPlaySession)
+      const { data, error } = await supabase!.rpc('platform_list_player_hosted_open_plays')
+      if (error) {
+        if (isMissingFunction(error)) return []
+        throw error
+      }
+      return ((data ?? []) as OpenPlaySession[]).map(normalizeOpenPlaySession)
+    },
+
+    async platformSetOpenPlayHidden(openPlayId: string, hidden: boolean, reason?: string | null): Promise<OpenPlaySession> {
+      if (isDemoMode) return normalizeOpenPlaySession(demoStore.platformSetOpenPlayHidden(openPlayId, hidden, reason))
+      const { data, error } = await supabase!.rpc('platform_set_open_play_hidden', {
+        p_open_play_id: openPlayId,
+        p_hidden: hidden,
+        p_reason: reason ?? null,
+      })
+      if (error) throw error
+      return normalizeOpenPlaySession(data as OpenPlaySession)
     },
 
     async platformTournamentRoster(clubId: string): Promise<Member[]> {
@@ -5189,6 +5370,8 @@ function normalizePublicOpenPlayListing(raw: PublicOpenPlayListing): PublicOpenP
     venue: raw.venue ?? null,
     session: normalizeOpenPlaySession(raw.session),
     roster_preview: (raw.roster_preview ?? []).map(normalizePublicRosterPlayer),
+    is_player_hosted: Boolean(raw.is_player_hosted ?? raw.session?.is_player_hosted ?? raw.session?.host_user_id),
+    host_display_name: raw.host_display_name ?? raw.session?.host_display_name ?? null,
   }
 }
 
@@ -5209,6 +5392,15 @@ function normalizePublicOpenPlayDetail(raw: PublicOpenPlayDetail): PublicOpenPla
       }
     }),
     roster: (raw.roster ?? []).map(normalizePublicRosterPlayer),
+    public_waitlist: (raw.public_waitlist ?? []).map(normalizePublicRosterPlayer),
+    can_manage: Boolean(raw.can_manage),
+    is_host_owner: Boolean(raw.is_host_owner),
+    host_display_name: raw.host_display_name ?? raw.session?.host_display_name ?? null,
+    is_player_hosted: Boolean(raw.is_player_hosted ?? raw.session?.is_player_hosted ?? raw.session?.host_user_id),
+    accepts_cash: raw.accepts_cash ?? raw.session?.accepts_cash ?? true,
+    hidden_by_platform: Boolean(raw.hidden_by_platform ?? raw.session?.hidden_by_platform),
+    hidden_reason: raw.hidden_reason ?? raw.session?.hidden_reason ?? null,
+    registrations: raw.registrations ? raw.registrations.map(normalizeOpenPlayRegistration) : undefined,
   }
 }
 

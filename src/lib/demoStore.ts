@@ -14,6 +14,7 @@ import { ledgerOperations } from './demo/ledger'
 import { memberOperations, nextMemberCode } from './demo/member'
 import { openPlayOperations } from './demo/openPlay'
 import { openPlayExtrasOperations } from './demo/openPlayExtras'
+import { playerHostedOpenPlayOperations } from './demo/playerHostedOpenPlay'
 import { rallyOperations } from './demo/rally'
 import { playerStatsOperations } from './demo/playerStats'
 import { scheduleOperations } from './demo/schedule'
@@ -494,6 +495,7 @@ export const demoStore = {
   ...checkInOperations,
   ...openPlayOperations,
   ...openPlayExtrasOperations,
+  ...playerHostedOpenPlayOperations,
   ...rallyOperations,
   ...playerStatsOperations,
   ...scheduleOperations,

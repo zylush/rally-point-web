@@ -38,16 +38,21 @@ export function OpenPlayDoorModal({
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
 
+  const isPlayerHosted = Boolean(session?.is_player_hosted || (session && !session.club_id))
+
   useEffect(() => {
     if (!open || !session) return
     setAmount(Number(session.fee ?? 0))
     setGuestName('')
     setMemberId('')
+    setMode('guest')
     setAllowOver(false)
     setError(null)
     setNotice(null)
-    if (typeof api.listMembers === 'function') {
+    if (!session.is_player_hosted && session.club_id && typeof api.listMembers === 'function') {
       api.listMembers().then(setMembers).catch(() => setMembers([]))
+    } else {
+      setMembers([])
     }
   }, [open, session])
 
@@ -176,24 +181,26 @@ export function OpenPlayDoorModal({
               <UserPlus size={18} aria-hidden /> Add walk-in at the door
             </h3>
 
-            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Walk-in type">
-              <button
-                type="button"
-                aria-pressed={mode === 'guest'}
-                onClick={() => setMode('guest')}
-                className={`control-feedback min-h-12 rounded-xl border px-3 text-body font-semibold ${mode === 'guest' ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700' : 'border-field bg-white text-ink'}`}
-              >
-                Walk-in guest
-              </button>
-              <button
-                type="button"
-                aria-pressed={mode === 'member'}
-                onClick={() => setMode('member')}
-                className={`control-feedback min-h-12 rounded-xl border px-3 text-body font-semibold ${mode === 'member' ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700' : 'border-field bg-white text-ink'}`}
-              >
-                Club member
-              </button>
-            </div>
+            {!isPlayerHosted ? (
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Walk-in type">
+                <button
+                  type="button"
+                  aria-pressed={mode === 'guest'}
+                  onClick={() => setMode('guest')}
+                  className={`control-feedback min-h-12 rounded-xl border px-3 text-body font-semibold ${mode === 'guest' ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700' : 'border-field bg-white text-ink'}`}
+                >
+                  Walk-in guest
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === 'member'}
+                  onClick={() => setMode('member')}
+                  className={`control-feedback min-h-12 rounded-xl border px-3 text-body font-semibold ${mode === 'member' ? 'border-brand-700 bg-brand-50 text-ink ring-1 ring-brand-700' : 'border-field bg-white text-ink'}`}
+                >
+                  Club member
+                </button>
+              </div>
+            ) : null}
 
             {mode === 'guest' ? (
               <div>

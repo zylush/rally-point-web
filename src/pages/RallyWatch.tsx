@@ -57,9 +57,9 @@ export function RallyWatchPage() {
   }
 
   const load = useCallback(async () => {
-    if (!slug || !openPlayId) return
+    if (!openPlayId) return
     try {
-      const next = await api.publicRallyWatch(slug, openPlayId)
+      const next = await api.publicRallyWatch(slug || null, openPlayId)
       setSnap(next)
       setError(null)
     } catch (err) {
@@ -134,7 +134,7 @@ export function RallyWatchPage() {
   )
 
   const back = (
-    <Link to={`/clubs/${slug}/open-play/${openPlayId}`} className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle">
+    <Link to={slug ? `/clubs/${slug}/open-play/${openPlayId}` : `/open-play/${openPlayId}`} className="text-link -ml-1 inline-flex min-h-12 items-center gap-1 text-subtitle">
       <ChevronLeft size={18} aria-hidden /> Session details
     </Link>
   )

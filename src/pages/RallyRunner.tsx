@@ -144,7 +144,9 @@ export function RallyRunnerPage() {
   const watchUrl = useMemo(() => {
     if (!snap) return ''
     const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : ''
-    return `${base}#/clubs/${snap.club.slug}/open-play/${snap.open_play_id}/watch`
+    return snap.club.slug
+      ? `${base}#/clubs/${snap.club.slug}/open-play/${snap.open_play_id}/watch`
+      : `${base}#/open-play/${snap.open_play_id}/watch`
   }, [snap])
 
   function resolveTargetInput(): number | null {
@@ -543,9 +545,15 @@ export function RallyRunnerPage() {
                   <input type="checkbox" checked={skillBalanced} onChange={(e) => setSkillBalanced(e.target.checked)} className="h-5 w-5 accent-brand-700" />
                   Skill-balanced teams
                 </label>
-                <label className="flex min-h-12 cursor-pointer items-center gap-2 text-body font-medium text-ink">
-                  <input type="checkbox" checked={countsForRating} onChange={(e) => setCountsForRating(e.target.checked)} className="h-5 w-5 accent-brand-700" />
-                  Count games for season rating
+                <label className={`flex min-h-12 items-center gap-2 text-body font-medium ${snap.is_player_hosted ? 'text-muted opacity-75' : 'cursor-pointer text-ink'}`}>
+                  <input
+                    type="checkbox"
+                    checked={snap.is_player_hosted ? false : countsForRating}
+                    disabled={Boolean(snap.is_player_hosted)}
+                    onChange={(e) => setCountsForRating(e.target.checked)}
+                    className="h-5 w-5 accent-brand-700"
+                  />
+                  Count games for season rating{snap.is_player_hosted ? ' (off for community-hosted events)' : ''}
                 </label>
               </div>
 
@@ -564,7 +572,10 @@ export function RallyRunnerPage() {
                     <button type="button" onClick={exportCsv} className="btn-secondary min-h-12">
                       <Download size={16} aria-hidden /> Export CSV
                     </button>
-                    <Link to={`/clubs/${snap.club.slug}/open-play/${snap.open_play_id}/watch`} className="btn-secondary min-h-12">
+                    <Link
+                      to={snap.club.slug ? `/clubs/${snap.club.slug}/open-play/${snap.open_play_id}/watch` : `/open-play/${snap.open_play_id}/watch`}
+                      className="btn-secondary min-h-12"
+                    >
                       Watch link
                     </Link>
                     {snap.session.status === 'live' ? (

@@ -14,6 +14,7 @@ import { MemberCoaches } from './pages/MemberCoaches'
 import { CoachPortal } from './pages/CoachPortal'
 import { MemberPass } from './pages/MemberPass'
 import { AdminOpenPlay, MemberOpenPlay, StaffOpenPlay } from './pages/OpenPlay'
+import { HostOpenPlayFormPage } from './pages/HostOpenPlayForm'
 import { OpenPlayDirectoryPage } from './pages/OpenPlayDirectory'
 import { PlayerProfilePage } from './pages/PlayerProfile'
 import { PublicOpenPlayPage } from './pages/PublicOpenPlay'
@@ -135,6 +136,8 @@ function AppRoutes() {
         <Route path="/clubs/:slug/open/:openPlayId" element={<LegacyOpenPlayShareRedirect />} />
         <Route path="/clubs/:slug/open" element={<LegacyClubOpenPlayRedirect />} />
         <Route path="/clubs/:slug/open-play/:openPlayId/watch" element={<RallyWatchPage />} />
+        <Route path="/open-play/:openPlayId" element={<PublicOpenPlayPage />} />
+        <Route path="/open-play/:openPlayId/watch" element={<RallyWatchPage />} />
         <Route path="/players/:userId" element={<PlayerProfilePage />} />
         <Route path="/clubs/:slug/book" element={<MemberBook />} />
         {/* Court owners: how listing works, and a request for a call. Open to visitors. */}
@@ -175,6 +178,11 @@ function AppRoutes() {
 
         <Route element={<Protected roles={['member', 'staff', 'admin', 'superadmin']} />}>
           <Route path="/open-play/:openPlayId/rally" element={<RallyRunnerPage />} />
+        </Route>
+
+        <Route element={<Protected roles={['member', 'staff', 'admin']} />}>
+          <Route path="/host/open-play/new" element={<HostOpenPlayFormPage />} />
+          <Route path="/host/open-play/:openPlayId/edit" element={<HostOpenPlayFormPage />} />
         </Route>
 
         <Route element={<Protected roles={['staff', 'admin']} />}>

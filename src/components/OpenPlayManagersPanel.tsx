@@ -23,11 +23,13 @@ export function OpenPlayManagersModal({
   const [managers, setManagers] = useState<OpenPlayManager[]>([])
   const [members, setMembers] = useState<Member[]>([])
   const [selectedUserId, setSelectedUserId] = useState('')
+  const [managerEmail, setManagerEmail] = useState('')
   const [canConfirmPayments, setCanConfirmPayments] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const isPlayerHosted = Boolean(session?.is_player_hosted || (session && !session.club_id))
 
   const load = useCallback(async () => {
     if (!session) return
@@ -35,7 +37,9 @@ export function OpenPlayManagersModal({
     try {
       const [mgrs, mems] = await Promise.all([
         api.listOpenPlayManagers(session.id),
-        typeof api.listMembers === 'function' ? api.listMembers() : Promise.resolve([]),
+        !session.is_player_hosted && session.club_id && typeof api.listMembers === 'function'
+          ? api.listMembers()
+          : Promise.resolve([]),
       ])
       setManagers(mgrs)
       setMembers(mems.filter((m) => Boolean(m.user_id) && m.status !== 'suspended'))
@@ -63,13 +67,17 @@ export function OpenPlayManagersModal({
   if (!open || !session) return null
 
   async function addManager() {
-    if (!session || !selectedUserId || busy) return
+    if (!session || busy) return
+    if (isPlayerHosted ? !managerEmail.trim() : !selectedUserId) return
     setBusy(true)
     setError(null)
     try {
-      const next = await api.setOpenPlayManager(session.id, selectedUserId, true, canConfirmPayments)
+      const next = isPlayerHosted
+        ? await api.setPlayerHostedOpenPlayManagerByEmail(session.id, managerEmail.trim(), canConfirmPayments)
+        : await api.setOpenPlayManager(session.id, selectedUserId, true, canConfirmPayments)
       setManagers(next)
       setSelectedUserId('')
+      setManagerEmail('')
       setCanConfirmPayments(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not assign session manager.')
@@ -128,29 +136,45 @@ export function OpenPlayManagersModal({
 
         <div className="play-dialog-body space-y-4">
           <p className="text-body text-muted">
-            Hand this night to up to 5 trusted club members or staff. They can check players in, seat walk-ins, moderate chat, and run Rally — without full club admin access.
+            {isPlayerHosted
+              ? 'Hand this session to up to 5 registered Brinely players by email. They can check players in, seat walk-ins, moderate chat, and run Rally.'
+              : 'Hand this night to up to 5 trusted club members or staff. They can check players in, seat walk-ins, moderate chat, and run Rally — without full club admin access.'}
           </p>
 
           {error ? <p role="alert" className="notice notice-error text-body font-semibold">{error}</p> : null}
 
           {managers.length < 5 ? (
             <div className="rounded-2xl border border-line bg-slate-50/70 p-3 space-y-3">
-              <div>
-                <label className="label" htmlFor="op-mgr-select">Assign club member with account</label>
-                <select
-                  id="op-mgr-select"
-                  className="input"
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                >
-                  <option value="">Choose a player…</option>
-                  {availableMembers.map((m) => (
-                    <option key={m.user_id!} value={m.user_id!}>
-                      {m.full_name} ({m.member_code})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {isPlayerHosted ? (
+                <div>
+                  <label className="label" htmlFor="op-mgr-email">Registered player email</label>
+                  <input
+                    id="op-mgr-email"
+                    type="email"
+                    className="input min-h-12"
+                    value={managerEmail}
+                    onChange={(e) => setManagerEmail(e.target.value)}
+                    placeholder="cohost@example.com"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="label" htmlFor="op-mgr-select">Assign club member with account</label>
+                  <select
+                    id="op-mgr-select"
+                    className="input"
+                    value={selectedUserId}
+                    onChange={(e) => setSelectedUserId(e.target.value)}
+                  >
+                    <option value="">Choose a player…</option>
+                    {availableMembers.map((m) => (
+                      <option key={m.user_id!} value={m.user_id!}>
+                        {m.full_name} ({m.member_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <label className="flex min-h-12 cursor-pointer items-center gap-2.5 text-body font-medium text-ink">
                 <input
                   type="checkbox"
@@ -162,7 +186,7 @@ export function OpenPlayManagersModal({
               </label>
               <button
                 type="button"
-                disabled={busy || !selectedUserId}
+                disabled={busy || (isPlayerHosted ? !managerEmail.trim() : !selectedUserId)}
                 onClick={() => void addManager()}
                 className="btn-primary w-full min-h-12"
               >

@@ -11,6 +11,7 @@ import { uid } from './common'
 import { activePublicClubBySlug } from './leaderboard'
 import type { DemoDB } from './model'
 import { load, save } from './persistence'
+import { isClubHidden } from './platform'
 
 /** Coach requests a player may have waiting for an answer per club (member_request_coach_slot). */
 export const MAX_OPEN_COACH_REQUESTS = 3
@@ -440,6 +441,7 @@ export const coachingOperations = {
     const clubs = db.clubs
       .filter((club) => activePublicClubBySlug(db, club.slug))
       .filter((club) => !slugFilter || club.slug.toLowerCase() === slugFilter)
+      .filter((club) => Boolean(slugFilter) || !isClubHidden(db, club.id))
       .sort((a, b) =>
         (a.slug === DEFAULT_CLUB_SLUG ? 0 : 1) - (b.slug === DEFAULT_CLUB_SLUG ? 0 : 1)
         || a.name.localeCompare(b.name),

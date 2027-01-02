@@ -36,6 +36,8 @@ import { DEFAULT_CLUB_SLUG, MAX_FEATURED_CLUBS } from '../lib/tenant'
 import { callDayLabel, ownerCallTimeLabel } from '../lib/ownerRequests'
 import type {
   ClubOwnerInvite,
+  ClubVisibility,
+  ClubVisibilityAction,
   ClubStatus,
   OwnerCallRequest,
   OwnerCallStatus,
@@ -529,6 +531,11 @@ function Overview({
   )
 }
 
+function reasonSuffix(action: PlatformAction) {
+  const reason = typeof action.details.reason === 'string' ? action.details.reason : ''
+  return reason ? ` (${reason})` : ''
+}
+
 function describeAction(action: PlatformAction) {
   const club = action.club_name ?? 'a club'
   const to = typeof action.details.to === 'string' || typeof action.details.to === 'number' ? String(action.details.to) : ''
@@ -537,6 +544,14 @@ function describeAction(action: PlatformAction) {
       return `Set up ${club}`
     case 'club.status':
       return `${club} is now ${statusLabel[to as ClubStatus] ?? to}`
+    case 'club.hide':
+      return `Hid ${club} from public lists${reasonSuffix(action)}`
+    case 'club.unhide':
+      return `Listed ${club} publicly again${reasonSuffix(action)}`
+    case 'club.close':
+      return `Closed ${club}${reasonSuffix(action)}`
+    case 'club.reopen':
+      return `Reopened ${club}${reasonSuffix(action)}`
     case 'club.booking_fee':
       return `${club} fee per online booking set to ${to === '' ? '—' : peso(Number(to))}`
     case 'club.commission_rate':
@@ -1193,6 +1208,199 @@ function ClubRow({
   )
 }
 
+const visibilityCopy: Record<ClubVisibilityAction, { title: string; confirm: string; done: string; explain: string }> = {
+  hide: {
+    title: 'Hide from public lists',
+    confirm: 'Hide club',
+    done: 'is now hidden from public lists',
+    explain:
+      'Players will not find it in Find a court, featured clubs, Rent a coach, tournaments or open play. Its members and anyone with its link can still use it.',
+  },
+  unhide: {
+    title: 'Show in public lists again',
+    confirm: 'Unhide club',
+    done: 'is listed publicly again',
+    explain: 'Players will find it in the public lists again.',
+  },
+  close: {
+    title: 'Close club',
+    confirm: 'Close club',
+    done: 'is now closed',
+    explain:
+      'Nobody can book, join or sign up there, and it leaves the public lists. Existing bookings, members and unpaid platform-fee bills stay as they are; the club handles its upcoming bookings.',
+  },
+  reopen: {
+    title: 'Reopen club',
+    confirm: 'Reopen club',
+    done: 'is open again',
+    explain: 'Members and players can use the club again. If it was hidden before, it stays hidden.',
+  },
+}
+
+/**
+ * Hide or close a club, with a required reason and a confirmation step.
+ * Nothing is deleted, and existing bookings and fee bills are left alone.
+ */
+function ClubVisibilityPanel({
+  club,
+  run,
+}: {
+  club: PlatformClub
+  run: Run
+}) {
+  const [visibility, setVisibility] = useState<ClubVisibility | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [pending, setPending] = useState<ClubVisibilityAction | null>(null)
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const isDefault = club.slug === DEFAULT_CLUB_SLUG
+
+  const loadVisibility = useCallback(async () => {
+    try {
+      const rows = await api.platformClubVisibility()
+      setVisibility(rows.find((row) => row.club_id === club.club_id) ?? null)
+      setLoadFailed(false)
+    } catch {
+      setLoadFailed(true)
+    }
+  }, [club.club_id])
+
+  useEffect(() => {
+    void loadVisibility()
+  }, [loadVisibility, club.status])
+
+  const hidden = Boolean(visibility?.is_hidden)
+  const closed = club.status === 'suspended'
+  const actions: ClubVisibilityAction[] = closed
+    ? ['reopen']
+    : [hidden ? 'unhide' : 'hide', ...(club.status === 'active' ? (['close'] as ClubVisibilityAction[]) : [])]
+
+  function start(action: ClubVisibilityAction) {
+    setPending(action)
+    setReason('')
+    setError(null)
+  }
+
+  async function confirm(event: FormEvent) {
+    event.preventDefault()
+    if (!pending) return
+    const clean = reason.trim()
+    if (clean.length < 3) {
+      setError('Enter a reason of at least 3 characters.')
+      return
+    }
+    setBusy(true)
+    const failure = await run(
+      () => api.setClubVisibility(club.club_id, pending, clean),
+      club.name + ' ' + visibilityCopy[pending].done + '.',
+      { inline: true },
+    )
+    setBusy(false)
+    if (failure) {
+      setError(failure)
+      return
+    }
+    setPending(null)
+    setReason('')
+    await loadVisibility()
+  }
+
+  const upcoming = visibility?.upcoming_bookings ?? 0
+  const unpaid = visibility?.unpaid_fee_bills ?? 0
+
+  return (
+    <div className="space-y-3 border-t border-slate-100 pt-3" aria-label={'Visibility of ' + club.name}>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-0 flex-1 basis-60 text-body text-slate-600">
+          <span className="block font-semibold text-slate-800">Public listing</span>
+          {closed
+            ? 'Closed' + (visibility?.closed_reason ? ': ' + visibility.closed_reason : '.')
+            : hidden
+              ? 'Hidden from public lists' + (visibility?.hidden_reason ? ': ' + visibility.hidden_reason : '.') + ' Members and its link still work.'
+              : club.status === 'active'
+                ? 'Listed publicly.'
+                : 'Not listed while in setup.'}
+          {loadFailed ? ' (Could not load the hide/close details.)' : null}
+        </p>
+        {!pending ? (
+          <div className="flex flex-wrap gap-2">
+            {actions.map((action) => (
+              <button key={action} type="button" className="btn-compact" disabled={busy} onClick={() => start(action)}>
+                {action === 'hide' ? 'Hide' : action === 'unhide' ? 'Unhide' : action === 'close' ? 'Close club' : 'Reopen club'}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {pending ? (
+        <form
+          className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3"
+          aria-label={visibilityCopy[pending].title + ': ' + club.name}
+          onSubmit={(event) => void confirm(event)}
+        >
+          <p className="text-body font-semibold text-slate-800">
+            {visibilityCopy[pending].title}: {club.name}
+          </p>
+          <p className="text-body text-slate-700">{visibilityCopy[pending].explain}</p>
+          {pending === 'close' || pending === 'hide' ? (
+            <ul className="list-disc space-y-1 pl-5 text-body text-slate-700">
+              <li>
+                {upcoming === 1 ? '1 upcoming booking stays' : upcoming + ' upcoming bookings stay'} as {upcoming === 1 ? 'it is' : 'they are'}.
+                {upcoming > 0 ? ' The club should tell those players what happens.' : ''}
+              </li>
+              <li>
+                {unpaid === 1 ? '1 unpaid platform-fee bill stays' : unpaid + ' unpaid platform-fee bills stay'} collectible.
+              </li>
+            </ul>
+          ) : null}
+          {isDefault && (pending === 'close' || pending === 'hide') ? (
+            <p className="text-body font-semibold text-amber-900">
+              This is the default sign-up club.
+              {pending === 'close'
+                ? ' New sign-ups without a club link will get an account with no club until it is reopened.'
+                : ' New sign-ups without a club link still join it.'}
+            </p>
+          ) : null}
+          <label className="block text-body font-semibold text-slate-800">
+            Reason (required)
+            <textarea
+              className="input mt-1 w-full"
+              rows={2}
+              maxLength={300}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              required
+            />
+          </label>
+          {error ? (
+            <p role="alert" className="text-body font-semibold text-red-700">
+              {error}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={pending === 'close' ? 'btn-compact' : 'btn-primary'} disabled={busy}>
+              {busy ? 'Saving…' : 'Confirm: ' + visibilityCopy[pending].confirm}
+            </button>
+            <button
+              type="button"
+              className="btn-compact"
+              disabled={busy}
+              onClick={() => {
+                setPending(null)
+                setError(null)
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  )
+}
+
 function ClubCard({
   club,
   featured,
@@ -1244,12 +1452,9 @@ function ClubCard({
     return ok
   }
 
+  // Closing and reopening need a reason, so they use the hide/close panel below.
   const statusActions: { label: string; next: ClubStatus }[] =
-    club.status === 'active'
-      ? isDefault
-        ? []
-        : [{ label: 'Suspend', next: 'suspended' }]
-      : [{ label: club.status === 'provisioning' ? 'Activate' : 'Reactivate', next: 'active' }]
+    club.status === 'provisioning' ? [{ label: 'Activate', next: 'active' }] : []
 
   return (
     // The row above already shows the name, so the detail starts with what the row leaves out.
@@ -1302,6 +1507,8 @@ function ClubCard({
           ))}
         </div>
       </header>
+
+      <ClubVisibilityPanel club={club} run={run} />
 
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
         <ClubBadge name={club.name} size="large" logoUrl={club.logo_url} />

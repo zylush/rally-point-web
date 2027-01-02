@@ -138,6 +138,47 @@ export interface ClubAccount {
   contact_phone: string | null
   created_at: string
   updated_at: string
+  /** Hidden from public lists by the superadmin; members and direct links keep working. */
+  is_hidden?: boolean
+  hidden_reason?: string | null
+  hidden_at?: string | null
+  closed_reason?: string | null
+  closed_at?: string | null
+}
+
+export type ClubVisibilityAction = 'hide' | 'unhide' | 'close' | 'reopen'
+
+/** Superadmin view of a club's hide/close state (platform_club_visibility). */
+export interface ClubVisibility {
+  club_id: string
+  is_hidden: boolean
+  hidden_reason: string | null
+  hidden_at: string | null
+  closed_reason: string | null
+  closed_at: string | null
+  upcoming_bookings: number
+  unpaid_fee_bills: number
+}
+
+export interface ClubVisibilityResult {
+  club_id: string
+  action: ClubVisibilityAction
+  upcoming_bookings: number
+  unpaid_fee_bills: number
+}
+
+/** Public state of a club link (get_public_club_visibility). */
+export type PublicClubState = 'open' | 'hidden' | 'closed' | 'unavailable'
+export interface PublicClubVisibility {
+  slug: string
+  name: string
+  state: PublicClubState
+}
+
+export interface ClosedClub {
+  club_id: string
+  slug: string
+  name: string
 }
 
 /** A club as the platform superadmin sees it: terms and totals, never member details. */

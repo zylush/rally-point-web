@@ -34,6 +34,22 @@ interface Access {
  * screens. It replaces the generic "profile is not ready" error.
  */
 class OwnerNotice extends Error {}
+/** The person's clubs are all closed by the platform; carries the message they should see. */
+class ClosedClubNotice extends Error {}
+
+async function closedClubNotice(): Promise<ClosedClubNotice | null> {
+  if (typeof api.myClosedClubs !== 'function') return null
+  try {
+    const closed = await api.myClosedClubs()
+    if (!closed.length) return null
+    const names = ownerNames(closed.map((club) => ({ name: club.name })) as OwnerClub[])
+    return new ClosedClubNotice(
+      `${names} ${closed.length === 1 ? 'is' : 'are'} closed right now, so you cannot use ${closed.length === 1 ? 'it' : 'them'} for now. Contact the club about any bookings you have there.`,
+    )
+  } catch {
+    return null
+  }
+}
 
 function ownerNames(clubs: OwnerClub[]) {
   const names = clubs.map((club) => club.name)
@@ -72,6 +88,8 @@ async function loadAccess(identity: Profile, preferredClubId?: string | null): P
         `Your owner account is ready. ${ownerNames(waiting)} ${waiting.length === 1 ? 'is' : 'are'} still being set up. You can log in as soon as bRineLy opens ${waiting.length === 1 ? 'it' : 'them'}.`,
       )
     }
+    const closed = await closedClubNotice()
+    if (closed) throw closed
     return null
   }
   setActiveClubId(activeClub.club_id)
@@ -91,7 +109,9 @@ const profileSetupError =
 
 /** The owner's own message when there is one; otherwise the usual setup error. */
 function accessError(error: unknown) {
-  return error instanceof OwnerNotice ? error : new Error(profileSetupError)
+  if (error instanceof OwnerNotice) return error
+  if (error instanceof ClosedClubNotice && error.message) return error
+  return new Error(profileSetupError)
 }
 
 const invalidClubLinkError = 'This club link is not valid. Ask the club for a new link.'

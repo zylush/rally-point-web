@@ -407,6 +407,8 @@ export function ClubDetailPage() {
   const { user } = useAuth()
   const nav = useNavigate()
   const [club, setClub] = useState<PublicClubDetail | null | undefined>(undefined)
+  // Set to the club's name when its link belongs to a club the superadmin closed.
+  const [closedName, setClosedName] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   // The club's business profile is extra: the page still shows courts if it cannot load.
@@ -419,8 +421,15 @@ export function ClubDetailPage() {
     let cancelled = false
     setClub(undefined)
     setLoadError(null)
+    setClosedName(null)
     api.publicClubDetail(slug)
-      .then((detail) => { if (!cancelled) setClub(detail) })
+      .then(async (detail) => {
+        if (!detail && typeof api.publicClubVisibility === 'function') {
+          const visibility = await api.publicClubVisibility(slug).catch(() => null)
+          if (!cancelled && visibility?.state === 'closed') setClosedName(visibility.name)
+        }
+        if (!cancelled) setClub(detail)
+      })
       .catch((e) => {
         if (!cancelled) setLoadError(e instanceof Error && e.message ? e.message : 'Check your connection and try again.')
       })
@@ -463,6 +472,17 @@ export function ClubDetailPage() {
   }
   if (club === undefined) return <Frame title="Find a court" back={back}><ClubDetailLoading /></Frame>
   if (club === null) {
+    if (closedName) {
+      return (
+        <Frame title={`${closedName} is closed`} back={back}>
+          <p className="text-subtitle text-muted">
+            This club is closed right now, so it is not taking bookings or new members. If you already have a booking
+            here, contact the club about it.
+          </p>
+          <Link to="/clubs" className="btn-secondary">See all clubs</Link>
+        </Frame>
+      )
+    }
     return (
       <Frame title="This club is not taking bookings">
         <p className="text-subtitle text-muted">Check the link, or pick another club from the list.</p>

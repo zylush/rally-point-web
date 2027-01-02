@@ -1,6 +1,6 @@
 import { DEFAULT_CLUB_SLUG, MAX_FEATURED_CLUBS } from '../tenant'
 import type { DemoDB } from './model'
-import { audit, findClub, requirePlatform } from './platform'
+import { audit, findClub, isClubHidden, requirePlatform } from './platform'
 import { load, save } from './persistence'
 
 /** Featured club ids in order; the default club alone until the superadmin changes it. */
@@ -11,6 +11,8 @@ function featuredIds(db: DemoDB): string[] {
 
 /** Mirrors list_featured_clubs: the place of an active featured club, or null. */
 export function featuredPlace(db: DemoDB, clubId: string): number | null {
+  // Hidden clubs keep their place but are not shown to players (list_featured_clubs).
+  if (isClubHidden(db, clubId)) return null
   const index = featuredIds(db).indexOf(clubId)
   return index < 0 ? null : index + 1
 }

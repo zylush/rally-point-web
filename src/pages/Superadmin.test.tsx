@@ -221,17 +221,36 @@ describe('SuperadminPage', () => {
     expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.logo_set', details: { cleared: true } })
   })
 
-  it('never offers to suspend the default sign-up club', async () => {
+  it('lets the superadmin hide or close any club, the default sign-up club too, only with a reason and a confirmation', async () => {
     const user = userEvent.setup()
     renderSection('clubs')
     const gensan = await openClub(user, 'Rally Point Gensan')
     expect(within(gensan).getByText('Default sign-up club')).toBeInTheDocument()
     expect(within(gensan).queryByRole('button', { name: 'Suspend' })).not.toBeInTheDocument()
-    // One club is open at a time.
-    const davao = await openClub(user, 'Rally Point Davao')
-    expect(clubRow('Rally Point Gensan')).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('article', { name: 'Rally Point Gensan' })).not.toBeInTheDocument()
-    expect(within(davao).getByRole('button', { name: 'Suspend' })).toBeInTheDocument()
+    expect(await within(gensan).findByRole('button', { name: 'Close club' })).toBeInTheDocument()
+
+    // Nothing changes until the reason is given and the action is confirmed.
+    await user.click(within(gensan).getByRole('button', { name: 'Hide' }))
+    const form = within(gensan).getByRole('form', { name: 'Hide from public lists: Rally Point Gensan' })
+    expect(within(form).getByText(/default sign-up club/)).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Confirm: Hide club' }))
+    // The required reason field stops the form before anything is sent.
+    expect(within(form).getByLabelText('Reason (required)')).toBeRequired()
+    expect(within(form).getByLabelText('Reason (required)')).toBeInvalid()
+    expect(demoStore.publicClubVisibility('rally-point-gensan')?.state).toBe('open')
+
+    await user.type(within(form).getByLabelText('Reason (required)'), 'Launch cleanup')
+    await user.click(within(form).getByRole('button', { name: 'Confirm: Hide club' }))
+    expect(await screen.findByText('Rally Point Gensan is now hidden from public lists.')).toBeInTheDocument()
+    expect(demoStore.publicClubVisibility('rally-point-gensan')?.state).toBe('hidden')
+    expect(demoStore.publicClubs().some((club) => club.slug === 'rally-point-gensan')).toBe(false)
+    expect(demoStore.platformRecentActions(1)[0]).toMatchObject({ action: 'club.hide', details: { reason: 'Launch cleanup' } })
+
+    const hidden = await screen.findByRole('article', { name: 'Rally Point Gensan' })
+    await user.click(await within(hidden).findByRole('button', { name: 'Unhide' }))
+    const unhide = within(hidden).getByRole('form', { name: 'Show in public lists again: Rally Point Gensan' })
+    await user.click(within(unhide).getByRole('button', { name: 'Cancel' }))
+    expect(demoStore.publicClubVisibility('rally-point-gensan')?.state).toBe('hidden')
   })
 
   it('filters the commission ledger by club', async () => {
@@ -424,7 +443,7 @@ describe('SuperadminPage', () => {
   it('counts clubs by status, filters by status, and finds the clubs that need an admin', async () => {
     setUpClubs(3)
     const davaoId = demoStore.platformClubs().find((club) => club.name === 'Rally Point Davao')!.club_id
-    demoStore.setClubStatus(davaoId, 'suspended')
+    demoStore.setClubVisibility(davaoId, 'close', 'Closed for testing')
     const user = userEvent.setup()
     renderSection('clubs')
     const filters = within(await screen.findByRole('group', { name: 'Show clubs' }))

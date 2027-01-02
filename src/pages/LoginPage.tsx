@@ -15,6 +15,9 @@ import { PRIVACY_ACK_ERROR, PRIVACY_READ_FIRST_ERROR, usePrivacyGate } from '../
 import { afterSignIn } from '../lib/roleHome'
 import { LOGIN_PHOTO, stockSrc, stockSrcSet } from '../lib/stockPhotos'
 import { useModalDialog } from '../lib/useModalDialog'
+import { TurnstileCaptcha, type CaptchaHandle } from '../components/TurnstileCaptcha'
+import { CAPTCHA_REQUIRED_MESSAGE, captchaEnabled } from '../lib/botProtection'
+import { isDemoMode } from '../lib/supabase'
 
 const demos: { role: Role; email: string; password: string; label: string }[] = [
   {
@@ -60,7 +63,16 @@ function isEmailNotConfirmedError(error: unknown) {
   return code === 'email_not_confirmed' || /email not confirmed/i.test(message)
 }
 
-/** Plain-English messages for the "Check your email" code step. */
+
+/** Supabase Auth answers captcha_failed when the Turnstile check is missing, expired or refused. */
+function captchaProblem(error: unknown): string | null {
+  const message = error instanceof Error ? error.message : ''
+  if (errorDetail(error, 'code') === 'captcha_failed' || /captcha/i.test(message)) {
+    return 'The security check did not work or has expired. Please complete it again.'
+  }
+  return null
+}
+
 function signupCodeErrorMessage(action: 'verify' | 'resend', error: unknown) {
   const message = error instanceof Error ? error.message : ''
   const code = errorDetail(error, 'code')
@@ -76,6 +88,7 @@ function signupCodeErrorMessage(action: 'verify' | 'resend', error: unknown) {
   ) {
     return 'Too many attempts. Please try again in about 5 minutes.'
   }
+  if (captchaProblem(error)) return captchaProblem(error)!
   if (action === 'resend') {
     return 'Unable to send a new code. Please try again.'
   }
@@ -97,6 +110,8 @@ function authenticationErrorMessage(mode: Mode, error: unknown) {
   if (/^Too many attempts\. Please try again in about \d+ minutes?\.$/i.test(message)) {
     return message
   }
+
+  if (captchaProblem(error)) return captchaProblem(error)!
 
   if (/too many attempts|rate limit|too many requests|\b429\b/i.test(message)) {
     return 'Too many attempts. Please try again in about 5 minutes.'
@@ -184,6 +199,11 @@ export default function LoginPage({
   const [error, setError] = useState<string | null>(null)
   const [resetSuccess, setResetSuccess] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Bot checks. The hidden field is left empty by people; the CAPTCHA is shown only when configured.
+  const captchaOn = captchaEnabled(isDemoMode)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const captchaRef = useRef<CaptchaHandle>(null)
+  const [trap, setTrap] = useState('')
   // Counts mode changes so the form fades in on each change, not on first load or while typing.
   const [modeSwitches, setModeSwitches] = useState(0)
   // Set once sign-up needs the 6-digit code from the confirmation email.
@@ -335,11 +355,15 @@ export default function LoginPage({
 
   async function onResendCode() {
     if (!codeEmail || resendIn > 0 || resending) return
+    if (captchaOn && !captchaToken) {
+      setError(CAPTCHA_REQUIRED_MESSAGE)
+      return
+    }
     setResending(true)
     setError(null)
     setCodeNotice(null)
     try {
-      await resendSignupCode(codeEmail)
+      await resendSignupCode(codeEmail, ...(captchaToken ? [captchaToken] : []))
       setCode('')
       setResendIn(RESEND_COOLDOWN_SECONDS)
       setCodeNotice(`We sent a new code to ${codeEmail}.`)
@@ -348,6 +372,7 @@ export default function LoginPage({
       setError(signupCodeErrorMessage('resend', err))
       codeInputRef.current?.focus()
     } finally {
+      captchaRef.current?.reset()
       setResending(false)
     }
   }
@@ -362,6 +387,15 @@ export default function LoginPage({
         return
       }
     }
+    if (trap) {
+      // Filled only by automated form fillers. Say nothing useful and send nothing.
+      setError(mode === 'join' ? 'Unable to create your account. Please try again.' : 'Unable to continue. Please try again.')
+      return
+    }
+    if (captchaOn && !captchaToken) {
+      setError(CAPTCHA_REQUIRED_MESSAGE)
+      return
+    }
     setBusy(true)
     setError(null)
     setResetSuccess(false)
@@ -373,6 +407,7 @@ export default function LoginPage({
           full_name: fullName,
           phone: phone || undefined,
           clubSlug: joinClub?.slug,
+          captchaToken: captchaToken ?? undefined,
         })
         if (result.status === 'needs_code') {
           // The password has done its job; never keep it around on the code step.
@@ -383,10 +418,10 @@ export default function LoginPage({
           finishSignIn(result.profile)
         }
       } else if (mode === 'reset') {
-        await resetPassword(email)
+        await resetPassword(email, ...(captchaToken ? [captchaToken] : []))
         setResetSuccess(true)
       } else {
-        const profile = await signIn(email, password)
+        const profile = await signIn(email, password, ...(captchaToken ? [captchaToken] : []))
         // From a join link, existing players come back to confirm joining the club.
         finishSignIn(profile, joinClub ? `/join/${joinClub.slug}` : undefined)
       }
@@ -405,6 +440,8 @@ export default function LoginPage({
       }
     } finally {
       setBusy(false)
+      // A Turnstile token works once, so every attempt gets a fresh check.
+      captchaRef.current?.reset()
     }
   }
 
@@ -565,6 +602,9 @@ export default function LoginPage({
         <button className="btn-primary w-full" type="submit" disabled={busy} aria-busy={busy}>
           {busy ? 'Checking code…' : 'Confirm and continue'}
         </button>
+        {captchaOn ? (
+          <TurnstileCaptcha ref={captchaRef} onToken={setCaptchaToken} action="signup" />
+        ) : null}
         <button
           className="btn-secondary"
           type="button"
@@ -774,6 +814,16 @@ export default function LoginPage({
             clubName={joinClub?.name ?? dialogClub}
             describedBy={error ? 'authentication-error' : undefined}
           />
+        ) : null}
+
+        <div aria-hidden="true" className="sr-only">
+          <label>
+            Leave this empty
+            <input tabIndex={-1} autoComplete="off" name="company_website" value={trap} onChange={(e) => setTrap(e.target.value)} />
+          </label>
+        </div>
+        {captchaOn ? (
+          <TurnstileCaptcha ref={captchaRef} onToken={setCaptchaToken} action={mode === 'join' ? 'signup' : mode === 'reset' ? 'reset' : 'signin'} />
         ) : null}
 
         <button className="btn-primary w-full" type="submit" disabled={busy} aria-busy={busy}>

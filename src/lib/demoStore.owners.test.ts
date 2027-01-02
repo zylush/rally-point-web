@@ -76,9 +76,11 @@ describe('demo owner call requests', () => {
     expect(() => demoStore.requestOwnerCall(request({ phone: '0918 000 0001' }))).not.toThrow()
   })
 
-  it('refuses more than 30 requests in an hour from everyone', () => {
+  it('lets another owner send a request after 30 in an hour, and refuses more than 300 from everyone', () => {
     for (let n = 0; n < 30; n++) demoStore.requestOwnerCall(request({ phone: `0918 000 ${String(n).padStart(4, '0')}` }))
-    expect(() => demoStore.requestOwnerCall(request({ phone: '0919 555 0199' }))).toThrow('We are getting many requests right now. Please try again in an hour.')
+    expect(() => demoStore.requestOwnerCall(request({ phone: '0919 555 0199' }))).not.toThrow()
+    for (let n = 31; n < 300; n++) demoStore.requestOwnerCall(request({ phone: `0918 001 ${String(n).padStart(4, '0')}` }))
+    expect(() => demoStore.requestOwnerCall(request({ phone: '0919 555 0198' }))).toThrow('We are getting many requests right now. Please try again in an hour.')
   })
 })
 

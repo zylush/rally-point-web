@@ -21,7 +21,7 @@ begin
      or to_regprocedure('private.event_summary_json(uuid)') is null
      or to_regprocedure('private.event_detail_payload(uuid, uuid, boolean)') is null
      or to_regprocedure('private.published_event_counts(uuid)') is null then
-    raise exception 'Apply prior tournament event migrations before 20261230150000_tournament_categories_divisions_progression.sql.';
+    raise exception 'Apply prior tournament event migrations before 20270102150000_tournament_categories_divisions_progression.sql.';
   end if;
 end;
 $$;

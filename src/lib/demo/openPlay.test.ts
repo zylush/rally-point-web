@@ -312,4 +312,38 @@ describe('Multi-court Open Play, permissions, levels, payments & cancel refund f
     expect(demoStore.markOpenPlayRefunded(p1.id).refund_status).toBe('refunded')
     expect(demoStore.listOpenPlays(true).find((o) => o.id === op.id)?.manual_refund_count).toBe(0)
   })
+
+  it('flags paid players when a weekly series is cancelled, and clears the flag when the payment is declined', () => {
+    loginAs('admin')
+    const { start_at, end_at } = localRangeISO(futureYmd(9), 17, 2)
+    const series = demoStore.createOpenPlaySeries({
+      title: 'Weekly Paid Play', venue_id: DEMO_VENUE_ID, court_ids: ['court_1', 'court_2'],
+      start_at, end_at, capacity: 4, fee: 200, skill_level: 'all', repeat_weeks: 2,
+    })
+    loginAs('member')
+    const reg = demoStore.joinOpenPlayLink(series.session_ids[0]).registration
+    demoStore.submitOpenPlayPayment(reg.id, 'SERIES-1')
+
+    loginAs('admin')
+    expect(demoStore.cancelOpenPlaySeries(series.series_id).cancelled_count).toBe(2)
+    const first = () => demoStore.listOpenPlays(true).find((o) => o.id === series.session_ids[0])
+    expect(first()?.manual_refund_count).toBe(1)
+
+    demoStore.decideOpenPlayRegistration(reg.id, 'reject', 'No money arrived')
+    expect(first()?.manual_refund_count).toBe(0)
+  })
+
+  it('flags a player whose payment the desk confirmed without a reference', () => {
+    loginAs('admin')
+    const { start_at, end_at } = localRangeISO(futureYmd(10), 17, 2)
+    const op = demoStore.saveOpenPlay({
+      title: 'Desk Confirmed', venue_id: DEMO_VENUE_ID, court_ids: ['court_1'], start_at, end_at, capacity: 4, fee: 200, skill_level: 'all',
+    })
+    loginAs('member')
+    const reg = demoStore.joinOpenPlayLink(op.id).registration
+    loginAs('admin')
+    expect(demoStore.decideOpenPlayRegistration(reg.id, 'confirm').status).toBe('confirmed')
+    demoStore.cancelOpenPlay(op.id)
+    expect(demoStore.listOpenPlays(true).find((o) => o.id === op.id)?.manual_refund_count).toBe(1)
+  })
 })

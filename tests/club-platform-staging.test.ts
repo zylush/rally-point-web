@@ -1121,6 +1121,46 @@ describe('staging releases', () => {
     expect(frozen.filter(line => !text(levels).split('\n').includes(line))).toHaveLength(1)
   })
 
+  it('builds the open play court fixes release on the 81-migration state and re-runs every earlier check', async () => {
+    const { openPlayCourtsRelease, openPlayRankingRelease, releaseManifest, releases, verifyApplyGate } = await load()
+    const { openPlayCourtsChecks } = await import('../scripts/club-platform-checks.mjs')
+    const { releaseApprovals } = await import('../scripts/staging-release-approvals.mjs')
+    const release = openPlayCourtsRelease
+    expect(release.baseVersions).toEqual([...openPlayRankingRelease.baseVersions, '20261226090000', '20261226100000', '20261226110000', '20270102093124'])
+    expect(release.baseVersions).toHaveLength(81)
+    expect(release.migrations).toEqual(['20270102100000_open_play_multi_court_fixes.sql'])
+    expect(release.stateCheck).toEqual({ file: 'open_play_ranking_courts_state_check.sql', kind: 'openPlayRanking' })
+    const copies = { 'open_play_ranking_postflight.sql': 'open_play_ranking_courts_postflight.sql',
+      'analytics_addons_events_levels_postflight.sql': 'analytics_addons_events_courts_postflight.sql' }
+    expect(release.postChecks).toEqual([
+      { file: 'open_play_courts_postflight.sql', kind: 'openPlayCourts', ignore: [] },
+      { file: 'open_play_ranking_courts_postflight.sql', kind: 'openPlayRanking', ignore: ['ledger_has_open_play_ranking'] },
+      openPlayRankingRelease.postChecks[1],
+      { file: 'analytics_addons_events_courts_postflight.sql', kind: 'analyticsAddonsEvents', ignore: ['ledger_has_analytics_addons_events'] },
+      ...openPlayRankingRelease.postChecks.slice(3)])
+    const earlier = Object.values(releases).filter(other => other !== release)
+      .flatMap((other: { dirs: object, databases: object }) => [...Object.values(other.dirs), ...Object.values(other.databases)])
+    expect([...Object.values(release.dirs), ...Object.values(release.databases)].filter(name => earlier.includes(name))).toEqual([])
+
+    const { sha256, contents } = releaseManifest(release)
+    expect(Object.hasOwn(releaseApprovals, release.id)).toBe(true)
+    expect(() => verifyApplyGate({ manifestSha256: sha256, approvedSha: null })).toThrow('not been approved')
+    const text = (file: string) => contents.get(`supabase/verification/${file}`)?.toString('utf8') ?? ''
+    const postflight = text('open_play_courts_postflight.sql')
+    expect([...postflight.matchAll(/select \d+, '([a-z_]+)', (?:true|false)/g)].map(match => match[1])).toEqual([...openPlayCourtsChecks])
+    expect(postflight).toContain('= 82')
+
+    // Each copy differs from its frozen original only where it names the save function, its two versions, and says so.
+    const earlierContents = releaseManifest(openPlayRankingRelease).contents
+    for (const [original, copy] of Object.entries(copies)) {
+      const frozen = earlierContents.get(`supabase/verification/${original}`)?.toString('utf8').split('\n') ?? []
+      const added = text(copy).split('\n').filter(line => !frozen.includes(line))
+      expect(frozen.length, original).toBeGreaterThan(100)
+      expect(added.every(line => /club_manage_save_open_play|^-- Copy of /.test(line)), copy).toBe(true)
+      expect(added.length - frozen.filter(line => !text(copy).split('\n').includes(line)).length, copy).toBe(1)
+    }
+  })
+
   it('wraps every check file of every release in the read-only runner without refusing it', async () => {
     const { readOnlyJson, releaseCheckFiles, releaseManifest, releases } = await load()
     // The runner wraps each check in one read-only transaction. A file it refuses (here: an apostrophe

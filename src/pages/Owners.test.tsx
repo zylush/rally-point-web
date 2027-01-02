@@ -8,18 +8,26 @@ import { OwnersPage } from './Owners'
 
 const requestOwnerCall = vi.hoisted(() => vi.fn())
 
+
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ user: null, loading: false, activeClub: null, clubs: [], switchClub: vi.fn(), signOut: vi.fn() }),
 }))
 
 vi.mock('../lib/api', () => ({ api: { requestOwnerCall } }))
 
+// The form refuses a request sent less than 3 seconds after it opened, so the tests move the
+// clock on before sending, as a person filling in the form would.
 function renderPage() {
   return render(
     <MemoryRouter>
       <OwnersPage />
     </MemoryRouter>,
   )
+}
+
+async function sendRequest(user: ReturnType<typeof userEvent.setup>) {
+  vi.setSystemTime(new Date(Date.now() + 10_000))
+  await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
 }
 
 async function fillIn(user: ReturnType<typeof userEvent.setup>) {
@@ -120,13 +128,13 @@ describe('OwnersPage', () => {
   it('shows the first problem in plain words before sending anything', async () => {
     const user = userEvent.setup()
     renderPage()
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(screen.getByRole('alert')).toHaveTextContent('Enter your name (2 to 80 characters)')
 
     await fillIn(user)
     const checkbox = screen.getByRole('checkbox', { name: /bRineLy may contact me/ })
     expect(checkbox).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Read to the end of the Privacy Notice first, then tick the box.',
     )
@@ -139,7 +147,7 @@ describe('OwnersPage', () => {
     expect(checkbox).toBeEnabled()
     expect(checkbox).not.toBeChecked()
 
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Tick the box so we may contact you and confirm you have read the Privacy Notice.',
     )
@@ -152,7 +160,7 @@ describe('OwnersPage', () => {
     renderPage()
     await fillIn(user)
     await unlockAndTickConsent(user)
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
 
     expect(requestOwnerCall).toHaveBeenCalledWith({
       full_name: 'Ana Reyes',
@@ -164,7 +172,7 @@ describe('OwnersPage', () => {
       preferred_date: ownerCallDateRange().min,
       preferred_time: 'afternoon',
       message: '',
-    })
+    }, { website: '', elapsedMs: expect.any(Number) })
     const thanks = await screen.findByRole('status')
     expect(thanks).toHaveTextContent('Thank you, Ana')
     expect(thanks).toHaveTextContent(
@@ -193,8 +201,8 @@ describe('OwnersPage', () => {
     await user.click(screen.getByRole('radio', { name: /Evening/ }))
     expect(screen.getByText(/in the evening \(5 PM to 8 PM\), Philippine time\.$/)).toBeInTheDocument()
     await unlockAndTickConsent(user)
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
-    expect(requestOwnerCall).toHaveBeenCalledWith(expect.objectContaining({ preferred_date: tomorrow, preferred_time: 'evening' }))
+    await sendRequest(user)
+    expect(requestOwnerCall).toHaveBeenCalledWith(expect.objectContaining({ preferred_date: tomorrow, preferred_time: 'evening' }), expect.objectContaining({ website: '' }))
     expect(await screen.findByRole('status')).toHaveTextContent(`We'll call you tomorrow, ${callDayLabel(tomorrow)}, in the evening`)
   })
 
@@ -204,7 +212,7 @@ describe('OwnersPage', () => {
     renderPage()
     await fillIn(user)
     await unlockAndTickConsent(user)
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(await screen.findByRole('alert')).toHaveTextContent('You already asked us to call. We will contact you soon.')
     expect(screen.getByRole('button', { name: 'Ask for a call' })).toBeEnabled()
   })
@@ -215,7 +223,7 @@ describe('OwnersPage', () => {
     await fillIn(user)
     await unlockAndTickConsent(user)
     await user.type(container.querySelector('input[name="website"]')!, 'http://spam.example')
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(await screen.findByRole('status')).toHaveTextContent('Thank you, Ana')
     expect(requestOwnerCall).not.toHaveBeenCalled()
   })
@@ -264,7 +272,7 @@ describe('OwnersPage', () => {
 
     // The page stays open past 5 PM, so the afternoon is over by the time it is sent.
     setClock('2026-11-16T17:05:00+08:00')
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(screen.getByRole('alert')).toHaveTextContent(
       'The time you picked has passed. We changed it to Monday, November 16, Evening (5 PM to 8 PM). Check it, then send your request.',
     )
@@ -275,10 +283,10 @@ describe('OwnersPage', () => {
     expect(screen.getByRole('checkbox', { name: /bRineLy may contact me/ })).toBeChecked()
     expect(screen.getByRole('radio', { name: /Evening/ })).toBeChecked()
 
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(requestOwnerCall).toHaveBeenCalledWith(expect.objectContaining({
       full_name: 'Ana Reyes', preferred_date: '2026-11-16', preferred_time: 'evening',
-    }))
+    }), expect.objectContaining({ website: '' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Thank you, Ana')
   })
 
@@ -291,7 +299,7 @@ describe('OwnersPage', () => {
     await user.type(screen.getByLabelText('City'), 'G')
     // Nothing that has passed is promised while the form is still being filled in.
     expect(screen.getByText('That time has passed. Choose another day or time.')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Ask for a call' }))
+    await sendRequest(user)
     expect(screen.getByRole('alert')).toHaveTextContent('Tuesday, November 17, Morning (8 AM to 12 noon)')
     expect(screen.getByLabelText('Your name')).toHaveValue('Ana Reyes')
     expect(chosenDay()).toHaveAccessibleName('Tuesday, November 17, today')

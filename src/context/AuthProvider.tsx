@@ -223,7 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(CLUB_UNAVAILABLE_EVENT, recheck)
   }, [refresh])
 
-  const signIn = useCallback(async (email: string, password: string) => {
+  const signIn = useCallback(async (email: string, password: string, captchaToken?: string) => {
     if (isDemoMode) {
       const identity = demoStore.login(email, password)
       let access: Access | null
@@ -243,7 +243,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return access.profile
     }
     if (!supabase) throw new Error('Supabase not configured')
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password, ...(captchaToken ? { options: { captchaToken } } : {}) })
     if (error) throw error
     const uid = data.user?.id
     if (!uid) throw new Error('No user returned')
@@ -295,6 +295,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       full_name: string
       phone?: string
       clubSlug?: string
+      /** The Turnstile token, only when CAPTCHA is configured. */
+      captchaToken?: string
     }): Promise<SignUpResult> => {
       const email = input.email.trim().toLowerCase()
       const full_name = input.full_name.trim()
@@ -334,7 +336,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.auth.signUp({
         email,
         password: input.password,
-        options: { data: details },
+        options: { data: details, ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}) },
       })
       if (error) throw error
       if (!data.user) throw new Error('Sign-up failed')
@@ -371,10 +373,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [finishMemberSignup],
   )
 
-  const resendSignupCode = useCallback(async (rawEmail: string) => {
+  const resendSignupCode = useCallback(async (rawEmail: string, captchaToken?: string) => {
     if (isDemoMode) throw new Error('Sign-up codes are not used in the demo')
     if (!supabase) throw new Error('Supabase not configured')
-    const { error } = await supabase.auth.resend({ type: 'signup', email: rawEmail.trim().toLowerCase() })
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: rawEmail.trim().toLowerCase(),
+      ...(captchaToken ? { options: { captchaToken } } : {}),
+    })
     if (error) throw error
   }, [])
 
@@ -407,7 +413,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, clubs],
   )
 
-  const resetPassword = useCallback(async (email: string) => {
+  const resetPassword = useCallback(async (email: string, captchaToken?: string) => {
     if (isDemoMode) {
       return
     }
@@ -415,7 +421,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const normalizedEmail = email.trim().toLowerCase()
     // Failed links may carry only an error, with no type to distinguish them from OAuth.
     const redirectTo = new URL(`${import.meta.env.BASE_URL}?recovery=1`, window.location.origin).href
-    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, { redirectTo })
+    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, captchaToken ? { redirectTo, captchaToken } : { redirectTo })
     if (error) throw error
   }, [])
 
